@@ -118,9 +118,10 @@ describe('EpicQueue', () => {
     )
     const row = el.querySelector('[data-epic-id="e-a"]') as HTMLElement
     expect(row.className.split(' ')).toContain('h-7')
-    expect(row.textContent).toBe('A test epic1m ago')
+    expect(row.textContent).toBe('A test epic1m')
     expect(row.querySelector('.rounded-full')).not.toBeNull()
     expect(row.title.split('\n')).toContain('1 PRD')
+    expect(row.title.split('\n')).toContain('Last activity: 1m ago')
   })
 
   it('renders an empty state with a New Epic affordance when there are zero epics', () => {

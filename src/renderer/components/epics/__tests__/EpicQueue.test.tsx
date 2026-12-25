@@ -111,11 +111,12 @@ describe('EpicQueue — row tooltip', () => {
       prds: [prd('p1'), prd('p2')],
       usage: { a: { inputTokens: 1000, outputTokens: 500 } },
     } as any
-    const el = mount(<EpicQueue {...baseProps()} snapshots={snaps} epics={[a]} />)
+    const el = mount(<EpicQueue {...baseProps()} snapshots={snaps} epics={[a]} now={Date.parse('2026-11-13T11:05:00.000Z')} />)
     await act(async () => {})
     expect(tip(el, 'a')).toEqual([
       'Epic a',
       'queued — waiting on a session slot (position 2)',
+      'Last activity: 11h 5m ago',
       'Mission: Feature',
       'Worktree: isolated · sm-epic/a',
       '2 PRDs · 2 turns · 2k tok',
@@ -123,7 +124,7 @@ describe('EpicQueue — row tooltip', () => {
   })
 
   it('omits every absent value', async () => {
-    const el = mount(<EpicQueue {...baseProps()} epics={[epic('a', { tag: undefined })]} />)
+    const el = mount(<EpicQueue {...baseProps()} epics={[epic('a', { tag: undefined, createdAt: '' })]} />)
     await act(async () => {})
     expect(tip(el, 'a')).toEqual(['Epic a', 'active', 'Worktree: shared tree'])
   })
@@ -330,5 +331,29 @@ describe('EpicQueue — refuted status group', () => {
     const section = el.querySelector('[data-section-key="refuted"]')
     expect(section).not.toBeNull()
     expect(section!.querySelector('[data-epic-id="r"]')).not.toBeNull()
+  })
+})
+
+describe('EpicQueue — row age', () => {
+  const NOW = Date.parse('2026-11-13T12:00:00.000Z')
+  const row = (createdAt: string) => {
+    const epic = { id: 'a', cwd: '/proj', goalText: 'Row a', claudeSessionId: 'c-a', status: 'active', createdAt, completedAt: null, tag: 'feature' } as any
+    const el = mount(<EpicQueue {...baseProps()} epics={[epic]} now={NOW} />)
+    return {
+      age: el.querySelector('[data-testid="epic-queue-row-age"]')!.textContent,
+      tooltip: el.querySelector('[data-testid="epic-queue-row"]')!.getAttribute('title')!,
+    }
+  }
+
+  it('is short in the row and in full in the tooltip', () => {
+    const { age, tooltip } = row('2026-11-13T00:55:00.000Z')
+    expect(age).toBe('11h')
+    expect(tooltip).toContain('Last activity: 11h 5m ago')
+  })
+
+  it('is left out of both when the date is unreadable', () => {
+    const { age, tooltip } = row('not a date')
+    expect(age).toBe('')
+    expect(tooltip).not.toContain('Last activity')
   })
 })

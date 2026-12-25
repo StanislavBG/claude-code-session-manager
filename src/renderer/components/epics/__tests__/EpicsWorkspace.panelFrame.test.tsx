@@ -68,6 +68,7 @@ const openArtifact = async (name: string) => {
 }
 
 beforeEach(() => {
+  Element.prototype.scrollBy = vi.fn() as any // jsdom has none; j/k scroll the list
   const unsub = () => () => {}
   narrow = false
   mqlListeners = new Set()

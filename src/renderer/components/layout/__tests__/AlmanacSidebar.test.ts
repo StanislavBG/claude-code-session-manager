@@ -32,6 +32,7 @@ const UI_CHROME_PREFS_DEFAULTS = {
 // localStorage — mock the IPC bridge and reset the store between tests so
 // one test's rail toggle doesn't leak into the next.
 beforeEach(() => {
+  Element.prototype.scrollBy = vi.fn() as any // jsdom has none; j/k scroll the list
   ;(globalThis as any).window.api = {
     config: {
       readJson: vi.fn().mockResolvedValue({ exists: false }),

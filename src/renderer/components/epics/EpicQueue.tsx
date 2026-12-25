@@ -8,7 +8,7 @@
  * `EpicQueueControls.tsx`. The default (status-only, unpaged) grouping runs
  * when the `sections` prop is omitted.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Z } from '../../lib/zLayers'
 import { copyText } from '../../lib/clipboard'
 import { usePromptSessions, type PromptSession, type PromptSessionEvent } from '../../state/promptSessions'
@@ -24,7 +24,7 @@ import {
 import { EpicInboundTag, EpicStartedByTag, WORKTREE_TONE, epicKindLabel, epicStatusDotClass, epicStatusLabel } from './epic-primitives'
 import { inboundFeedbackOrigin } from '../../lib/epicOrigin'
 import { EmptyState } from '../ui/EmptyState'
-import { formatAgo } from '../../lib/formatTime'
+import { formatAgeShort, formatAgo } from '../../lib/formatTime'
 import { formatCompactCount } from '../../lib/formatCompactCount'
 import { agentCliLabel } from '../../lib/agentCliCatalog'
 
@@ -248,12 +248,9 @@ function RowEditor({ epic, onCancel }: { epic: PromptSession; onCancel: () => vo
   )
 }
 
-function activityAgeLabel(epicId: string, epic: PromptSession, events: Record<string, PromptSessionEvent[]>, now: number): string {
-  const tail = events[epicId]?.slice(-1)[0] ?? null
-  const at = tail?.at ?? epic.createdAt
-  const ms = Date.parse(at)
-  if (Number.isNaN(ms)) return ''
-  return formatAgo(ms, now)
+/** Epoch ms of the session's last event, else of its creation; NaN when unreadable. */
+function lastActivityMs(epic: PromptSession, events: Record<string, PromptSessionEvent[]>): number {
+  return Date.parse(events[epic.id]?.slice(-1)[0]?.at ?? epic.createdAt)
 }
 
 function worktreeLine(worktree: PromptSession['worktree']): string {
@@ -271,6 +268,8 @@ function rowTooltip(
   status: EpicDisplayStatus,
   prdCount: number,
   snapshots: EpicSnapshots,
+  activityMs: number,
+  now: number,
 ): string {
   const label = epicStatusLabel(status)
   const detail =
@@ -290,6 +289,7 @@ function rowTooltip(
     title,
     // Most details already open with the status word ("queued — waiting…").
     !detail ? label : detail.startsWith(label) ? detail : `${label} — ${detail}`,
+    !Number.isNaN(activityMs) && `Last activity: ${formatAgo(activityMs, now)}`,
     epic.tag && `Mission: ${epicKindLabel(epic.tag)}`,
     cli && `Agent CLI: ${cli}`,
     status !== 'completed' && `Worktree: ${worktreeLine(epic.worktree)}`,
@@ -444,6 +444,7 @@ function QueueRow({ epic, snapshots, events, status, selected, prdCount, now, on
   // The row shows the TITLE only. goalText is `${title}\n\n${goal}` and the
   // goal half is the session's whole first prompt, read in full in EpicDetail.
   const { title } = splitTitleAndGoal(epic.goalText)
+  const activityMs = lastActivityMs(epic, events)
 
   if (editing) {
     return <RowEditor epic={epic} onCancel={() => setEditing(false)} />
@@ -460,7 +461,7 @@ function QueueRow({ epic, snapshots, events, status, selected, prdCount, now, on
         onClick={() => onSelect(epic.id)}
         data-testid="epic-queue-row"
         data-epic-id={epic.id}
-        title={rowTooltip(epic, title, status, prdCount, snapshots)}
+        title={rowTooltip(epic, title, status, prdCount, snapshots, activityMs, now)}
         className={`w-full h-7 grid grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-1 rounded-md pl-1 text-left border-l-2 ${
           selected ? 'bg-bg-hi border-l-accent' : 'border-l-transparent hover:bg-bg-hi/60'
         } ${pinned && onPin ? 'pr-6' : 'pr-1'}`}
@@ -472,14 +473,17 @@ function QueueRow({ epic, snapshots, events, status, selected, prdCount, now, on
           <EpicInboundTag origin={inboundFeedbackOrigin(epic)} small iconOnly />
           <EpicStartedByTag epic={epic} small iconOnly />
         </span>
-        {/* Wide enough for the two hover actions that take its place. */}
+        {/* As narrow as its text; widens to hold the two hover actions that take its place.
+            A pinned row keeps its pin outside this cell, so there only the menu needs room. */}
         <span
           data-testid="epic-queue-row-age"
-          className={`min-w-[36px] text-right whitespace-nowrap font-mono text-[10px] text-fg-faint ${
-            menuOpen ? 'invisible' : 'group-hover:invisible group-focus-within:invisible'
-          }`}
+          className={`text-right whitespace-nowrap font-mono text-[10px] text-fg-faint ${
+            pinned || !onPin
+              ? 'min-w-[18px]'
+              : menuOpen ? 'min-w-[36px]' : 'min-w-[18px] group-hover:min-w-[36px] group-focus-within:min-w-[36px]'
+          } ${menuOpen ? 'invisible' : 'group-hover:invisible group-focus-within:invisible'}`}
         >
-          {activityAgeLabel(epic.id, epic, events, now)}
+          {formatAgeShort(activityMs, now)}
         </span>
       </button>
       <RowMenuButton
@@ -546,6 +550,8 @@ export interface EpicQueueProps {
   onToggleSection?: (key: string) => void
   /** The list's head bar (title, count, search, filters), drawn above the rows. */
   filters?: ReactNode
+  /** The list's own scroll container — lets a caller (keyboard nav) scroll a row into view. */
+  scrollerRef?: Ref<HTMLDivElement>
 }
 
 export function EpicQueue({
@@ -564,6 +570,7 @@ export function EpicQueue({
   closedKeys,
   onToggleSection,
   filters,
+  scrollerRef,
 }: EpicQueueProps) {
   const [internalClosed, setInternalClosed] = useState<Set<string>>(() => new Set(['completed']))
   const closedSections = closedKeys ?? internalClosed
@@ -614,7 +621,7 @@ export function EpicQueue({
       {filters}
 
       {/* The rows keep 160px whatever the head bar takes; a short window scrolls the caller instead. */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden min-h-[160px] px-1.5 pb-1.5" data-testid="epic-queue-scroller">
+      <div ref={scrollerRef} className="flex-1 overflow-y-auto overflow-x-hidden min-h-[160px] px-1.5 pb-1.5" data-testid="epic-queue-scroller">
         {isEmpty ? (
           <EmptyState
             title={emptyState?.title ?? 'No sessions yet'}

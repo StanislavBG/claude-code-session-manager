@@ -37,7 +37,9 @@ import { MacroInputsForm } from './MacroInputsForm'
 const FOLD_ID = 'sidebar-hotkeys'
 
 const CHIP =
-  'inline-block h-6 max-w-full truncate rounded-md border border-line bg-bg-hi px-2 text-[11px] font-semibold text-fg-dim transition-colors'
+  'inline-block h-6 max-w-full truncate rounded-md border border-line bg-bg-hi px-1.5 text-[11px] font-semibold text-fg-dim transition-colors'
+/** In a narrow column a chip takes at most half the line, so two always share it. */
+const CHIP_NARROW = '[@container(max-width:200px)]:max-w-[calc(50%-2px)]'
 const ICON_BTN =
   'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-fg-dim transition-colors hover:bg-bg-hi hover:text-fg disabled:opacity-40 disabled:cursor-not-allowed'
 
@@ -128,7 +130,8 @@ function ManagePanel({
                 </button>
               </>
             ) : (
-              <>
+              // One flex item, so the two never land on different lines.
+              <span className="flex shrink-0 items-center gap-x-1.5">
                 <button type="button" data-testid="hotkey-edit" onClick={() => onEdit(m)} className="text-fg-dim hover:text-fg">
                   Edit
                 </button>
@@ -138,7 +141,7 @@ function ManagePanel({
                     Delete
                   </button>
                 )}
-              </>
+              </span>
             )}
           </div>
         )
@@ -222,7 +225,7 @@ export function SessionActionsBar({ onNew, onSelect }: SessionActionsBarProps) {
       </div>
 
       {!folded && (!loaded || macros.length > 0) && (
-        <div className="flex min-w-0 flex-wrap gap-1">
+        <div className="[container-type:inline-size] flex min-w-0 flex-wrap gap-1">
           {!loaded && (
             <span data-testid="hotkey-loading" className={`${CHIP} leading-[22px] opacity-60 cursor-default`}>
               Loading hot keys…
@@ -237,7 +240,7 @@ export function SessionActionsBar({ onNew, onSelect }: SessionActionsBarProps) {
               title={macroTooltip(m)}
               data-testid="hotkey-macro"
               data-macro-id={m.id}
-              className={`${CHIP} hover:text-fg disabled:opacity-40 disabled:cursor-not-allowed`}
+              className={`${CHIP} ${CHIP_NARROW} hover:text-fg disabled:opacity-40 disabled:cursor-not-allowed`}
             >
               {launching === m.id ? 'Starting…' : m.label}
             </button>

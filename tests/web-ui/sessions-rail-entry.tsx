@@ -4,6 +4,7 @@
 // width comes from location.hash ('#252'). Nothing touches a real disk.
 import { createRoot } from 'react-dom/client'
 import { AlmanacSidebar } from '../../src/renderer/components/layout/AlmanacSidebar'
+import { useChat } from '../../src/renderer/state/chat'
 import { useEpicsPrefs } from '../../src/renderer/state/epicsPrefs'
 import { useLayout } from '../../src/renderer/state/layout'
 import { useScheduleState } from '../../src/renderer/state/scheduleState'
@@ -53,6 +54,8 @@ const GENERATED = Array.from({ length: 60 }, (_, i) =>
   base(`gen-${String(i).padStart(2, '0')}`, `Generated session ${i + 1} with an everyday sentence as its title`, {
     createdAt: at(i < 20 ? i * 3 + 1 : i < 40 ? i * 60 : i * 2880),
   }))
+// Three of the idle ones wait on an answer, so the head bar has a "need you" count.
+const NEEDS = GENERATED.slice(45, 48).map((e) => e.id)
 const EPICS = [...WORST, ...GENERATED]
 
 const events: Record<string, PromptSessionEvent[]> = {
@@ -88,6 +91,9 @@ useUiChromePrefs.setState({ hydrate: noop, hydrated: true, sidebarWidth: Number(
 usePromptSessions.setState({
   hydrate: noop, hydrateArchived: noop, events,
   sessions: Object.fromEntries(EPICS.map((e) => [e.id, e])),
+})
+useChat.setState({
+  chats: Object.fromEntries(NEEDS.map((id) => [id, { turns: [], running: false, queuedPosition: 0, ticketHistory: [{ status: 'needs-input' }] } as any])),
 })
 useScheduleState.setState({ snapshot: { jobs } as any })
 useSessions.setState({

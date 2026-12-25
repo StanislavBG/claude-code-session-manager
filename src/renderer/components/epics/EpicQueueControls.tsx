@@ -9,11 +9,13 @@
  * Search and the three dropdowns each sit behind their own icon button, so the
  * list keeps its height in a narrow column.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PromptSession, PromptSessionEvent } from '../../state/promptSessions'
 import type { EpicDisplayStatus, EpicSnapshots } from '../../lib/epicDerive'
 import { epicKindDotClass, epicKindLabel, epicStatusDotClass, epicStatusLabel } from './epic-primitives'
+import { AlmanacIcon } from '../layout/AlmanacIcon'
 import { EpicQueue, type EpicQueueSection } from './EpicQueue'
+import { scrollWithin } from '../../lib/scrollWithin'
 import { useEpicsPrefs } from '../../state/epicsPrefs'
 import {
   PAGE,
@@ -79,19 +81,23 @@ function MiniSelect<T extends string>({
   options: ReadonlyArray<{ value: T; label: string }>
 }) {
   return (
-    <label className="inline-flex min-w-0 max-w-full items-center gap-1.5 bg-bg-hi border border-line rounded-md pl-2 pr-1 py-1">
+    <label className="flex min-w-0 max-w-full flex-auto items-center gap-1 bg-bg-hi border border-line rounded-md px-1 py-1">
       <span className="font-mono text-[10px] uppercase tracking-wide text-fg-faint">{label}</span>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value as T)}
-        className="min-w-0 bg-transparent outline-none cursor-pointer text-[11.5px] font-semibold text-fg pr-0.5"
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      {/* Own small caret: the native arrow is too wide for two of these on a 252px line. */}
+      <span className="relative flex min-w-0 flex-1">
+        <select
+          value={value}
+          onChange={(e) => onChange(e.target.value as T)}
+          className="min-w-0 flex-1 appearance-none bg-transparent pr-3 outline-none cursor-pointer text-[11.5px] font-semibold text-fg"
+        >
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <AlmanacIcon name="caret" size={10} className="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 text-fg-faint" />
+      </span>
     </label>
   )
 }
@@ -126,6 +132,20 @@ function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return true
   return target.isContentEditable
+}
+
+/** Height of the list's sticky section headers (EpicQueue's `h-[22px]`). */
+const SECTION_HEADER_PX = 22
+
+/** Bring a row into view: the list scrolls first, then — on a short window, where
+ *  the sidebar body scrolls too — that body, only if the row is still outside it. */
+function revealRow(scroller: HTMLElement | null, id: string) {
+  const row = Array.from(scroller?.querySelectorAll<HTMLElement>('[data-epic-id]') ?? []).find((r) => r.dataset.epicId === id)
+  if (!scroller || !row) return
+  scrollWithin(scroller, row, { block: 'nearest', offset: SECTION_HEADER_PX })
+  let outer = scroller.parentElement
+  while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) outer = outer.parentElement
+  if (outer) scrollWithin(outer, row, { block: 'nearest' })
 }
 
 function inSidePanel(target: EventTarget | null): boolean {
@@ -226,6 +246,15 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
     [pinnedRows, sections, closedKeys, limits],
   )
 
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  /** The row a key press just moved to; a click leaves it null, so a click never scrolls. */
+  const keyMove = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const id = keyMove.current
+    keyMove.current = null
+    if (id && id === selectedId) revealRow(scrollerRef.current, id)
+  }, [selectedId])
+
   useEffect(() => {
     if (!keyboardActive) return
     const handler = (e: KeyboardEvent) => {
@@ -239,7 +268,11 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
       const i = flatOrder.findIndex((ep) => ep.id === selectedId)
       const nextIndex = Math.min(flatOrder.length - 1, Math.max(0, i < 0 ? 0 : i + delta))
       const next = flatOrder[nextIndex]
-      if (next) onSelect(next.id)
+      if (!next) return
+      // Already at the end: nothing re-renders, but the row may be scrolled out of view.
+      if (next.id === selectedId) revealRow(scrollerRef.current, next.id)
+      else keyMove.current = next.id
+      onSelect(next.id)
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
@@ -281,8 +314,8 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
   const filterActive = filter !== 'open'
   const filterLabel = FILTER_OPTIONS.find((o) => o.value === filter)!.label
   const filters = (
-    <div className="px-2 py-1 border-b border-line bg-bg-elev flex flex-col gap-1.5" data-testid="epic-queue-filters">
-      <div className="flex items-center gap-1.5">
+    <div className="[container-type:inline-size] px-2 py-1 border-b border-line bg-bg-elev flex flex-col gap-1.5" data-testid="epic-queue-filters">
+      <div className="flex items-center gap-1">
         <button
           type="button"
           onClick={() => onOpen?.()}
@@ -293,12 +326,16 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
         </button>
         <span className="shrink-0 font-mono text-[10.5px] text-fg-faint">{epics.length}</span>
         {counts.needs > 0 && (
+          // A bare number in a narrow column; the words join it once they fit whole.
           <span
+            role="img"
             title={`${counts.needs} need you`}
+            aria-label={`${counts.needs} need you`}
             data-testid="epic-queue-needs-count"
-            className="min-w-0 truncate font-mono text-[10.5px] text-delta-bad"
+            className="shrink-0 whitespace-nowrap rounded-full border border-delta-bad px-1.5 font-mono text-[10.5px] leading-[14px] text-delta-bad"
           >
-            {counts.needs} need you
+            {counts.needs}
+            <span className="hidden [@container(min-width:215px)]:inline"> need you</span>
           </span>
         )}
         <button
@@ -335,7 +372,7 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
       </div>
 
       {filtersOpen && (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           <MiniSelect label="show" value={filter} onChange={setFilter} options={filterOptionsWithCounts} />
           <MiniSelect label="group" value={group} onChange={setGroup} options={GROUP_OPTIONS} />
           <MiniSelect label="sort" value={sort} onChange={setSort} options={SORT_OPTIONS} />
@@ -344,7 +381,7 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
 
       {showSearch && (
         <div className="relative">
-          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-faint pointer-events-none">
+          <span className="absolute left-2 top-1/2 -translate-y-1/2 text-fg-faint pointer-events-none">
             <SearchIcon />
           </span>
           <input
@@ -354,7 +391,7 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
             onChange={(e) => setSearch(e.target.value)}
             placeholder={`Search ${epics.length} sessions`}
             aria-label="Search sessions"
-            className="w-full bg-bg border border-line rounded-md py-1 pl-8 pr-7 text-[12.5px] text-fg outline-none focus:border-fg-faint"
+            className={`w-full bg-bg border border-line rounded-md py-1 pl-7 text-[12.5px] text-fg outline-none focus:border-fg-faint ${search ? 'pr-7' : 'pr-1.5'}`}
           />
           {search && (
             <button
@@ -395,6 +432,7 @@ export function EpicQueueControls({ cwd, epics, snapshots, events, selectedId, o
         })
       }
       filters={filters}
+      scrollerRef={scrollerRef}
     />
   )
 }

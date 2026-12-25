@@ -355,11 +355,11 @@ function ProjectCaption({
             </span>
           </button>
         </div>
-        <div className="mt-3 flex items-stretch gap-1.5">
+        <div className="-mx-2.5 mt-3 flex items-stretch gap-1.5">
           <button
             onClick={onNewSession}
             data-testid="tour-new-session"
-            className="flex-1 px-3 py-1.5 rounded-md bg-bg-hi border border-line text-fg text-[12.5px] font-medium hover:bg-bg-hi/80 hover:border-accent/40 transition-colors flex items-center justify-center gap-1.5"
+            className="flex-1 whitespace-nowrap px-2 py-1.5 rounded-md bg-bg-hi border border-line text-fg text-[12.5px] font-medium hover:bg-bg-hi/80 hover:border-accent/40 transition-colors flex items-center justify-center gap-1.5"
           >
             <AlmanacIcon name="plus" size={13} stroke={1.8} />
             Open / Start Project
@@ -395,11 +395,11 @@ function ProjectCaption({
       <div className="text-[12px] text-fg-faint font-mono mt-0.5 truncate">
         {branch ? `⌥${branch}` : tab ? tab.cwd : '—'}
       </div>
-      <div className="mt-3 flex items-stretch gap-1.5">
+      <div className="-mx-2.5 mt-3 flex items-stretch gap-1.5">
         <button
           onClick={onNewSession}
           data-testid="tour-new-session"
-          className="flex-1 px-3 py-1.5 rounded-md bg-bg-hi border border-line text-fg text-[12.5px] font-medium hover:bg-bg-hi/80 hover:border-accent/40 transition-colors flex items-center justify-center gap-1.5"
+          className="flex-1 whitespace-nowrap px-2 py-1.5 rounded-md bg-bg-hi border border-line text-fg text-[12.5px] font-medium hover:bg-bg-hi/80 hover:border-accent/40 transition-colors flex items-center justify-center gap-1.5"
         >
           <AlmanacIcon name="plus" size={13} stroke={1.8} />
           Open / Start Project

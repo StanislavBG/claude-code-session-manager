@@ -63,6 +63,16 @@ export function formatAgo(ms: number | null, now: number): string {
   return `${formatRelative(diff)} ago`
 }
 
+/** Largest unit only, for tight rows: 'now' (under a minute, or a future time) / '35m' / '11h' / '4d'; '' for NaN. */
+export function formatAgeShort(ms: number, now: number): string {
+  if (Number.isNaN(ms)) return ''
+  const m = Math.floor((now - ms) / 60_000)
+  if (m < 1) return 'now'
+  if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60)
+  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`
+}
+
 /** "saved Xs ago" / "saved Xm ago" / "saved Xh ago" — used by SaveBar. */
 export function formatTimeSince(ts: number | null | undefined): string {
   if (!ts) return ''

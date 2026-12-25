@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { formatTurnTime, formatTurnTimeFull, formatHourMarker } from '../formatTime'
+import { formatAgeShort, formatTurnTime, formatTurnTimeFull, formatHourMarker } from '../formatTime'
 
 const prevTz = process.env.TZ
 beforeAll(() => { process.env.TZ = 'America/Los_Angeles' })
@@ -7,6 +7,21 @@ afterAll(() => { process.env.TZ = prevTz })
 
 // 2026-12-19 22:15 PST = 2026-12-20T06:15Z
 const now = Date.parse('2026-12-20T06:15:00Z')
+
+describe('formatAgeShort', () => {
+  const MIN = 60_000
+  it.each([
+    [0, 'now'], [59_999, 'now'], [-5 * MIN, 'now'],
+    [MIN, '1m'], [35 * MIN, '35m'], [60 * MIN - 1, '59m'],
+    [60 * MIN, '1h'], [11 * 60 * MIN + 5 * MIN, '11h'], [24 * 60 * MIN - 1, '23h'],
+    [24 * 60 * MIN, '1d'], [4 * 24 * 60 * MIN + 3 * 60 * MIN, '4d'], [120 * 24 * 60 * MIN, '120d'],
+  ])('%i ms old → %s', (age, label) => {
+    expect(formatAgeShort(now - age, now)).toBe(label)
+  })
+  it('unreadable date → nothing', () => {
+    expect(formatAgeShort(Date.parse('not a date'), now)).toBe('')
+  })
+})
 
 describe('formatTurnTime', () => {
   it('same day → short clock, no seconds or zone', () => {

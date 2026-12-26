@@ -29,7 +29,7 @@ export function toolRowsFromTraces(traces: ToolUseTrace[]): ToolTableRow[] {
 }
 
 const ROW_CLASS =
-  'grid w-full grid-cols-[130px_minmax(0,1fr)_auto] items-center gap-3 px-3 py-[7px] text-left text-[13px]'
+  'grid w-full grid-cols-[minmax(0,130px)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-[7px] text-left text-[13px]'
 
 /** Opened 'Used N tools' table: one row per call, optional output sub-row. Presentational. */
 export function ToolTable({
@@ -42,7 +42,7 @@ export function ToolTable({
   onPick?: (id: string) => void
 }) {
   return (
-    <div data-testid="chat-tool-table" className="overflow-hidden rounded-[10px] bg-elev">
+    <div data-testid="chat-tool-table" className="overflow-hidden rounded-[10px] bg-elev [container-type:inline-size]">
       {rows.map((row) => {
         const cells = (
           <>
@@ -54,7 +54,7 @@ export function ToolTable({
             >
               {row.arg}
             </span>
-            <span data-testid="chat-tool-row-result" className="max-w-[240px] truncate whitespace-nowrap text-right text-[12px] text-fg-dim">
+            <span data-testid="chat-tool-row-result" className="max-w-[40cqw] truncate whitespace-nowrap text-right text-[12px] text-fg-dim">
               {row.result ?? ''}
             </span>
           </>

@@ -165,14 +165,14 @@ describe('EpicsWorkspace', () => {
     expectNoList()
   })
 
-  it('showList (Simple mode) keeps the list in a fixed-width column, and a row opens its session', async () => {
+  it('showList (Simple mode) keeps the list in a scaling column, and a row opens its session', async () => {
     installWindowApiMock()
     await createStartedEpic('/home/bilko/Projects/alpha', 'ship the widget')
     await createStartedEpic('/home/bilko/Projects/alpha', 'fix the flaky test')
     const el = mount(<EpicsWorkspace showList />)
     await act(async () => {})
     const col = el.querySelector('[data-testid="epics-session-column"]') as HTMLElement
-    expect(col.className.split(' ')).toEqual(expect.arrayContaining(['w-[280px]', 'shrink-0']))
+    expect(col.className.split(' ')).toEqual(expect.arrayContaining(['w-[clamp(240px,22vw,360px)]', 'shrink-0']))
     expect(col.querySelectorAll('[data-testid="session-actions-bar"]')).toHaveLength(1)
     const rows = col.querySelectorAll<HTMLButtonElement>('[data-testid="epic-queue-row"]')
     expect(rows).toHaveLength(2)

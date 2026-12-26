@@ -1822,7 +1822,7 @@ function TurnComponent({
         {(foldTools || presentation === 'text') && (
           <div className={`mt-2 flex gap-2 ${foldTools && toolsOpen ? 'flex-col items-start' : 'items-start'}`}>
             {foldTools && (
-              <div className="min-w-0">
+              <div className={toolsOpen ? 'w-full min-w-0' : 'min-w-0'}>
                 <FoldLine
                   variant="tools"
                   count={turn.toolUses!.length}

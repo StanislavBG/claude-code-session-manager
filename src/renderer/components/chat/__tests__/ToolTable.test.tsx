@@ -37,7 +37,17 @@ describe('ToolTable', () => {
     expect(els[0].textContent).toContain('Read')
     expect(els[0].textContent).toContain('chat.ts')
     expect(els[0].textContent).toContain('120 lines')
-    expect(els[0].className).toContain('grid-cols-[130px_minmax(0,1fr)_auto]')
+    expect(els[0].className).toContain('grid-cols-[minmax(0,130px)_minmax(0,1fr)_auto]')
+  })
+
+  it('caps the result at a share of the table width, and keeps an empty cell when there is no result', () => {
+    render({ rows, showOutputs: false })
+    expect(host.querySelector('[data-testid="chat-tool-table"]')!.className).toContain('[container-type:inline-size]')
+    const results = host.querySelectorAll('[data-testid="chat-tool-row-result"]')
+    expect(results).toHaveLength(2)
+    expect(results[0].className.split(' ')).toEqual(expect.arrayContaining(['max-w-[40cqw]', 'truncate', 'whitespace-nowrap']))
+    expect(results[0].className).not.toContain('240px')
+    expect(results[1].textContent).toBe('')
   })
 
   it('truncates a long arg and keeps the full text in title', () => {

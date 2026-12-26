@@ -302,7 +302,7 @@ export function EpicsWorkspace({ cwd, showList = false }: { cwd?: string; showLi
       <ChatPanelProvider scopeId={detailEpic?.id ?? `project:${panelCwd}`} sessionId={detailEpic?.id ?? null} cwd={panelCwd}>
         <ChatPanelFrame
           list={showList && effectiveCwd && (
-            <div className="flex min-h-0 w-[280px] shrink-0 flex-col border-r border-line bg-bg-elev" data-testid="epics-session-column">
+            <div className="flex min-h-0 w-[clamp(240px,22vw,360px)] shrink-0 flex-col border-r border-line bg-bg-elev" data-testid="epics-session-column">
               <SidebarSessions cwd={effectiveCwd} active onOpenSessions={alreadyHere} />
             </div>
           )}

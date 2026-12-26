@@ -88,9 +88,11 @@ describe('ArtifactExplorer', () => {
     expect(container.querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe('b.md')
   })
 
-  it('ac-4: expanded shows list (<=320px) beside the viewer', () => {
+  it('ac-4: expanded shows a scaling list beside the viewer', () => {
     mount({ selectedKey: 'e1/a.md', expanded: true })
-    expect(q('artifact-explorer-list')!.className).toContain('max-w-[320px]')
+    const classes = q('artifact-explorer-list')!.className.split(' ')
+    expect(classes).toEqual(expect.arrayContaining(['w-[clamp(240px,30%,420px)]', 'shrink-0']))
+    expect(classes.join(' ')).not.toContain('320px')
     expect(q('viewer')).not.toBeNull()
     expect(q('artifact-explorer-list')!.className).not.toContain('hidden')
   })

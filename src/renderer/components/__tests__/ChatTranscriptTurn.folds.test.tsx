@@ -77,6 +77,18 @@ describe('Turn — assistant folds and message menu', () => {
     expect(el.querySelector('[data-testid="chat-turn-assistant-footer"]')).toBeFalsy()
   })
 
+  it('tools wrapper fills the turn width only while the fold is open', async () => {
+    const { Turn } = await import('../ChatTranscriptTurn')
+    const el = mount(createElement(Turn, { turn, ...base, level: 'standard' } as any))
+    const fold = el.querySelector('[data-testid="chat-fold-tools"]') as HTMLButtonElement
+    const wrapperClasses = () => fold.parentElement!.parentElement!.className.split(' ')
+    expect(wrapperClasses()).toEqual(['min-w-0'])
+    act(() => fold.click())
+    expect(wrapperClasses()).toEqual(['w-full', 'min-w-0'])
+    act(() => fold.click())
+    expect(wrapperClasses()).toEqual(['min-w-0'])
+  })
+
   it('tools fold is open at detail with outputs', async () => {
     const { Turn } = await import('../ChatTranscriptTurn')
     const el = mount(createElement(Turn, { turn, ...base, level: 'detail' } as any))

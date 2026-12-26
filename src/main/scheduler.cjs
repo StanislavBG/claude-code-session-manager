@@ -4708,6 +4708,9 @@ function resetJobFields(job, errorMsg, opts = {}) {
   // park re-scans fresh once this run's own startedAt is set.
   delete job.looksDone;
   delete job.evidenceScannedAt;
+  // The next run is not the one that an app start adopted.
+  delete job.adoptedAtBoot;
+  delete job.supervisedAt;
   if (job.mission && PERSON_RESET_SOURCES.has(opts.source)) archiveMissionRecord(job);
   if (shouldDropMissionProgress(job, missionRecordExists)) delete job.missionProgress;
   // Deliberately NOT deleting job.landedCommit: it must outlive a reset so a
@@ -4723,7 +4726,7 @@ function resetJobFields(job, errorMsg, opts = {}) {
  */
 function requeueMissionRow(job, reason, source) {
   if (!resetJobFields(job, reason, { source })) return false;
-  for (const k of ['adoptedAtBoot', 'supervisedAt', 'adoptedKill', 'dispatchPhase', 'dispatchPhaseAt']) delete job[k];
+  for (const k of ['adoptedKill', 'dispatchPhase', 'dispatchPhaseAt']) delete job[k];
   return true;
 }
 
@@ -4843,10 +4846,12 @@ function isBootRowAlive(j, {
  * memory cap): `reason` is what the meta file says, or names the watchdog. As at
  * a live exit, a rate limit outranks any such stop, and a network outage pauses
  * a mission. settleBootLimitKill adds what the run left behind.
- * @returns {{ outcome: string, limitKill: { exitCode: number, watchdog: string|null, reason: string } | null }}
+ * `killUnexplained`: no result and no word on what killed the run, or a SIGKILL that
+ * its meta file does not explain; only the journal can still name the memory cap.
+ * @returns {{ outcome: string, limitKill: { exitCode: number, watchdog: string|null, reason: string } | null, killUnexplained: boolean }}
  */
 function readBootRunOutcome(job, runsDir = schedulerPaths.runsDir()) {
-  if (!job.runId) return { outcome: 'unknown', limitKill: null };
+  if (!job.runId) return { outcome: 'unknown', limitKill: null, killUnexplained: false };
   const base = path.join(runsDir, job.runId, job.slug);
   let outcome = classifyRunOutcome(`${base}.log`);
   let meta = null;
@@ -4862,7 +4867,68 @@ function readBootRunOutcome(job, runsDir = schedulerPaths.runsDir()) {
   const limitKill = killed && !outage && isOwnLimitKill({ killedByWatchdog: meta.killedByWatchdog, memoryCap: meta.memoryCapKill })
     ? { exitCode: meta.exitCode, watchdog: meta.killedByWatchdog ?? null, reason: meta.budgetKillReason || meta.error || `stopped by the scheduler (${meta.killedByWatchdog || 'memory cap'})` }
     : null;
-  return { outcome, limitKill };
+  const killUnexplained = !limitKill && !outage && endedWithoutResult(outcome)
+    && (!meta || meta.exitCode === KILL_SIGNAL_EXIT_CODES.SIGKILL);
+  return { outcome, limitKill, killUnexplained };
+}
+
+const endedWithoutResult = (outcome) => outcome === 'no_result' || outcome === 'unknown';
+
+/**
+ * readBootRunOutcome, plus the one limit the closed app could not write down: the
+ * job's own memory cap. Asks the user journal, so never inside mutate(). No answer
+ * leaves an outside kill. Not asked for a row that this can not change: an unfinished
+ * mission, a run its adopted-run watchdog stopped, or one whose commit landed.
+ * @param {{ delaysMs?: number[] }} [opts] journal retry delays; app start passes none
+ */
+async function readDeadRunEnd(job, { delaysMs } = {}) {
+  const end = readBootRunOutcome(job);
+  if (!end.killUnexplained || isUnfinishedMission(job) || job.adoptedKill) return end;
+  const record = supervisorRecord.readSupervisorRecord(path.join(schedulerPaths.runsDir(), job.runId), job.slug);
+  if (!record?.scopeUnit) return end;
+  if (job.landedCommit && await resolveLandedCommitEvidence(job.cwd || DEFAULT_PROJECT_CWD, job.landedCommit, job.startedAt)) return end;
+  if (await memoryScope.wasScopeOomKilled(record.scopeUnit, { delaysMs }) !== true) return end;
+  const exitCode = KILL_SIGNAL_EXIT_CODES.SIGKILL;
+  const reason = memoryCapFailureReason({ oomKills: 1, memoryMaxMb: record.memoryMaxMb }, exitCode);
+  return { ...end, limitKill: { exitCode, watchdog: null, reason } };
+}
+
+/** True when an app start adopted the row's current run (a stamp older than the run is a leftover). */
+function isAdoptedRun(job) {
+  return Boolean(job.adoptedAtBoot) && !(Date.parse(job.adoptedAtBoot) < Date.parse(job.startedAt));
+}
+
+/**
+ * The reaper's half of the app-start decision for an adopted run that died without a
+ * result: how it ended, with its checkout put away as the boot sweep does it (dirty
+ * work pinned under refs/sm-uncommitted/, unique commits under refs/sm-stranded/).
+ * Runs git and asks the journal, so never inside mutate(). Null: not such a run, the
+ * reaper ends the row itself.
+ * @returns {Promise<{ outcome: string, limitKill: any, snapshot: { sha: string, ref: string } | null } | null>}
+ */
+async function settleAdoptedOrphan(job) {
+  if (!isAdoptedRun(job) || job.adoptedKill || isCancelledRow(job)) return null;
+  const { outcome, limitKill } = await readDeadRunEnd(job);
+  if (!limitKill && !endedWithoutResult(outcome)) return null;
+  const cwd = job.cwd || DEFAULT_PROJECT_CWD;
+  const dir = jobWorktree.worktreeDirFor(cwd, job.slug);
+  const branch = jobWorktree.branchNameFor(job.slug);
+  const isLive = () => gitWorktree.hasLiveHolder(dir);
+  let snapshot = null;
+  try {
+    if (fs.existsSync(dir) && !isLive()) {
+      await dropSandboxPlaceholders(dir, (await gitTreeGuard.uncommittedChanges(dir)) || [], { remove: true, log: console.log });
+    }
+    if (limitKill) return { outcome, ...await settleBootLimitKill(job, limitKill, { isLive }) };
+    if (fs.existsSync(dir) && !isLive()) {
+      const res = await jobWorktree.cleanupJobWorktree({ cwd, dir, branch, keepBranch: true });
+      if (res.snapshot?.sha && res.snapshot.ref) snapshot = { sha: res.snapshot.sha, ref: res.snapshot.ref };
+      if (res.removed) await gitWorktree.deleteBranchKeepingUniqueCommits({ cwd, branch, key: job.slug });
+    }
+  } catch (e) {
+    reportSchedulerError('reaper: checkout of an adopted run not put away', job.slug, e);
+  }
+  return { outcome, limitKill, snapshot };
 }
 
 /**
@@ -9293,7 +9359,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
           worktreeDir: worktreeTop || null, worktreeBranch: worktreeTop ? `sm-job/${job.slug}` : null,
           sessionId, startedAt, budgetMs: budgetExempt ? null : jobBudgetMs, maxDurationMs: null,
           idleKillMs: IDLE_OUTPUT_KILL_MS, schedulerPid: process.pid, codeSha: SCHEDULER_CODE_SHA,
-          scopeUnit: scopePlan.unit,
+          scopeUnit: scopePlan.unit, memoryMaxMb: scopePlan.memoryMaxMb,
         });
       } catch (e) {
         const message = e?.message ?? String(e);
@@ -15739,11 +15805,23 @@ async function reapDeadRunningJobs() {
       if (resolved) landedCommitEvidence.set(d.slug, row.landedCommit);
     }));
 
+    // An adopted run that died without a result ends as app start would have ended it.
+    // One at a time: they remove worktrees of the same repository.
+    const adoptedOrphans = new Map();
+    for (const d of dead) {
+      if (!endedWithoutResult(d.outcome) || d.failureOverride || landedCommitEvidence.has(d.slug)) continue;
+      const row = state.jobs.find((x) => x.slug === d.slug);
+      const orphan = await settleAdoptedOrphan(row);
+      if (orphan) adoptedOrphans.set(d.slug, { ...orphan, runId: row.runId ?? null });
+    }
+
     const budgetKillSettleSnapshots = [];
     await mutate(async (s) => {
       for (const { slug, pid, outcome, gateOutcome, pidless, reason, noOwnArtifact, failureOverride } of dead) {
         const idx = s.jobs.findIndex((x) => x.slug === slug);
         if (idx < 0 || s.jobs[idx].status !== 'running') continue; // race guard
+        const orphan = adoptedOrphans.get(slug) || null;
+        if (orphan && (s.jobs[idx].runId ?? null) !== orphan.runId) continue;
         const rateLimited = outcome === 'rate_limited';
         const success = outcome === 'success';
         if (!rateLimited) consecutiveRapidRateLimitsBySlug.delete(slug);
@@ -15853,6 +15931,11 @@ async function reapDeadRunningJobs() {
           // treatAsPending), so the row comes back exactly like any other
           // paused-for-rate-limit reset: fresh runId/startedAt/exitCode.
           resetJobFields(s.jobs[idx], transitionReason, { source: 'reapDeadRunningJobs:rate-limit' });
+        } else if (orphan) {
+          const killNote = `${pid ? ` (orphan pid=${pid}: dead)` : ''}${leftoverSuffix}`;
+          applyOrphanOutcome(s.jobs[idx], orphan.outcome, killNote, null, orphan.snapshot, orphan.limitKill);
+          if (s.jobs[idx].status !== 'pending') s.jobs[idx].gateOutcome = gateOutcome;
+          if (s.jobs[idx].verifierVerdict === 'budget_exceeded') budgetKillSettleSnapshots.push({ ...s.jobs[idx] });
         } else {
           const landed = effectiveSuccess || Boolean(confirmedLandedCommit);
           const targetStatus = effectiveSuccess
@@ -15953,7 +16036,7 @@ async function reapDeadRunningJobs() {
             verifierVerdict: s.jobs[idx].verifierVerdict ?? null,
           });
         } else {
-          console.log(`[scheduler] reaped dead job slug=${slug} pid=${pid} outcome=${outcome}`);
+          console.log(`[scheduler] reaped dead job slug=${slug} pid=${pid} outcome=${outcome} → status=${s.jobs[idx].status}`);
         }
       }
     });
@@ -18173,10 +18256,11 @@ async function init() {
     });
 
     const bootOutcomes = new Map();
-    for (const j of bootSnap.jobs) {
-      if (!immediateSlugs.includes(j.slug)) continue;
-      bootOutcomes.set(j.slug, readBootRunOutcome(j));
-    }
+    // One journal question per dead row, all at once, so app start waits for one timeout at most.
+    await Promise.all(bootSnap.jobs.map(async (j) => {
+      if (j.status !== 'running' || !immediateSlugs.includes(j.slug)) return;
+      bootOutcomes.set(j.slug, await readDeadRunEnd(j, { delaysMs: [] }));
+    }));
 
     // Worktree boot reconciliation (PRD 994): a job worktree that survives an
     // app crash/host reboot must not leak disk or a dangling branch forever —

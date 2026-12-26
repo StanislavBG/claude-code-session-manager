@@ -11,6 +11,7 @@ import { setPendingEpicDraft } from '../../../lib/epicDraftText'
 import type { PromptSession } from '../../../state/promptSessions'
 import type { EpicSnapshots } from '../../../lib/epicDerive'
 import { flushAsync } from '../../../testUtils/domFlush'
+import { SESSION_COLUMN_CLASS, SESSION_GUTTER_CLASS } from '../feedColumn'
 
 const cancelSpy = vi.fn()
 const saveBinarySpy = vi.fn(async () => ({ ok: true }))
@@ -522,5 +523,36 @@ describe('EpicComposer typed "computer, …"', () => {
     await type('computer,')
     expect(send).toHaveBeenCalledTimes(2)
     expect(runTask).not.toHaveBeenCalled()
+  })
+})
+
+describe('EpicComposer layout', () => {
+  const render = () => mount(createElement(EpicComposer, { epic: epic(), snapshots: snapshots(), quote: 'quoted' }))
+  const byId = (el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
+
+  it('puts all content in the shared session column under a full-width bar', () => {
+    const el = render()
+    const outer = byId(el, 'epic-composer')
+    const column = byId(el, 'epic-composer-column')
+    expect([...outer.children]).toEqual([column])
+    for (const c of SESSION_COLUMN_CLASS.split(' ')) expect(column.classList.contains(c), c).toBe(true)
+    for (const c of [SESSION_GUTTER_CLASS, 'border-t']) expect(outer.classList.contains(c), c).toBe(true)
+    expect(outer.className).not.toContain('max-w-')
+    expect(column.contains(byId(el, 'epic-composer-quote-strip'))).toBe(true)
+    expect(column.contains(byId(el, 'epic-composer-input'))).toBe(true)
+    expect(el.innerHTML).not.toContain('px-[22px]')
+  })
+
+  it('caps the textarea growth in CSS only', () => {
+    vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockReturnValue(600)
+    const ta = byId(render(), 'epic-composer-textarea')
+    expect(ta.classList.contains('max-h-[max(10rem,30vh)]')).toBe(true)
+    expect(ta.classList.contains('max-h-[160px]')).toBe(false)
+    expect(ta.classList.contains('overflow-y-auto')).toBe(true)
+    expect(ta.style.height).toBe('600px')
+  })
+
+  it('keeps an empty draft at the control height', () => {
+    expect(byId(render(), 'epic-composer-textarea').style.height).toBe('40px')
   })
 })

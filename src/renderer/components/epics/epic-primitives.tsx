@@ -259,7 +259,7 @@ export function InboundProposalCard({
       </span>
     </div>
   )
-  const rootCls = 'mb-3 max-w-[760px] space-y-2.5 rounded-md border border-line bg-bg-hi px-3.5 py-3'
+  const rootCls = 'mb-3 space-y-2.5 rounded-md border border-line bg-bg-hi px-3.5 py-3'
 
   if (!proposal) {
     const goal = toAimSections(epic.sections).find((s) => s.part === 'goal')?.text

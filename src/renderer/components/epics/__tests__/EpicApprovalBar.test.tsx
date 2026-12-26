@@ -6,6 +6,7 @@ import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest'
 import { usePromptSessions, type PromptSession } from '../../../state/promptSessions'
 import { useChat } from '../../../state/chat'
 import { useToast } from '../../../state/toast'
+import { SESSION_COLUMN_CLASS, SESSION_GUTTER_CLASS } from '../feedColumn'
 
 vi.mock('../../../lib/inboundOpeningPrompt', async (orig) => ({
   ...(await orig<object>()),
@@ -243,5 +244,26 @@ describe('EpicApprovalBar comment actions', () => {
     const note = el.querySelector('[data-testid="epic-approval-inbound-note"]')!
     expect(note.className).toContain('text-honey-dark')
     expect(note.className).not.toContain('text-amber-300')
+  })
+})
+
+describe('EpicApprovalBar layout', () => {
+  it('puts all content in the shared session column under a full-width bar', async () => {
+    const el = await mount(inboundEpic())
+    const bar = el.querySelector('[data-testid="epic-approval-bar"]')!
+    const column = el.querySelector('[data-testid="epic-approval-column"]')!
+    expect([...bar.children]).toEqual([column])
+    for (const c of SESSION_COLUMN_CLASS.split(' ')) expect(column.classList.contains(c), c).toBe(true)
+    for (const c of [SESSION_GUTTER_CLASS, 'border-t', 'bg-butter/10']) expect(bar.classList.contains(c), c).toBe(true)
+    expect(bar.className).not.toContain('max-w-')
+    expect(el.innerHTML).not.toContain('max-w-[760px]')
+    expect(el.innerHTML).not.toContain('px-[22px]')
+  })
+
+  it('wraps the button row', async () => {
+    const el = await mount(inboundEpic())
+    const row = q(el, 'epic-approve')!.parentElement!
+    expect(row.querySelectorAll('button').length).toBe(4)
+    expect(row.classList.contains('flex-wrap')).toBe(true)
   })
 })

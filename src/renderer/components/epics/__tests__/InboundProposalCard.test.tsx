@@ -187,3 +187,15 @@ describe('InboundProposalCard', () => {
     expect(el.innerHTML).not.toContain('text-amber-300')
   })
 })
+
+describe('InboundProposalCard layout', () => {
+  it.each([
+    ['structured', PROPOSAL],
+    ['legacy', null],
+  ])('%s card fills its column', async (_name, proposal) => {
+    const el = await mount(epic({}, proposal))
+    const card = q(el, 'inbound-proposal-card')!
+    expect(q(el, 'inbound-proposal-report') !== null).toBe(proposal === null)
+    expect(card.className).not.toContain('max-w-')
+  })
+})

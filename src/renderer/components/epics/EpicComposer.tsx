@@ -4,6 +4,7 @@ import { useChat } from '../../state/chat'
 import type { PromptSession } from '../../state/promptSessions'
 import { epicDisplayStatus, type EpicSnapshots } from '../../lib/epicDerive'
 import { AttachButton, AttachTray, attachPastedFiles, resolveAttachmentPaths, useAttachments } from './attachments'
+import { SESSION_COLUMN_CLASS, SESSION_GUTTER_CLASS } from './feedColumn'
 import { useVoice, selectCanStartRecording, logRecordRefusal } from '../../state/voice'
 import { copyFor } from '../../lib/voiceCopy'
 import { takePendingEpicDraft } from '../../lib/epicDraftText'
@@ -100,8 +101,9 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
     const el = textareaRef.current
     if (!el) return
     el.style.height = 'auto'
+    // No upper limit here: the textarea's max-h class caps it and longer text scrolls inside.
     const chrome = el.offsetHeight - el.clientHeight
-    el.style.height = `${Math.min(160, Math.max(CONTROL_H, el.scrollHeight + chrome))}px`
+    el.style.height = `${Math.max(CONTROL_H, el.scrollHeight + chrome)}px`
   }, [text])
 
   // Desktop-control hint: read on mount, window focus and textarea focus so
@@ -186,107 +188,109 @@ export function EpicComposer({ epic, snapshots, onSent, quote, onClearQuote }: P
       onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
       onDragLeave={() => setDragOver(false)}
       onDrop={onDrop}
-      className={`border-t px-[22px] py-2 ${dragOver ? 'border-accent bg-accent/5' : 'border-rule bg-bg'}`}
+      className={`border-t ${SESSION_GUTTER_CLASS} py-2 ${dragOver ? 'border-accent bg-accent/5' : 'border-rule bg-bg'}`}
     >
-      <AttachTray att={att} testId="epic-composer-attach-tray" />
+      <div data-testid="epic-composer-column" className={SESSION_COLUMN_CLASS}>
+        <AttachTray att={att} testId="epic-composer-attach-tray" />
 
-      {quote && (
-        <div
-          className="mb-2 flex items-start gap-2 rounded-md border-l-2 border-accent bg-bg-hi py-1.5 pl-2.5 pr-2"
-          data-testid="epic-composer-quote-strip"
-        >
-          <p className="min-w-0 flex-1 line-clamp-2 text-[12.5px] leading-relaxed text-fg-dim">{quote}</p>
-          <button
-            type="button"
-            onClick={() => onClearQuote?.()}
-            data-testid="epic-composer-quote-clear"
-            aria-label="Clear quoted text"
-            className="shrink-0 text-fg-faint hover:text-fg"
+        {quote && (
+          <div
+            className="mb-2 flex items-start gap-2 rounded-md border-l-2 border-accent bg-bg-hi py-1.5 pl-2.5 pr-2"
+            data-testid="epic-composer-quote-strip"
           >
-            ✕
-          </button>
-        </div>
-      )}
-
-      <div className="flex items-end gap-2">
-        <div
-          data-testid="epic-composer-input"
-          className="relative flex-1 rounded-xl border border-line bg-bg-hi"
-        >
-          <textarea
-            ref={textareaRef}
-            data-testid="epic-composer-textarea"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={onKeyDown}
-            onFocus={refreshDesktop}
-            onPaste={(e) => attachPastedFiles(e, att)}
-            rows={1}
-            placeholder="Message Claude…"
-            title="⌘V to attach a screenshot"
-            className="min-h-[40px] max-h-[160px] w-full resize-none overflow-y-auto rounded-xl bg-transparent px-3 py-2.5 pr-[72px] text-[13px] leading-relaxed text-fg placeholder:text-fg-faint focus:outline-none"
-          />
-          <div className="absolute bottom-1.5 right-2 flex items-center gap-1.5">
+            <p className="min-w-0 flex-1 line-clamp-2 text-[12.5px] leading-relaxed text-fg-dim">{quote}</p>
             <button
               type="button"
-              data-testid="epic-composer-mic"
-              onClick={onMicClick}
-              disabled={voiceGate.reason === 'unsupported'}
-              aria-pressed={dictating}
-              aria-label={micLabel}
-              title={micLabel}
-              className={`grid h-7 w-7 place-items-center rounded-md ${
-                dictating ? 'text-red-400' : isRecording ? 'text-fg-faint' : 'text-fg-faint hover:text-fg'
-              }`}
+              onClick={() => onClearQuote?.()}
+              data-testid="epic-composer-quote-clear"
+              aria-label="Clear quoted text"
+              className="shrink-0 text-fg-faint hover:text-fg"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="9" y="1" width="6" height="12" rx="3" />
-                <path d="M5 10a7 7 0 0 0 14 0" />
-                <line x1="12" y1="17" x2="12" y2="21" />
-                <line x1="8" y1="21" x2="16" y2="21" />
-              </svg>
+              ✕
             </button>
-            <AttachButton
-              att={att}
-              testId="epic-composer-attach"
-              className="grid h-7 w-7 place-items-center rounded-md text-fg-faint hover:text-fg"
-              size={14}
-            />
           </div>
-        </div>
-        {running && (
+        )}
+
+        <div className="flex items-end gap-2">
+          <div
+            data-testid="epic-composer-input"
+            className="relative flex-1 rounded-xl border border-line bg-bg-hi"
+          >
+            <textarea
+              ref={textareaRef}
+              data-testid="epic-composer-textarea"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={onKeyDown}
+              onFocus={refreshDesktop}
+              onPaste={(e) => attachPastedFiles(e, att)}
+              rows={1}
+              placeholder="Message Claude…"
+              title="⌘V to attach a screenshot"
+              className="min-h-[40px] max-h-[max(10rem,30vh)] w-full resize-none overflow-y-auto rounded-xl bg-transparent px-3 py-2.5 pr-[72px] text-[13px] leading-relaxed text-fg placeholder:text-fg-faint focus:outline-none"
+            />
+            <div className="absolute bottom-1.5 right-2 flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="epic-composer-mic"
+                onClick={onMicClick}
+                disabled={voiceGate.reason === 'unsupported'}
+                aria-pressed={dictating}
+                aria-label={micLabel}
+                title={micLabel}
+                className={`grid h-7 w-7 place-items-center rounded-md ${
+                  dictating ? 'text-red-400' : isRecording ? 'text-fg-faint' : 'text-fg-faint hover:text-fg'
+                }`}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="9" y="1" width="6" height="12" rx="3" />
+                  <path d="M5 10a7 7 0 0 0 14 0" />
+                  <line x1="12" y1="17" x2="12" y2="21" />
+                  <line x1="8" y1="21" x2="16" y2="21" />
+                </svg>
+              </button>
+              <AttachButton
+                att={att}
+                testId="epic-composer-attach"
+                className="grid h-7 w-7 place-items-center rounded-md text-fg-faint hover:text-fg"
+                size={14}
+              />
+            </div>
+          </div>
+          {running && (
+            <button
+              type="button"
+              data-testid="epic-composer-cancel"
+              onClick={() => window.api.chat.cancel(epic.id)}
+              className="h-[40px] shrink-0 px-2 text-[13px] font-medium text-accent hover:text-accent/80"
+            >
+              Cancel
+            </button>
+          )}
           <button
             type="button"
-            data-testid="epic-composer-cancel"
-            onClick={() => window.api.chat.cancel(epic.id)}
-            className="h-[40px] shrink-0 px-2 text-[13px] font-medium text-accent hover:text-accent/80"
+            data-testid="epic-composer-send"
+            onClick={() => void submit()}
+            disabled={!canSend || sending}
+            className={`h-[40px] shrink-0 rounded-xl px-5 text-[13px] font-semibold ${
+              canSend && !sending ? 'bg-fg text-bg hover:bg-fg/90' : 'bg-bg-hi text-fg-faint'
+            }`}
           >
-            Cancel
+            {running ? 'Queue' : 'Send'}
           </button>
+        </div>
+        {(desktopOn || running) && (
+          <p data-testid="epic-composer-hints" className="mt-1 text-[11.5px] text-fg-faint">
+            {desktopOn && (
+              <span data-testid="epic-composer-desktop-hint">Start with "computer," to drive this computer</span>
+            )}
+            {desktopOn && running && ' · '}
+            {running && (
+              <span data-testid="epic-composer-hint">Claude is working. Queued messages are read when this step ends.</span>
+            )}
+          </p>
         )}
-        <button
-          type="button"
-          data-testid="epic-composer-send"
-          onClick={() => void submit()}
-          disabled={!canSend || sending}
-          className={`h-[40px] shrink-0 rounded-xl px-5 text-[13px] font-semibold ${
-            canSend && !sending ? 'bg-fg text-bg hover:bg-fg/90' : 'bg-bg-hi text-fg-faint'
-          }`}
-        >
-          {running ? 'Queue' : 'Send'}
-        </button>
       </div>
-      {(desktopOn || running) && (
-        <p data-testid="epic-composer-hints" className="mt-1 text-[11.5px] text-fg-faint">
-          {desktopOn && (
-            <span data-testid="epic-composer-desktop-hint">Start with "computer," to drive this computer</span>
-          )}
-          {desktopOn && running && ' · '}
-          {running && (
-            <span data-testid="epic-composer-hint">Claude is working. Queued messages are read when this step ends.</span>
-          )}
-        </p>
-      )}
     </div>
   )
 }

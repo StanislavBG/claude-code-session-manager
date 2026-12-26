@@ -76,7 +76,8 @@ function mintEventId() {
  * id, title }` of a macro build's saved entry), and `reply` (`{ fromCwd,
  * fromEpicId, outcome, referencePaths }` — a cross-project reply's origin, plus
  * a receipt's optional `hash`/`delivery`/`toEpicId`/`fallbackEpicId`/`reason`/
- * `reused`/`release`). All
+ * `reused`/`release`). A 'verified'/'refuted' verdict also keeps its
+ * `validator`, `reason` and `missKinds`. All
  * keys are added to the event object only when present in `meta`, never as
  * `undefined`-valued keys, so events appended without them serialize
  * identically to before.
@@ -106,6 +107,14 @@ async function appendResponseEventWithReason(cwd, sourcePromptId, text, meta = {
       if (meta && meta.prdSlug) event.prdSlug = meta.prdSlug;
       if (meta && meta.outcome) event.outcome = meta.outcome;
       if (meta && meta.validation) event.validation = meta.validation;
+      // Verdict-only keys, read by lib/scheduler/validationQuality.cjs. An empty
+      // missKinds is kept: [] = classified with no miss, absent = legacy event.
+      if (meta && (meta.validation === 'verified' || meta.validation === 'refuted')) {
+        for (const k of ['validator', 'reason']) {
+          if (typeof meta[k] === 'string' && meta[k]) event[k] = meta[k];
+        }
+        if (Array.isArray(meta.missKinds)) event.missKinds = meta.missKinds.filter((m) => typeof m === 'string');
+      }
       if (meta && meta.agentType) event.agentType = meta.agentType;
       if (meta && meta.digestKey) event.digestKey = meta.digestKey;
       if (meta && meta.notice) event.notice = meta.notice;

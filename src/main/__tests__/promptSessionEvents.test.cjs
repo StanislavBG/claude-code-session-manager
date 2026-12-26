@@ -348,3 +348,51 @@ test('no reply key when meta.reply is absent', async () => {
   const onDisk = JSON.parse(await fsp.readFile(promptSessionActiveIndexPath(cwd), 'utf8'));
   expect('reply' in onDisk.events['psess-n'][1]).toBe(false);
 });
+
+// --- verdict keys: validator / reason / missKinds (read by validationQuality.cjs) ---
+
+async function appendAndRead(meta) {
+  await writeIndex({
+    sessions: { 'psess-v': { id: 'psess-v', cwd, status: 'active' } },
+    events: { 'psess-v': [{ id: 'pevt-v1', promptSessionId: 'psess-v', kind: 'prompt', causedByEventId: null, at: '2026-01-01T00:00:00.000Z' }] },
+  });
+  expect(await appendResponseEventWithReason(cwd, 'psess-v', 'x', meta)).toEqual({ ok: true });
+  const onDisk = JSON.parse(await fsp.readFile(promptSessionActiveIndexPath(cwd), 'utf8'));
+  return onDisk.events['psess-v'][1];
+}
+
+function expectNoVerdictKeys(event) {
+  for (const k of ['validator', 'reason', 'missKinds']) expect(k in event).toBe(false);
+}
+
+test('a refuted verdict keeps validator, reason and missKinds', async () => {
+  const event = await appendAndRead({
+    prdSlug: '1-foo', outcome: 'completed', validation: 'refuted',
+    validator: '2-validate-foo', reason: 'ac-2 fails', missKinds: ['missing-test', 'wrong-behavior'],
+  });
+  expect(event).toMatchObject({
+    validation: 'refuted', validator: '2-validate-foo', reason: 'ac-2 fails', missKinds: ['missing-test', 'wrong-behavior'],
+  });
+});
+
+test('a verdict with an empty missKinds stores [], and an empty reason is left out', async () => {
+  const event = await appendAndRead({ validation: 'verified', validator: '2-validate-foo', reason: '', missKinds: [] });
+  expect(event.validator).toBe('2-validate-foo');
+  expect(event.missKinds).toEqual([]);
+  expect('reason' in event).toBe(false);
+});
+
+test('wrongly typed verdict keys are dropped, and missKinds keeps its string items only', async () => {
+  expectNoVerdictKeys(await appendAndRead({ validation: 'refuted', validator: 7, reason: { a: 1 }, missKinds: 'missing-test' }));
+  const mixed = await appendAndRead({ validation: 'refuted', missKinds: ['missing-test', 3, null, {}] });
+  expect(mixed.missKinds).toEqual(['missing-test']);
+});
+
+test('a verdict without the keys, an unvalidated check-in, and an unstamped event get none of them', async () => {
+  const keys = { validator: '2-validate-foo', reason: 'why', missKinds: ['missing-test'] };
+  expectNoVerdictKeys(await appendAndRead({ validation: 'verified' }));
+  expectNoVerdictKeys(await appendAndRead(keys));
+  const checkin = await appendAndRead({ prdSlug: '1-foo', outcome: 'completed', validation: 'unvalidated', ...keys });
+  expectNoVerdictKeys(checkin);
+  expect(checkin).toMatchObject({ prdSlug: '1-foo', outcome: 'completed', validation: 'unvalidated' });
+});

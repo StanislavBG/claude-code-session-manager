@@ -102,8 +102,8 @@ const CLOSE_GRACE_MS = 2000;
 
 function launch() {
   const startedAt = Date.now();
-  // User args (incl. --voice-toggle) reach Electron's argv verbatim; a running instance's
-  // second-instance handler acts on --voice-toggle, a fresh start ignores it (no recording).
+  // User args (incl. --voice-toggle, --desktop-stop) reach Electron's argv verbatim; a running
+  // instance's second-instance handler acts on those two, a fresh start ignores them.
   const userArgs = process.argv.slice(2);
   const picked = ozoneArgs(userArgs);
   const portal = portalArgs(userArgs, picked);

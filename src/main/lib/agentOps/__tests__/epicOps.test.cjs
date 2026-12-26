@@ -159,6 +159,17 @@ describe('main-function ops', () => {
     expect(s.calls).toContainEqual(['mergeToMain', '/p', 'wt', 'sm-epic/wt', '/p/wt', undefined, { keepCheckout: true }]);
     expect((await s.set('epic.merge', { epicId: 'own' }, { humanRequestQuote: 'yes merge own' })).body.reason).toMatch(/no_active_worktree/);
   });
+  test('merge does not keep the checkout of an archived, completed Epic', async () => {
+    const worktree = { branch: 'sm-epic/old', dir: '/p/old', status: 'active' };
+    const s = setup({ epicImpl: {
+      readArchived: (_cwd, id) => (id === 'old'
+        ? { exists: true, data: { status: 'completed', session: { id: 'old', claudeSessionId: 'old', worktree } } }
+        : { exists: false, data: null }),
+    } });
+    const r = await s.set('epic.merge', { epicId: 'old' }, { humanRequestQuote: 'yes merge old' });
+    expect(r.body.result.status).toBe('merged');
+    expect(s.calls).toContainEqual(['mergeToMain', '/p', 'old', 'sm-epic/old', '/p/old', undefined, { keepCheckout: false }]);
+  });
   test('worktree_set needs no quote; explicit cwd wins', async () => {
     const s = setup();
     const r = await s.set('epic.worktree_set', { disabled: true, cwd: '/q' });

@@ -21,6 +21,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { schemas, validated } = require('../../../ipcSchemas.cjs');
 const { mergeEpicToMainViaIpc } = require('../epicWorktreeMerge.cjs');
+const { getEpicChanges } = require('../epicChanges.cjs');
 const gitWorktree = require('../../git/gitWorktree.cjs');
 const config = require('../../../config.cjs');
 
@@ -432,4 +433,106 @@ test('keepCheckout: a branch made again under the same name ignores the mark of 
   // Even a mark that outlived its branch loses to the new creation point.
   git(['config', '--local', key, mark], cwd);
   expect(await gitWorktree.resolveForkSha({ cwd, branch })).toBe(created);
+});
+
+/** Paths the Changes view lists as "Session edits (not yet merged)", from the real git state. */
+async function liveChangePaths({ cwd, dir, branch }, epicId) {
+  const res = await getEpicChanges({ cwd, epicId }, {
+    loadEpic: () => ({ id: epicId, status: 'active', worktree: { dir, branch, baseCwd: cwd, status: 'active' } }),
+    listEpicPrds: () => [],
+    landedCommitFor: () => new Map(),
+  });
+  expect(res.ok).toBe(true);
+  const live = res.sections.find((s) => s.key === 'session:live');
+  expect(live).toBeDefined();
+  expect(live.error).toBeUndefined();
+  return live.files.map((f) => f.path);
+}
+
+/** Runs `fn` with console.log captured; resolves to its result and the logged lines. */
+async function withLoggedLines(fn) {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const result = await fn();
+    return { result, lines: log.mock.calls.map((c) => c.join(' ')) };
+  } finally {
+    log.mockRestore();
+  }
+}
+
+test('keepCheckout: after a replay landing the Changes view lists no unmerged edits, then only the next commit', async () => {
+  const epic = await mkKeepEpic('epic-keep-view');
+  commitFile(epic.dir, 'one.txt', '1\n');
+  commitFile(epic.cwd, 'foreign.txt', 'other work\n');
+  expect(await liveChangePaths(epic, 'epic-keep-view')).toEqual(['one.txt']);
+  expect((await epic.merge()).integrated).toBe(true);
+  expect(await liveChangePaths(epic, 'epic-keep-view')).toEqual([]);
+
+  commitFile(epic.dir, 'two.txt', '2\n');
+  expect(await liveChangePaths(epic, 'epic-keep-view')).toEqual(['two.txt']);
+});
+
+test('keepCheckout: after a fast-forward landing the Changes view lists no unmerged edits', async () => {
+  const epic = await mkKeepEpic('epic-keep-ff-view');
+  commitFile(epic.dir, 'one.txt', '1\n');
+  expect(await liveChangePaths(epic, 'epic-keep-ff-view')).toEqual(['one.txt']);
+  expect((await epic.merge()).integrated).toBe(true);
+  expect(await liveChangePaths(epic, 'epic-keep-ff-view')).toEqual([]);
+});
+
+test('keepCheckout: a commit made while the merge runs is kept, not reset away, and the skip is logged', async () => {
+  const epic = await mkKeepEpic('epic-keep-moved');
+  const { cwd, dir, branch } = epic;
+  commitFile(dir, 'one.txt', '1\n');
+  commitFile(cwd, 'main.txt', 'main\n');
+
+  // The module binds integrateEpicBranch at load, so load a fresh copy around a
+  // wrapper that commits in the checkout right after the real landing.
+  const modulePath = require.resolve('../epicWorktreeMerge.cjs');
+  const cached = require.cache[modulePath];
+  const realIntegrate = gitWorktree.integrateEpicBranch;
+  let lateTip = null;
+  let fresh;
+  try {
+    gitWorktree.integrateEpicBranch = async (opts) => {
+      const outcome = await realIntegrate(opts);
+      commitFile(dir, 'late.txt', 'late\n');
+      lateTip = tipOf(dir, 'HEAD');
+      return outcome;
+    };
+    delete require.cache[modulePath];
+    fresh = require('../epicWorktreeMerge.cjs');
+  } finally {
+    gitWorktree.integrateEpicBranch = realIntegrate;
+    require.cache[modulePath] = cached;
+  }
+  const { result, lines } = await withLoggedLines(() =>
+    fresh.mergeEpicToMainViaIpc(cwd, 'epic-keep-moved', branch, dir, undefined, KEEP));
+
+  expect(result).toEqual({ ok: true, status: 'merged', integrated: true });
+  expect(lines.some((l) => /epic-keep-moved: kept checkout not moved .*moved during the merge/.test(l))).toBe(true);
+  expect(lateTip).not.toBe(null);
+  expect(tipOf(cwd, `refs/heads/${branch}`)).toBe(lateTip);
+  expect(tipOf(dir, 'HEAD')).toBe(lateTip);
+  expect(git(['status', '--porcelain'], dir).trim()).toBe('');
+  expect(fs.existsSync(path.join(dir, 'main.txt'))).toBe(false);
+  expect(fs.existsSync(path.join(cwd, 'one.txt'))).toBe(true);
+  expect(await liveChangePaths(epic, 'epic-keep-moved')).toEqual(['late.txt']);
+});
+
+test('keepCheckout: a checkout switched to another branch is left alone, and the skip is logged', async () => {
+  const { cwd, dir, branch, merge } = await mkKeepEpic('epic-keep-other');
+  commitFile(dir, 'one.txt', '1\n');
+  commitFile(cwd, 'main.txt', 'main\n');
+  const oldTip = tipOf(dir, 'HEAD');
+  git(['checkout', '-q', '-b', 'other'], dir);
+
+  const { result, lines } = await withLoggedLines(() => merge());
+  expect(result).toEqual({ ok: true, status: 'merged', integrated: true });
+  expect(lines.some((l) => /epic-keep-other: kept checkout not moved .*HEAD is on refs\/heads\/other/.test(l))).toBe(true);
+  expect(git(['symbolic-ref', 'HEAD'], dir).trim()).toBe('refs/heads/other');
+  expect(tipOf(cwd, 'refs/heads/other')).toBe(oldTip);
+  expect(tipOf(cwd, `refs/heads/${branch}`)).toBe(oldTip);
+  expect(git(['status', '--porcelain'], dir).trim()).toBe('');
+  expect(fs.existsSync(path.join(dir, 'main.txt'))).toBe(false);
 });

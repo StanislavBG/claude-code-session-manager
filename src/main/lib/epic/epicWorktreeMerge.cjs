@@ -19,7 +19,9 @@
  *     the middle of a session. For a live Epic it passes `keepCheckout`: the
  *     work lands, but the checkout and branch stay, because the session runs in
  *     that folder and its next turn cannot resume without it. After a replay
- *     the kept branch is moved to the landed commit (moveKeptCheckout).
+ *     the kept branch is moved to the landed commit (moveKeptCheckout), and
+ *     every landing is marked (markKeptLanding) so the Changes view and the
+ *     next review pin count only what the session does after it.
  *
  * On a real conflict, whichever caller, the
  * branch and worktree directory are left intact — never silently discarded
@@ -43,7 +45,7 @@
  */
 
 const { integrateEpicBranch, cleanupEpicWorktree, reconcileWorktreeHead, pinEpicReviewRange } = require('../git/gitWorktree.cjs');
-const { execGit } = require('../git/gitExec.cjs');
+const { execGit, keptLandingKey } = require('../git/gitExec.cjs');
 const { validatePath } = require('../../config.cjs');
 
 // Lazy require: keeps app-preview (and electron) out of this module's load path.
@@ -67,20 +69,33 @@ async function readCommit(cwd, ref) {
  * read before the landing: if the live session has committed since, that commit
  * is not on main and a reset would drop it, so nothing moves. `--keep` makes
  * git refuse when an uncommitted edit would be overwritten. Never throws; the
- * work has already landed, so a refusal is only logged.
+ * work has already landed, so a refusal is only logged. Resolves true when the
+ * branch is at `sha` afterwards.
  */
 async function moveKeptCheckout({ dir, branch, epicId, landedTip, sha }) {
   const ref = `refs/heads/${branch}`;
   try {
     const tip = await readCommit(dir, ref);
-    if (tip === sha) return;
+    if (tip === sha) return true;
     if (!tip || tip !== landedTip) throw new Error(`${branch} moved during the merge`);
     const head = (await execGit(dir, ['symbolic-ref', '--quiet', 'HEAD'])).trim();
     if (head !== ref) throw new Error(`HEAD is on ${head}, not ${ref}`);
     await execGit(dir, ['reset', '--keep', sha]);
+    return true;
   } catch (err) {
     const why = (err && (err.stderrText || err.message)) || String(err);
     console.log(`[epicWorktreeMerge] ${epicId}: kept checkout not moved to ${sha} (${why.trim()})`);
+    return false;
+  }
+}
+
+/** Marks where a kept branch starts again: its work up to `at` is on main. Never throws. */
+async function markKeptLanding({ cwd, branch, epicId, at }) {
+  if (!at) return;
+  try {
+    await execGit(cwd, ['config', '--local', keptLandingKey(branch), at]);
+  } catch (err) {
+    console.log(`[epicWorktreeMerge] ${epicId}: landing not marked (${(err && (err.stderrText || err.message)) || err})`);
   }
 }
 
@@ -107,9 +122,11 @@ async function mergeEpicToMainViaIpc(cwd, epicId, branch, dir, carriedPaths, dep
     console.log(`[epicWorktreeMerge] ${epicId}: preview stop failed, merging anyway (${err && err.message ? err.message : err})`);
   }
   let rec = null;
+  let pinned = false;
   if (dir) rec = await reconcileWorktreeHead({ cwd, dir, branch, key: epicId });
   try {
     const pin = await pinEpicReviewRange({ cwd, branch, dir });
+    pinned = pin.ok;
     if (!pin.ok && pin.reason !== 'no changes') {
       console.log(`[epicWorktreeMerge] ${epicId}: review range not pinned (${pin.reason})`);
     }
@@ -132,7 +149,9 @@ async function mergeEpicToMainViaIpc(cwd, epicId, branch, dir, carriedPaths, dep
   }
   if (keepCheckout) {
     if (outcome.integrated && outcome.sha) {
-      await moveKeptCheckout({ dir, branch, epicId, landedTip, sha: outcome.sha });
+      const moved = await moveKeptCheckout({ dir, branch, epicId, landedTip, sha: outcome.sha });
+      // Without a review pin the old fork point is the only record of what just landed: keep it.
+      if (pinned) await markKeptLanding({ cwd, branch, epicId, at: moved ? outcome.sha : landedTip });
     }
     return { ok: true, status: 'merged', integrated: outcome.integrated };
   }

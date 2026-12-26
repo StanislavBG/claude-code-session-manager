@@ -371,3 +371,65 @@ test('keepCheckout: later commits land with a second merge, and a completion mer
   expect(fs.existsSync(dir)).toBe(false);
   expect(git(['branch', '--list', branch], cwd).trim()).toBe('');
 });
+
+test('keepCheckout: after a replay landing the review range holds only the session\'s later edits, not other work on main', async () => {
+  const { cwd, dir, branch, merge } = await mkKeepEpic('epic-keep-range');
+  commitFile(dir, 'one.txt', '1\n');
+  commitFile(cwd, 'foreign.txt', 'other work\n');
+  expect((await merge()).integrated).toBe(true);
+  const landed = tipOf(cwd, 'HEAD');
+  expect(await gitWorktree.resolveForkSha({ cwd, branch })).toBe(landed);
+
+  commitFile(dir, 'two.txt', '2\n');
+  const tip = tipOf(dir, 'HEAD');
+  expect(await gitWorktree.resolveForkSha({ cwd, branch })).toBe(landed);
+  expect((await merge({ stopPreview: async () => {} })).integrated).toBe(true);
+
+  const ranges = await gitWorktree.listEpicReviewRanges({ cwd, epicId: 'epic-keep-range' });
+  expect(ranges).toHaveLength(2);
+  const later = ranges.find((r) => r.head === tip);
+  expect(git(['diff', '--name-only', later.base, later.head], cwd).trim()).toBe('two.txt');
+});
+
+test('keepCheckout: after a fast-forward landing the session range holds only later edits', async () => {
+  const { cwd, dir, branch, merge } = await mkKeepEpic('epic-keep-ff-range');
+  commitFile(dir, 'one.txt', '1\n');
+  await merge();
+  commitFile(dir, 'two.txt', '2\n');
+  const fork = await gitWorktree.resolveForkSha({ cwd, branch });
+  expect(git(['diff', '--name-only', fork, branch], cwd).trim()).toBe('two.txt');
+});
+
+test('keepCheckout: after a refused reset the session range holds only later edits', async () => {
+  const { cwd, dir, branch, merge } = await mkKeepEpic('epic-keep-refused-range');
+  commitFile(dir, 'one.txt', '1\n');
+  commitFile(cwd, 'README.md', 'main changed this\n');
+  fs.writeFileSync(path.join(dir, 'README.md'), 'uncommitted\n', 'utf8');
+  const landedTip = tipOf(dir, 'HEAD');
+  await merge();
+  expect(tipOf(dir, 'HEAD')).toBe(landedTip); // the reset really was refused
+  commitFile(dir, 'two.txt', '2\n');
+  const fork = await gitWorktree.resolveForkSha({ cwd, branch });
+  expect(git(['diff', '--name-only', fork, branch], cwd).trim()).toBe('two.txt');
+});
+
+test('keepCheckout: a branch made again under the same name ignores the mark of the old one', async () => {
+  const { cwd, dir, branch, merge } = await mkKeepEpic('epic-keep-again');
+  const key = `branch.${branch}.smKeptLanding`;
+  const marks = () => git(['config', '--local', '--default', '', '--get', key], cwd).trim();
+  commitFile(dir, 'one.txt', '1\n');
+  await merge();
+  const mark = marks();
+  expect(mark).toBe(tipOf(cwd, 'HEAD'));
+  await merge({ stopPreview: async () => {} });
+  expect(marks()).toBe(''); // deleting the branch dropped it
+
+  commitFile(cwd, 'main.txt', 'main\n');
+  const again = await gitWorktree.createEpicWorktree({ cwd, epicId: 'epic-keep-again' });
+  expect(again.branch).toBe(branch);
+  const created = tipOf(cwd, 'HEAD');
+  expect(await gitWorktree.resolveForkSha({ cwd, branch })).toBe(created);
+  // Even a mark that outlived its branch loses to the new creation point.
+  git(['config', '--local', key, mark], cwd);
+  expect(await gitWorktree.resolveForkSha({ cwd, branch })).toBe(created);
+});

@@ -91,4 +91,13 @@ const UNCOMMITTED_REF_PREFIX = 'refs/sm-uncommitted/';
  */
 const EPIC_REVIEW_REF_PREFIX = 'refs/sm-epic-review/';
 
-module.exports = { execGit, parseWorktreePorcelain, STRANDED_REF_PREFIX, UNCOMMITTED_REF_PREFIX, EPIC_REVIEW_REF_PREFIX };
+/**
+ * Config key marking where a live Epic's kept branch starts again after
+ * `epic.merge` landed it (epicWorktreeMerge.cjs): everything up to that commit
+ * is on main, so gitWorktree.resolveForkSha counts from there. Branch config,
+ * not a ref: `git branch -D` drops it with the branch whoever deletes it, and
+ * no `git log --all` credit scan sees it.
+ */
+const keptLandingKey = (/** @type {string} */ branch) => `branch.${branch}.smKeptLanding`;
+
+module.exports = { execGit, parseWorktreePorcelain, STRANDED_REF_PREFIX, UNCOMMITTED_REF_PREFIX, EPIC_REVIEW_REF_PREFIX, keptLandingKey };

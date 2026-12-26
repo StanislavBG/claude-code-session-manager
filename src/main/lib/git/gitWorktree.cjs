@@ -3494,6 +3494,8 @@ async function listStrandedPins({ cwd, key, sinceMs }) {
 /**
  * Recover the commit `branch` forked from. Returns `recorded` when it resolves
  * to a commit that is an ancestor of (or equal to) the branch tip; else the
+ * commit a kept Epic branch last landed at (keptLandingKey) when that is an
+ * ancestor of the tip and not older than the branch itself; else the
  * oldest `git reflog` entry of refs/heads/<branch> (its creation point) when
  * that is an ancestor of the tip; else null. Never throws. The branch is
  * always addressed as refs/heads/<branch>, so a '-'-prefixed name can't be
@@ -3519,15 +3521,27 @@ async function resolveForkSha({ cwd, branch, recorded }) {
     let out = '';
     try {
       out = await execGit(['reflog', 'show', '--format=%H', ref, '--'], { cwd, timeout: 10_000 });
-    } catch {
-      return null;
-    }
+    } catch { /* no reflog: the landing mark may still answer */ }
     const entries = String(out).split('\n').map((l) => l.trim()).filter(Boolean);
-    const oldest = entries.length ? entries[entries.length - 1] : null;
-    if (oldest && /^[0-9a-f]{40,64}$/.test(oldest) && (await isAncestorOf(cwd, oldest, tip)) === true) return oldest;
-    return null;
+    const last = entries.length ? entries[entries.length - 1] : null;
+    const created = last && /^[0-9a-f]{40,64}$/.test(last) && (await isAncestorOf(cwd, last, tip)) === true ? last : null;
+    const landed = await readKeptLanding(cwd, branch);
+    // A mark older than the branch belongs to an earlier branch of the same name: the creation point wins.
+    if (landed && (await isAncestorOf(cwd, landed, tip)) === true
+      && (!created || (await isAncestorOf(cwd, created, landed)) === true)) return landed;
+    return created;
   } catch {
     return null;
+  }
+}
+
+/** The commit `branch` was last landed at while kept (keptLandingKey), or null. Never throws. */
+async function readKeptLanding(cwd, branch) {
+  try {
+    const sha = (await execGit(['config', '--local', '--get', sharedGitExec.keptLandingKey(branch)], { cwd, timeout: 10_000 })).trim();
+    return /^[0-9a-f]{40,64}$/.test(sha) ? await tryResolveCommit(cwd, `${sha}^{commit}`) : null;
+  } catch {
+    return null; // not set
   }
 }
 

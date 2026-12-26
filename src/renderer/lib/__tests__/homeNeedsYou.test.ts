@@ -212,17 +212,64 @@ describe('buildNeedsYouRows', () => {
       ])
     })
 
-    it('appends outside rows after existing rows, oldest first, open only', () => {
+    it('puts notes before proposals, newest first, open only', () => {
       const sessions = { e: { id: 'e', cwd: '/x', goalText: 'g' } }
       const items = [
-        item({ id: 'new', createdAt: '2026-11-21T00:00:00.000Z' }),
-        item({ id: 'gone', status: 'answered', createdAt: '2026-11-01T00:00:00.000Z' }),
+        item({ id: 'undated', createdAt: 'not a date' }),
         item({ id: 'old', app: 'kiln', createdAt: '2026-11-19T00:00:00.000Z', link: null, options: null }),
+        item({ id: 'gone', status: 'answered', createdAt: '2026-11-22T00:00:00.000Z' }),
+        item({ id: 'new', createdAt: '2026-11-21T00:00:00.000Z' }),
       ]
-      const rows = buildNeedsYouRows(sessions, {}, [], 0, items as Parameters<typeof buildNeedsYouRows>[4])
-      expect(rows.map((r) => r.id)).toEqual(['proposed:e', 'outside:kiln:old', 'outside:portfolio:new'])
+      const rows = buildNeedsYouRows(sessions, {}, [], 0, items)
+      expect(rows.map((r) => r.id)).toEqual([
+        'outside:portfolio:new', 'outside:kiln:old', 'outside:portfolio:undated', 'proposed:e',
+      ])
       expect(rows[1]).toMatchObject({ link: null, options: null, meta: 'kiln' })
-      expect(rows[0]).not.toHaveProperty('app')
+      expect(rows[3]).not.toHaveProperty('app')
+    })
+
+    it('orders every kind of row by what holds up work', () => {
+      const sessions = { e: { id: 'e', cwd: '/x', goalText: 'g' } }
+      const chats = { q: { ticketHistory: [{ id: 't1', tabId: 'q', cwd: '/x', status: 'needs-input', text: 'which port?' }] } }
+      const job = { title: 't', cwd: '/x', error: null }
+      const jobs = [
+        { ...job, slug: 'f', status: 'failed' },
+        { ...job, slug: 'o', status: 'running', overrun: { ratio: 2, ranMs: 1, estimateMinutes: 1, at: '2026-11-20T00:00:00.000Z' } },
+        { ...job, slug: 'q', status: 'quarantined' },
+      ]
+      const confirm = (id: string, createdAt: string) =>
+        item({ app: 'tool-risk', id, createdAt, options: null, why: `A job tried \`Bash: ls\`. Args digest: ${'a'.repeat(64)}.` })
+      const items = [
+        item({ id: 'note-old', createdAt: '2026-11-19T00:00:00.000Z' }),
+        confirm('c-new', '2026-11-18T00:00:00.000Z'),
+        item({ id: 'note-new', createdAt: '2026-11-21T00:00:00.000Z' }),
+        confirm('c-old', '2026-11-17T00:00:00.000Z'),
+      ]
+      expect(buildNeedsYouRows(sessions, chats, jobs, 0, items).map((r) => r.id)).toEqual([
+        'needs-input:t1',
+        'outside:tool-risk:c-old',
+        'outside:tool-risk:c-new',
+        'job:f',
+        'job:o',
+        'job:q',
+        'outside:portfolio:note-new',
+        'outside:portfolio:note-old',
+        'proposed:e',
+      ])
+    })
+
+    it('links a note to its session when it has both epicId and cwd', () => {
+      const link = { epicId: 'epic-1', cwd: '/home/user/Projects/sigma' }
+      const [own] = buildNeedsYouRows({}, {}, [], 0, [item({ app: 'session.sigma', ...link })])
+      expect(own).toMatchObject({ ...link, project: 'sigma', meta: 'Left by a session in sigma', app: 'session.sigma' })
+      const [other] = buildNeedsYouRows({}, {}, [], 0, [item(link)])
+      expect(other).toMatchObject({ ...link, project: 'sigma', meta: 'portfolio' })
+    })
+
+    it.each([{}, { epicId: 'epic-1' }, { cwd: '/home/user/Projects/sigma' }])('leaves a note unlinked with only %o', (part) => {
+      const [row] = buildNeedsYouRows({}, {}, [], 0, [item({ app: 'session.sigma', ...part })])
+      expect(row).toMatchObject({ epicId: null, project: '', meta: 'session.sigma' })
+      expect(row).not.toHaveProperty('cwd')
     })
 
     it('defaults to no outside rows', () => {

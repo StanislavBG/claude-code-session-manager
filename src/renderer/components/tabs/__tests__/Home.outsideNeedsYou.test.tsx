@@ -7,11 +7,18 @@ import { NeedsYouSection } from '../Home'
 import { useOutsideNeedsYou } from '../../../lib/useOutsideNeedsYou'
 import { buildNeedsYouRows, type OutsideItemLite } from '../../../lib/homeNeedsYou'
 import { toast } from '../../../state/toast'
+import { openProjectSession } from '../../../lib/homeOpenProject'
+
+vi.mock('../../../lib/homeOpenProject', async (orig) => ({
+  ...(await orig<typeof import('../../../lib/homeOpenProject')>()),
+  openProjectSession: vi.fn(),
+}))
 
 let container: HTMLDivElement | null = null
 let root: Root | null = null
 let answerMock: ReturnType<typeof vi.fn>
 let openMock: ReturnType<typeof vi.fn>
+const navigateMock = vi.fn()
 
 const item = (over: Partial<OutsideItemLite> = {}): OutsideItemLite => ({
   app: 'Portfolio',
@@ -29,7 +36,7 @@ const item = (over: Partial<OutsideItemLite> = {}): OutsideItemLite => ({
 function Harness({ items }: { items: OutsideItemLite[] }) {
   const { answer } = useOutsideNeedsYou()
   const rows = buildNeedsYouRows({}, {}, [], 0, items)
-  return createElement(NeedsYouSection, { rows, onAnswer: answer })
+  return createElement(NeedsYouSection, { rows, onAnswer: answer, onNavigate: navigateMock })
 }
 
 async function mount(items: OutsideItemLite[]) {
@@ -61,6 +68,8 @@ const expand = async (el: HTMLElement, title: string) =>
   click(buttons(el).find((b) => b.textContent?.includes(title))!)
 
 beforeEach(() => {
+  navigateMock.mockClear()
+  vi.mocked(openProjectSession).mockClear()
   answerMock = vi.fn().mockResolvedValue({ ok: true, item: {} })
   openMock = vi.fn().mockResolvedValue(undefined)
   ;(window as unknown as { api: unknown }).api = {
@@ -148,6 +157,27 @@ describe('NeedsYouSection outside-item rows', () => {
     ])
     await expand(el, 'No digest')
     expect(rowButtons(el)).toEqual([])
+    await expand(el, 'With digest')
+    expect(rowButtons(el)).toEqual(['Approve', 'Deny'])
+  })
+
+  it('Open session on a linked note opens that session and leaves the note open', async () => {
+    const el = await mount([item({ options: null, link: null, epicId: 'epic-1', cwd: '/home/user/Projects/sigma' })])
+    await expand(el, 'Ship the')
+    expect(rowButtons(el)).toEqual(['Open session', 'Done'])
+    await click(button(el, 'Open session')!)
+    expect(vi.mocked(openProjectSession).mock.calls).toEqual([['epic-1', '/home/user/Projects/sigma']])
+    expect(navigateMock.mock.calls).toEqual([['terminal']])
+    expect(answerMock).not.toHaveBeenCalled()
+  })
+
+  it('shows no Open session without an epicId, or on a confirm row', async () => {
+    const el = await mount([
+      item(),
+      item({ app: 'tool-risk', id: 'c-1', title: 'With digest', options: null, link: null, epicId: 'epic-1', cwd: '/x', why: `A job tried \`Bash: ls\`. Args digest: ${'a'.repeat(64)}.` }),
+    ])
+    await expand(el, 'Ship the')
+    expect(button(el, 'Open session')).toBeUndefined()
     await expand(el, 'With digest')
     expect(rowButtons(el)).toEqual(['Approve', 'Deny'])
   })

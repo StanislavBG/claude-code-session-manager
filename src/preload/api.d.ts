@@ -468,6 +468,9 @@ export interface NeedsYouItem {
   /** 2-5 distinct choices; null = no answer buttons (informational only). */
   options: string[] | null;
   externalRef: string | null;
+  /** The session the item belongs to; set together with `cwd`, absent on unlinked items. */
+  epicId?: string;
+  cwd?: string;
   status: 'open' | 'answered' | 'withdrawn';
   answer: string | null;
   createdAt: string;

@@ -584,6 +584,9 @@ export function NeedsYouSection({
                     )}
                     {row.kind === 'outside-item' && !row.confirm && (
                       <>
+                        {row.epicId && (
+                          <NeedsButton onClick={() => openChat(row)}>Open session</NeedsButton>
+                        )}
                         {(row.options ?? []).map((opt) => (
                           <NeedsButton key={opt} onClick={() => answerOutside(row, opt)} disabled={busyId === row.id}>{opt}</NeedsButton>
                         ))}

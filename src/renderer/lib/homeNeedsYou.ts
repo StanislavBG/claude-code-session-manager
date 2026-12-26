@@ -9,6 +9,7 @@
 //     PRD-authoring lockdown gate; see scheduler.cjs's reconcile())
 //   - an open item an outside app posted (window.api.needsYou — main's
 //     feedback-remote/needsYouStore.cjs)
+// Rows are ordered by what holds up work: an open question holds up a session, a proposal can wait.
 // Kept dependency-free (plain shapes, no store imports) so it is
 // unit-testable without mocking zustand — same shape as homeSessionRows.ts.
 import { projectNameFromCwd } from './homeProjectRows'
@@ -61,6 +62,9 @@ export interface OutsideItemLite {
   options: string[] | null
   status: string
   createdAt: string
+  /** The session the item belongs to; the item is linked only when `cwd` is set too. */
+  epicId?: string
+  cwd?: string
 }
 
 export type NeedsYouKind =
@@ -78,9 +82,9 @@ export interface NeedsYouRow {
   detail: string
   meta: string
   project: string | null
-  /** Full project folder for 'proposed-epic' / 'needs-input' rows — Open session activates its tab. */
+  /** Full project folder for 'proposed-epic' / 'needs-input' / linked 'outside-item' rows — Open session activates its tab. */
   cwd?: string
-  /** Epic id for 'proposed-epic' / 'needs-input' rows (drives Approve/Open actions). */
+  /** Epic id for 'proposed-epic' / 'needs-input' / linked 'outside-item' rows (drives Approve/Open actions). */
   epicId: string | null
   /** Job slug for 'job-failed' / 'job-quarantined' rows (drives Retry / Adopt). */
   jobSlug: string | null
@@ -129,6 +133,9 @@ export function parseToolConfirmation(item: Pick<OutsideItemLite, 'app' | 'why' 
   return { tool, summary: sep === -1 ? '' : what.slice(sep + 2).trim(), argsDigest: digest[1] }
 }
 
+/** App-name prefix of a note a session posts about itself (`session.<project folder name>`). */
+const SESSION_APP_PREFIX = 'session.'
+
 /** Finds the recorded quarantine timestamp, if any — see ScheduleJobLite.statusHistory. */
 function quarantinedAtMs(job: ScheduleJobLite): number | null {
   const entry = (job.statusHistory ?? []).find((h) => h.to === 'quarantined')
@@ -148,7 +155,9 @@ function quarantinedAtMs(job: ScheduleJobLite): number | null {
  * `now` defaults to Date.now() and only affects a quarantined row's
  * `escalated` flag — pass it explicitly in tests for determinism.
  * `outside` is window.api.needsYou.list()'s items; only `status === 'open'`
- * entries surface, appended after every other row, oldest `createdAt` first.
+ * entries surface.
+ * Order: questions, tool confirmations (oldest first), jobs, the other outside
+ * items (newest `createdAt` first, unreadable dates last), proposed Epics.
  */
 export function buildNeedsYouRows(
   sessions: Record<string, ProposedEpicLite>,
@@ -157,11 +166,15 @@ export function buildNeedsYouRows(
   now: number = Date.now(),
   outside: readonly OutsideItemLite[] = [],
 ): NeedsYouRow[] {
-  const rows: NeedsYouRow[] = []
+  const proposals: NeedsYouRow[] = []
+  const questions: NeedsYouRow[] = []
+  const jobRows: NeedsYouRow[] = []
+  const confirms: NeedsYouRow[] = []
+  const notes: NeedsYouRow[] = []
 
   for (const id of Object.keys(sessions)) {
     const s = sessions[id]
-    rows.push({
+    proposals.push({
       id: `proposed:${id}`,
       kind: 'proposed-epic',
       label: 'Proposed Epic — awaiting approval',
@@ -178,7 +191,7 @@ export function buildNeedsYouRows(
     const history = chats[epicId]?.ticketHistory ?? []
     const last = history[history.length - 1]
     if (!last || last.status !== 'needs-input') continue
-    rows.push({
+    questions.push({
       id: `needs-input:${last.id}`,
       kind: 'needs-input',
       label: 'Session is asking a question',
@@ -200,7 +213,7 @@ export function buildNeedsYouRows(
       const quarantinedAt = quarantinedAtMs(job)
       const ageMs = quarantinedAt != null ? now - quarantinedAt : null
       const escalated = ageMs != null && ageMs >= QUARANTINE_ESCALATE_MS
-      rows.push({
+      jobRows.push({
         id: `job:${job.slug}`,
         kind: 'job-quarantined',
         label: escalated ? 'Quarantined PRD — stale, needs adoption' : 'Scheduler PRD quarantined',
@@ -221,7 +234,7 @@ export function buildNeedsYouRows(
     // a stale field ever survives on a terminal row on disk.
     if (job.status === 'running' && job.overrun) {
       const { ratio, ranMs, estimateMinutes } = job.overrun
-      rows.push({
+      jobRows.push({
         id: `job:${job.slug}`,
         kind: 'job-overrunning',
         label: 'Scheduler job running over its own estimate',
@@ -238,7 +251,7 @@ export function buildNeedsYouRows(
     // ladder), so it is the scheduler's work, not a request for the human.
     // A cancelled row was a human's decision, not a failure to act on.
     if (job.status !== 'failed' || job.cancelled === true) continue
-    rows.push({
+    jobRows.push({
       id: `job:${job.slug}`,
       kind: 'job-failed',
       label: 'Scheduler job failed',
@@ -250,27 +263,35 @@ export function buildNeedsYouRows(
     })
   }
 
-  const open = outside
-    .filter((it) => it.status === 'open')
-    .sort((a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0))
-  for (const it of open) {
-    const confirm = parseToolConfirmation(it)
-    rows.push({
+  const createdMs = (it: OutsideItemLite) => Date.parse(it.createdAt) || 0
+  const open = outside.filter((it) => it.status === 'open')
+  const toRow = (it: OutsideItemLite, confirm: ToolConfirmation | null): NeedsYouRow => {
+    const link = it.epicId && it.cwd ? { epicId: it.epicId, cwd: it.cwd } : null
+    const project = link ? projectNameFromCwd(link.cwd) : ''
+    return {
       id: `outside:${it.app}:${it.id}`,
       kind: 'outside-item',
       label: it.title,
       detail: it.why,
-      meta: it.app,
-      project: '',
+      meta: link && it.app.startsWith(SESSION_APP_PREFIX) ? `Left by a session in ${project}` : it.app,
+      project,
       epicId: null,
+      ...link,
       jobSlug: null,
       app: it.app,
       itemId: it.id,
       link: it.link,
       options: it.options,
       ...(confirm ? { confirm } : {}),
-    })
+    }
+  }
+  for (const it of [...open].sort((a, b) => createdMs(a) - createdMs(b))) {
+    const confirm = parseToolConfirmation(it)
+    if (confirm) confirms.push(toRow(it, confirm))
+  }
+  for (const it of [...open].sort((a, b) => createdMs(b) - createdMs(a))) {
+    if (!parseToolConfirmation(it)) notes.push(toRow(it, null))
   }
 
-  return rows
+  return [...questions, ...confirms, ...jobRows, ...notes, ...proposals]
 }

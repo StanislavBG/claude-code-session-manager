@@ -73,7 +73,7 @@ ensureCliCapsProbed().catch(() => {});
 const launchFailure = require('./lib/scheduler/launchFailure.cjs');
 const { createTurnTracker } = require('./lib/scheduler/pendingBackgroundTasks.cjs');
 const { isProtectedClaudePath, sandboxWarnings } = require('./lib/prd/prdSandboxWarnings.cjs');
-const { sandboxLimitFromStreamJson, environmentLimitStamp, environmentLimitMessage, ENVIRONMENT_LIMIT_MESSAGE } = require('./lib/scheduler/sandboxEnvironmentLimit.cjs');
+const { sandboxLimitFromLog, environmentLimitStamp, environmentLimitMessage, ENVIRONMENT_LIMIT_MESSAGE } = require('./lib/scheduler/sandboxEnvironmentLimit.cjs');
 const { sandboxEnvironmentPaths, describeSandboxWiden } = require('./lib/scheduler/sandboxWidenGuard.cjs');
 const { decideVerifyDowngrade } = require('./lib/scheduler/refireCap.cjs');
 const { finalizeReasonFor } = require('./lib/scheduler/finalizeReason.cjs');
@@ -9328,7 +9328,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
         removeSandboxTmp();
         // Only the OS-sandboxed run can hit a sandbox refusal; stamped at finalize if the row ends failed/needs_review.
         const sandboxLimit = sandboxMeta.level === 'os-sandbox'
-          ? sandboxLimitFromStreamJson(readTail(logPath, 16384), sandboxWriteRoots ? { writeRoots: sandboxWriteRoots } : {}) : null;
+          ? sandboxLimitFromLog(logPath, sandboxWriteRoots ? { writeRoots: sandboxWriteRoots } : {}) : null;
         const settle = () => resolve({
           exitCode: effectiveCode, durationMs, rateLimited, networkError, sandboxLimit, launchFailure: launchFailed, resultStats,
           leakedDescendants: leaked, sessionId, killedByWatchdog: effectiveKilledByWatchdog, budgetKillReason,

@@ -830,7 +830,7 @@ Decided 2026-12-10 ([Remote reach bullet](managed-agents-alignment.md#environmen
 
 - `http` beyond loopback: https on port 443 to a dotted public DNS name only — no IP literals, no private-use suffixes (`httpCriterionUrlAllowed` in `prdCriteria.cjs`). The name resolves once; if ANY address is loopback, private, link-local, CGNAT, multicast, reserved or NAT64, the check is refused. The request connects to that vetted address (no rebinding), TLS verified.
 - `gh`: host-side `gh api --method GET --include <path>`, no shell. Paths (`ghApiPathAllowed`): only `/repos/<o>/<r>`, `/repos/<o>/<r>/pages`, `/users/<u>`, `/orgs/<o>`; no query, no `.`/`..`. The host's gh credentials never reach the job; gh missing or unauthenticated → unverifiable (`ok: null`).
-- Two `environmentLimit` kinds (`sandboxEnvironmentLimit.cjs`) stop the auto fix plan, since a re-run hits the same wall: `network-allowlist` (a `<sandbox_violations>` host-not-allowed deny) and `credential-denied` (gh's `gh auth login` notice).
+- Two `environmentLimit` kinds (`sandboxEnvironmentLimit.cjs`) stop the auto fix plan, since a re-run hits the same wall: `network-allowlist` (a `<sandbox_violations>` host-not-allowed deny) and `credential-denied` (gh's `gh auth login` notice). A host the run names in its FAIL reason is looked up in the whole log; everything else in the last 16 KB.
 - A project that needs a host inside its job sandbox: a human adds it to `.claude/environments/<name>.json`.
 
 ### Dispatch-time live checks

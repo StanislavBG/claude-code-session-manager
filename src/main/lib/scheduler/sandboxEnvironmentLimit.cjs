@@ -1,15 +1,18 @@
 'use strict';
 
 /**
- * Pure classifier: did the OS job sandbox itself refuse something the job
+ * Classifier: did the OS job sandbox itself refuse something the job
  * tried? Such a failure is an environment limit, not a code defect — an
  * auto-fix investigation runs in the same sandbox and hits the same wall
  * (Self 1313 -> 1313-fix). Deliberately narrow: each pattern needs the
  * sandbox-specific symptom AND its object on one line, so an ordinary EACCES
  * in user code or the bare word "sandbox" never matches.
+ *
+ * sandboxLimitFromLog reads the run's log file; every other function is pure.
  */
 
 const nodePath = require('node:path');
+const { readTail } = require('../util/fileTail.cjs');
 
 const PATTERNS = [
   ['claude-dir-write', /^(?=[^\n]*(?:denied|EPERM|EACCES|read-only|not permitted|\bblocked\b|\bblocks\b))[^\n]*?(?:sandbox[^\n]{0,80}\.claude\/|\.claude\/[^\n]{0,80}sandbox)|(?:Operation not permitted|Permission denied|Errno 30|Read-only file system|read-only filesystem)[^\n]{0,160}\.claude\/|\.claude\/[^\n]{0,160}(?:Operation not permitted|Permission denied|Errno 30|Read-only file system|read-only filesystem)/im],
@@ -24,6 +27,26 @@ const ERROR_LINE = /(?:Operation not permitted|Errno 30|Read-only file system)/i
 const ENVIRONMENT_LIMIT_MESSAGE =
   'environment limit (job sandbox), not a code bug — see PRD_AUTHORING.md#job-sandbox-limits';
 
+const LOG_TAIL_BYTES = 16384;
+const DENY_LINE = /^\s*deny network-outbound (\S+):\d+ \(host is not on the allow list\)/;
+
+/**
+ * Hosts refused in the <sandbox_violations> blocks of one text, in order.
+ * @param {string[]} lines
+ * @returns {{ host: string, evidence: string }[]}
+ */
+function deniedHosts(lines) {
+  const out = [];
+  let inBlock = false;
+  for (const line of lines) {
+    if (/<sandbox_violations>/.test(line)) { inBlock = true; continue; }
+    if (/<\/sandbox_violations>/.test(line)) { inBlock = false; continue; }
+    const m = inBlock && DENY_LINE.exec(line);
+    if (m) out.push({ host: m[1], evidence: line.trim().slice(0, 200) });
+  }
+  return out;
+}
+
 /**
  * Grants the sandbox refused, detected in any Bash tool_result (is_error or not):
  * a deny line inside a <sandbox_violations> block, or gh's two-line no-auth notice.
@@ -33,14 +56,8 @@ const ENVIRONMENT_LIMIT_MESSAGE =
 function detectGrantLimit(text) {
   if (typeof text !== 'string' || !text) return null;
   const lines = text.split(/\r?\n/);
-  let inBlock = false;
-  for (const line of lines) {
-    if (/<sandbox_violations>/.test(line)) { inBlock = true; continue; }
-    if (/<\/sandbox_violations>/.test(line)) { inBlock = false; continue; }
-    if (inBlock && /^\s*deny network-outbound \S+:\d+ \(host is not on the allow list\)/.test(line)) {
-      return { kind: 'network-allowlist', evidence: line.trim().slice(0, 200) };
-    }
-  }
+  const [denied] = deniedHosts(lines);
+  if (denied) return { kind: 'network-allowlist', evidence: denied.evidence };
   for (let i = 0; i + 1 < lines.length; i++) {
     if (/To get started with GitHub CLI, please run: {1,2}gh auth login/.test(lines[i])
       && /^Alternatively, populate the GH_TOKEN environment variable/.test(lines[i + 1])) {
@@ -57,7 +74,7 @@ function detectGrantLimit(text) {
 function environmentLimitMessage(kind, evidence) {
   const ev = evidence ? ` (${String(evidence).slice(0, 200)})` : '';
   if (kind === 'network-allowlist') {
-    return `environment limit: the job sandbox allow-list blocked the host${ev}; a re-run hits the same wall — use a scheduler-run http criterion, or have a human add the host to the project environment file under .claude/environments`;
+    return `environment limit: the job sandbox allow-list blocked the host${ev}; a re-run hits the same wall — run that step from the session's chat, use a scheduler-run http criterion, or have a human add the host to the project environment file under .claude/environments`;
   }
   if (kind === 'credential-denied') {
     return `environment limit: jobs never hold gh credentials${ev}; a re-run hits the same wall — use a scheduler-run gh criterion`;
@@ -158,6 +175,65 @@ function detectSandboxPatternsPerLine(lines) {
   return null;
 }
 
+/** Decoded text of a tool_result item (string or text-block content). */
+function toolResultText(item) {
+  if (typeof item.content === 'string') return item.content;
+  if (!Array.isArray(item.content)) return '';
+  return item.content.filter((b) => b && b.type === 'text').map((b) => b.text ?? '').join('');
+}
+
+/** A result event's structured output when it is a plain object, else undefined. */
+function structuredOutputOf(ev) {
+  const so = ev.structured_output ?? ev.structuredOutput;
+  return so && typeof so === 'object' && !Array.isArray(so) ? so : undefined;
+}
+
+/** Does `host` stand in `reason` as a whole name, not as part of a longer one? */
+function namesHost(reason, host) {
+  const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![a-z0-9.-])${escaped}(?![a-z0-9-]|\\.[a-z0-9])`, 'i').test(reason);
+}
+
+/**
+ * The refused host the run itself blames: named in its final FAIL reason AND
+ * denied in a Bash result anywhere in the log. A deny line alone may be one the
+ * run worked around, so the reason decides.
+ * @param {string} text whole stream-json log
+ * @returns {null | { kind: 'network-allowlist', evidence: string }}
+ */
+function deniedHostInFailReason(text) {
+  if (typeof text !== 'string' || !text) return null;
+  const bashIds = new Set();
+  const denied = [];
+  let last = null;
+  for (const line of text.split('\n')) {
+    // Parse only the lines that can matter: a whole log can be large.
+    if (!line.includes('"type":"result"') && !line.includes('"name":"Bash"') && !line.includes('deny network-outbound ')) continue;
+    let ev;
+    try { ev = JSON.parse(line); } catch { continue; }
+    if (!ev || typeof ev !== 'object') continue;
+    if (ev.type === 'result') { last = ev; continue; }
+    const content = ev.message && Array.isArray(ev.message.content) ? ev.message.content : [];
+    for (const item of content) {
+      if (!item || typeof item !== 'object') continue;
+      if (ev.type === 'assistant' && item.type === 'tool_use' && item.name === 'Bash' && item.id) {
+        bashIds.add(item.id);
+      } else if (ev.type === 'user' && item.type === 'tool_result' && bashIds.has(item.tool_use_id)) {
+        denied.push(...deniedHosts(toolResultText(item).split(/\r?\n/)));
+      }
+    }
+  }
+  if (!last || denied.length === 0) return null;
+  // Lazy require: runVerify.cjs is large.
+  const { scanSentinel, scanSentinelReason } = require('../../runVerify.cjs');
+  const structuredOutput = structuredOutputOf(last);
+  const resultEvent = { resultText: typeof last.result === 'string' ? last.result : '', ...(structuredOutput ? { structuredOutput } : {}) };
+  if (scanSentinel(resultEvent, []) !== 'fail') return null;
+  const reason = scanSentinelReason(resultEvent, []);
+  const named = denied.find((d) => namesHost(reason, d.host));
+  return named ? { kind: 'network-allowlist', evidence: named.evidence } : null;
+}
+
 /**
  * Detect a sandbox refusal in a stream-json log tail. Only text the sandbox
  * itself produced is considered: decoded Bash tool_result content, and the
@@ -186,8 +262,7 @@ function sandboxLimitFromStreamJson(text, opts = {}) {
     if (!ev || typeof ev !== 'object') continue;
     if (ev.type === 'result' && typeof ev.result === 'string') {
       resultText = ev.result;
-      const so = ev.structured_output ?? ev.structuredOutput;
-      if (so && typeof so === 'object' && !Array.isArray(so)) structuredOutput = so;
+      structuredOutput = structuredOutputOf(ev) ?? structuredOutput;
       continue;
     }
     const content = ev.message && Array.isArray(ev.message.content) ? ev.message.content : null;
@@ -198,11 +273,7 @@ function sandboxLimitFromStreamJson(text, opts = {}) {
         bashIds.add(item.id);
       } else if (ev.type === 'user' && item.type === 'tool_result' && bashIds.has(item.tool_use_id)) {
         if (hit) continue;
-        const body = typeof item.content === 'string'
-          ? item.content
-          : Array.isArray(item.content)
-            ? item.content.filter((b) => b && b.type === 'text').map((b) => b.text ?? '').join('')
-            : '';
+        const body = toolResultText(item);
         if (!grantHit) grantHit = detectGrantLimit(body);
         if (item.is_error === true) hit = detectBashBody(body, writeRoots);
       }
@@ -219,6 +290,22 @@ function sandboxLimitFromStreamJson(text, opts = {}) {
 }
 
 /**
+ * The sandbox refusal behind a run, read from its log file. A long run can meet
+ * the wall far above the tail, so a FAIL is also looked up in the whole log.
+ * The substrings are matched raw: in the log the verdict stands inside a JSON
+ * string; a run with a JSON schema (a validator) reports it as `schedulerVerdict`.
+ * @param {string} logPath
+ * @param {{ writeRoots?: string[] }} [opts]
+ * @returns {ReturnType<typeof sandboxLimitFromStreamJson>}
+ */
+function sandboxLimitFromLog(logPath, opts = {}) {
+  const tail = readTail(logPath, LOG_TAIL_BYTES);
+  const failed = tail.includes('SCHEDULER_VERDICT: FAIL') || tail.includes('"schedulerVerdict":"FAIL"');
+  return (failed ? deniedHostInFailReason(readTail(logPath, Infinity)) : null)
+    ?? sandboxLimitFromStreamJson(tail, opts);
+}
+
+/**
  * Finalize stamp/clear decision for a job row.
  * @returns {{ environmentLimit: object|null, error: string|null }}
  */
@@ -229,4 +316,4 @@ function environmentLimitStamp(sandboxLimit, status) {
   return { environmentLimit: null, error: null };
 }
 
-module.exports = { detectSandboxEnvironmentLimit, sandboxLimitFromStreamJson, environmentLimitStamp, environmentLimitMessage, ENVIRONMENT_LIMIT_MESSAGE };
+module.exports = { detectSandboxEnvironmentLimit, sandboxLimitFromStreamJson, sandboxLimitFromLog, deniedHostInFailReason, environmentLimitStamp, environmentLimitMessage, ENVIRONMENT_LIMIT_MESSAGE };

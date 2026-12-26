@@ -140,6 +140,33 @@ test('executeJob falls back to job.cwd for the spawn cwd when no execCwd is supp
   }
 });
 
+test('a refused host named in the FAIL reason is found above the last 16 KB of the log', async () => {
+  const mainCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-denied-host-'));
+  fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
+  const runDir = fs.mkdtempSync(path.join(tmpHome, '.claude', 'sm-denied-host-run-'));
+  try {
+    const slug = `6914-denied-host-${process.pid}`;
+    const prdsDir = path.join(mainCwd, 'session-manager-operations', 'scheduler', 'prds');
+    fs.mkdirSync(prdsDir, { recursive: true });
+    fs.writeFileSync(path.join(prdsDir, `${slug}.md`), 'fetch a page', 'utf8');
+    const deny = 'deny network-outbound x.example.org:443 (host is not on the allow list)';
+    process.env.SM_CLAUDE_BIN = claudeStub.writeClaudeStub({ body: `
+      const say = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+      say({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: {} }] } });
+      say({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'b1', content: '<sandbox_violations>\\n${deny}\\n</sandbox_violations>' }] } });
+      for (let i = 0; i < 40; i++) say({ type: 'assistant', message: { content: [{ type: 'text', text: 'x'.repeat(1000) }] } });
+      say({ type: 'result', subtype: 'success', result: 'SCHEDULER_VERDICT: FAIL x.example.org is refused' });
+    ` });
+    const result = await executeJob({ slug, cwd: mainCwd }, runDir, mainCwd, () => Promise.resolve());
+    expect(fs.statSync(path.join(runDir, `${slug}.log`)).size).toBeGreaterThan(2 * 16384);
+    expect(result.sandboxLimit?.kind).toBe('network-allowlist');
+    expect(result.sandboxLimit.evidence).toBe(deny);
+  } finally {
+    fs.rmSync(mainCwd, { recursive: true, force: true });
+    fs.rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
 // ─── spawnJob end to end: project in a subfolder of a larger repo (fb_my0pb2pc_fgclv9ow) ───
 
 const EPIC = 'test-fixture-epic';

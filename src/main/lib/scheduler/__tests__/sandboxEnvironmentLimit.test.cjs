@@ -258,3 +258,108 @@ test('outside-write-roots: coreutils/bash forms inside roots are a miss', () => 
     expect(selectAutoFixTargets([row], { fixSlugExists: () => false })).toEqual([]);
   });
 }
+
+// --- the refused host named in the FAIL reason, looked up in the whole log ---
+{
+  const { mkdtempSync, writeFileSync, rmSync } = nodefs;
+  const m = require('../sandboxEnvironmentLimit.cjs');
+  const denyLine = (host) => `deny network-outbound ${host}:443 (host is not on the allow list)`;
+  const block = (...hosts) => `curl: (56) CONNECT tunnel failed\n<sandbox_violations>\n${hosts.map(denyLine).join('\n')}\n</sandbox_violations>`;
+  const result = (text, extra = {}) => j({ type: 'result', subtype: 'success', result: text, ...extra });
+  const fail = (reason) => result(`Report.\nSCHEDULER_VERDICT: FAIL ${reason}`);
+  const filler = Array.from({ length: 60 }, (_, i) => j({ type: 'assistant', message: { content: [{ type: 'text', text: `step ${i} ${'x'.repeat(500)}` }] } }));
+  const denied = (...hosts) => [bashUse('b1'), toolRes('b1', block(...hosts), false)];
+  const lines = (...parts) => parts.flat().join('\n') + '\n';
+  const hit = (host) => ({ kind: 'network-allowlist', evidence: denyLine(host) });
+
+  test('deniedHostInFailReason: the named host is found far above the end', () => {
+    const text = lines(denied('other.io', 'x.org'), filler, fail('ac-2: X.org is not reachable from the sandbox'));
+    expect(m.deniedHostInFailReason(text)).toEqual(hit('x.org'));
+  });
+  test('deniedHostInFailReason: array content, sentence end, port and URL forms', () => {
+    const arr = [bashUse('b1'), toolRes('b1', [{ type: 'text', text: block('x.org') }])];
+    for (const reason of ['cannot reach x.org.', 'x.org:443 refused', 'https://x.org/a refused', '(x.org) refused', 'no x.org']) {
+      expect(m.deniedHostInFailReason(lines(arr, fail(reason)))).toEqual(hit('x.org'));
+    }
+  });
+  test('deniedHostInFailReason: null when the host is only part of a longer name', () => {
+    for (const name of ['max.org', 'x.org.example.com', 'a.x.org', 'my-x.org', 'x.org-mirror', 'xzorg']) {
+      expect(m.deniedHostInFailReason(lines(denied('x.org'), fail(`${name} is down`)))).toBeNull();
+    }
+  });
+  test('deniedHostInFailReason: null when no refused host is named or the run did not FAIL', () => {
+    expect(m.deniedHostInFailReason(lines(denied('x.org'), fail('the unit tests are red')))).toBeNull();
+    expect(m.deniedHostInFailReason(lines(denied('x.org'), result('x.org was refused, worked around\nSCHEDULER_VERDICT: PASS')))).toBeNull();
+    expect(m.deniedHostInFailReason(lines(denied('x.org')))).toBeNull();
+    const passed = result('SCHEDULER_VERDICT: FAIL x.org', { structured_output: { schedulerVerdict: 'PASS' } });
+    expect(m.deniedHostInFailReason(lines(denied('x.org'), passed))).toBeNull();
+    // The last result event is the run's own final say.
+    expect(m.deniedHostInFailReason(lines(denied('x.org'), fail('x.org refused'), result('SCHEDULER_VERDICT: PASS')))).toBeNull();
+    expect(m.deniedHostInFailReason('')).toBeNull();
+    expect(m.deniedHostInFailReason(null)).toBeNull();
+  });
+  test('deniedHostInFailReason: a deny line in a Read result, in assistant text or outside a block does not count', () => {
+    const end = fail('x.org refused');
+    const quoted = j({ type: 'assistant', message: { content: [{ type: 'text', text: block('x.org') }] } });
+    expect(m.deniedHostInFailReason(lines(readUse('r1'), toolRes('r1', block('x.org'), false), end))).toBeNull();
+    expect(m.deniedHostInFailReason(lines(quoted, end))).toBeNull();
+    expect(m.deniedHostInFailReason(lines(bashUse('b1'), toolRes('b1', denyLine('x.org'), false), end))).toBeNull();
+  });
+  test('deniedHostInFailReason: damaged lines are skipped', () => {
+    const bad = ['{"type":"result","resu', '{"name":"Bash"', 'deny network-outbound x', 'null "type":"result"', j({ type: 'user', message: { content: [null, 'deny network-outbound '] } })];
+    expect(m.deniedHostInFailReason(lines(bad, denied('x.org'), bad, fail('x.org refused'), bad))).toEqual(hit('x.org'));
+  });
+
+  const withLog = (text, fn) => {
+    const dir = mkdtempSync(nodepath.join(require('node:os').tmpdir(), 'sm-limit-log-'));
+    try {
+      const file = nodepath.join(dir, 'run.log');
+      writeFileSync(file, text);
+      return fn(file);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  const claudeDirFail = [bashUse('b2'), toolRes('b2', "touch: cannot touch '.claude/agents/x': Read-only file system")];
+
+  test('sandboxLimitFromLog: a log over 16 KB with the deny line near its start; the named host wins', () => {
+    const text = lines(denied('x.org'), filler, claudeDirFail, fail('x.org refused'));
+    expect(Buffer.byteLength(text)).toBeGreaterThan(2 * 16384);
+    expect(m.sandboxLimitFromStreamJson(text.slice(-16384)).kind).toBe('claude-dir-write');
+    expect(withLog(text, (f) => m.sandboxLimitFromLog(f))).toEqual(hit('x.org'));
+  });
+  test('sandboxLimitFromLog: a FAIL that stands only in structured_output', () => {
+    const end = result('{}', { structured_output: { schedulerVerdict: 'FAIL', failReason: 'x.org is refused' } });
+    expect(end).not.toContain('SCHEDULER_VERDICT');
+    expect(withLog(lines(denied('x.org'), filler, end), (f) => m.sandboxLimitFromLog(f, {}))).toEqual(hit('x.org'));
+  });
+  test('sandboxLimitFromLog: otherwise the answer is the one of the 16 KB tail', () => {
+    const early = lines(denied('x.org'), filler, fail('the unit tests are red'));
+    expect(withLog(early, (f) => m.sandboxLimitFromLog(f))).toBeNull();
+    const late = lines(filler, denied('x.org'), fail('the unit tests are red'));
+    expect(withLog(late, (f) => m.sandboxLimitFromLog(f))).toEqual(hit('x.org'));
+    const roots = lines(filler, bashUse('b1'), toolRes('b1', KILN), fail('lock'));
+    expect(withLog(roots, (f) => m.sandboxLimitFromLog(f, { writeRoots: ROOTS })).kind).toBe('outside-write-roots');
+    expect(withLog(roots, (f) => m.sandboxLimitFromLog(f))).toBeNull();
+  });
+  test('sandboxLimitFromLog: reads the whole log only when the tail shows a FAIL', () => {
+    const fs = require('node:fs');
+    const sizes = (text) => withLog(text, (f) => {
+      const real = fs.readSync;
+      const seen = [];
+      fs.readSync = (...a) => { seen.push(a[3]); return real(...a); };
+      try { m.sandboxLimitFromLog(f); } finally { fs.readSync = real; }
+      return seen;
+    });
+    const passed = lines(denied('x.org'), filler, result('SCHEDULER_VERDICT: PASS'));
+    const failed = lines(denied('x.org'), filler, fail('x.org'));
+    expect(sizes(passed)).toEqual([16384]);
+    expect(sizes(failed)).toEqual([16384, Buffer.byteLength(failed)]);
+  });
+  test('sandboxLimitFromLog: a missing or unreadable log gives null', () => {
+    expect(m.sandboxLimitFromLog('/nonexistent/run.log')).toBeNull();
+    expect(m.sandboxLimitFromLog(__dirname)).toBeNull();
+    expect(m.sandboxLimitFromLog(undefined)).toBeNull();
+  });
+  test('environmentLimitMessage: network-allowlist names the session chat first', () => {
+    expect(m.environmentLimitMessage('network-allowlist', 'x')).toMatch(/run that step from the session's chat.*http criterion.*\.claude\/environments/s);
+  });
+}

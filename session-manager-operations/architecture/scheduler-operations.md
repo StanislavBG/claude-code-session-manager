@@ -203,6 +203,14 @@ read over threshold while the gate stands down. Health's `scheduler_queue` now c
 
 ## 4. The `needs_review` recovery ladder
 
+**Self-repair is not a fix wave; keep both.** This ladder asks "did the job finish?": it starts on a
+park, before any validator verdict, and the scheduler works on that one job. A fix wave asks "is the
+finished work right?": it starts from a PLAN SETTLED digest, and the session that owns the plan queues
+it (rules: [`develop` SKILL.md](../../plugins/session-manager-dev/skills/develop/SKILL.md), Phase 2).
+They look alike only at rung 4, which also authors a fix PRD. Do not merge them: the ladder would lose
+its cheap git-only and same-session rungs, or a refutation would be answered by an agent that has not
+seen the plan. They run in order, so a job the ladder healed is still validated and can still be refuted.
+
 Six named rungs, defined once as the closed set `LADDER_RUNGS`
 (`src/main/lib/scheduler/needsReviewLedger.cjs`) and classified from the `source` string every
 `transitionJob` call carries (`classifyLadderRung`). The gauntlet at

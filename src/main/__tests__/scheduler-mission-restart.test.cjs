@@ -8,7 +8,7 @@
 
 'use strict';
 
-import { test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { test, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -67,7 +67,7 @@ afterAll(() => {
  * judges[i] = score | 'broken' | 'limit' | 'offline', compares[i] = 'x' | 'y'. `lost`
  * answers as the CLI does for a session it no longer has. `dirty` leaves an uncommitted
  * file, `placeholders` the empty files of a killed sandbox, `mainDirty` writes one into the main checkout, `terminal` = terminal_reason, `signal` = the
- * maker kills itself with it. `hold` makes the first judge
+ * maker kills itself with it, `hang` = it waits until someone kills it. `hold` makes the first judge
  * wait for a file, so a test can act while a round is being judged.
  */
 function writeStub(dir) {
@@ -115,6 +115,7 @@ function writeStub(dir) {
         runGit(['commit', '-q', '-m', 'round ' + (i + 1)]);
       }
       if (m.evidence && process.env.SM_MISSION_EVIDENCE_DIR) fs.writeFileSync(path.join(process.env.SM_MISSION_EVIDENCE_DIR, 'shot-' + (i + 1) + '.txt'), 'shot');
+      if (m.hang) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
       if (m.signal) {
         process.kill(process.pid, m.signal);
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);
@@ -706,12 +707,98 @@ test.each(LIMIT_METAS)('app start after the %s limit stopped a later maker: the 
   expect(onMain('work.txt')).toBe('round 1');
 }, 60_000);
 
-test('app start after a limit stopped the first maker: no scored round, the mission failed', async () => {
-  const row = await interruptedRound2(2 ** 22 + 1);
+test.each([
+  [...LIMIT_METAS[0], { status: 'needs_review', verifierVerdict: 'budget_exceeded', error: expect.stringContaining('wall-clock budget exceeded') }],
+  [...LIMIT_METAS[1], { status: 'failed', error: expect.stringContaining('idle-tail') }],
+  [...LIMIT_METAS[2], { status: 'failed', error: expect.stringContaining('memory cap') }],
+])('app start after the %s limit stopped the first maker: the row ends, the mission record stays open', async (_name, meta, end) => {
+  const cut = await interruptedRound2(2 ** 22 + 1);
   missionStore.writeMission(env.cwd, { ...record(), rounds: [], bestRound: null });
-  expect((await bootAfterKill(row, LIMIT_METAS[0][1])).status).toBe('failed');
-  expect(record()).toMatchObject({ status: 'failed', stopReason: 'maker-failed' });
+  const row = await bootAfterKill(cut, meta);
+  expect(row).toMatchObject({ ...end, missionProgress: { status: 'failed' } });
+  if (end.status === 'failed') expect(row.verifierVerdict).toBe(undefined);
+  expect(record()).toMatchObject({ status: 'running', stopReason: 'maker-failed', bestRound: null, rounds: [] });
   expect(mainHead()).toBe(env.base);
+}, 60_000);
+
+/** Sets the ended row back to pending as the scheduler does by itself, and dispatches it. */
+async function resetAndRunAgain(source) {
+  await scheduler.writeQueue({ jobs: [await readRow()], config: {}, paused: { reason: 'manual', since: new Date().toISOString() } });
+  await scheduler._mutateForTests((s) => { scheduler.resetJobFields(own(s), null, { source }); });
+  return again();
+}
+
+/** Runs `fn` while the time limit stops the nth maker, and no other, after about 1.5 s. */
+async function withBudgetStop(nth, fn) {
+  const budget = require('../scheduler/budget.cjs');
+  const real = budget.computeJobBudgetMs;
+  const spy = vi.spyOn(budget, 'computeJobBudgetMs').mockImplementation((estimate) => (calls('maker').length === nth - 1 ? 1500 : real(estimate)));
+  const saved = process.env.SM_BUDGET_CHECK_INTERVAL_MS;
+  process.env.SM_BUDGET_CHECK_INTERVAL_MS = '100';
+  try { await fn(); } finally {
+    spy.mockRestore();
+    if (saved === undefined) delete process.env.SM_BUDGET_CHECK_INTERVAL_MS;
+    else process.env.SM_BUDGET_CHECK_INTERVAL_MS = saved;
+  }
+}
+
+test('a first maker that fails: an automatic reset starts a second one, and its round lands', async () => {
+  await start({ makers: [{ exit: 1, text: 'crashed' }], judges: [9] });
+  expect(await readRow()).toMatchObject({ status: 'failed', missionProgress: { status: 'failed', stopReason: 'maker-failed' } });
+  expect(record()).toMatchObject({ status: 'running', stopReason: 'maker-failed', rounds: [] });
+  expect(mainHead()).toBe(env.base);
+
+  const row = await resetAndRunAgain('autoResetFailed');
+  const makers = calls('maker');
+  expect(makers).toHaveLength(2);
+  expect(resumed(makers[1])).toBe(null);
+  expect(makers[1].head).toBe(env.base);
+  expect(row).toMatchObject({ status: 'completed', missionProgress: { status: 'passed', bestRound: 1, rounds: [{ n: 1, total: 9 }] } });
+  expect(onMain('work.txt')).toBe('round 2');
+}, 60_000);
+
+test('the time limit stops the first maker: the row is parked as over budget, and the next dispatch runs a maker', async () => {
+  await withBudgetStop(1, () => start({ makers: [{ hang: true }], judges: [9] }));
+  const row = await readRow();
+  expect(row).toMatchObject({
+    status: 'needs_review', verifierVerdict: 'budget_exceeded', exitCode: 143,
+    error: expect.stringContaining('wall-clock budget exceeded'),
+    missionProgress: { status: 'failed', stopReason: 'maker-failed' },
+  });
+  expect(row.transientRetries).toBe(undefined);
+  expect(record()).toMatchObject({ status: 'running', stopReason: 'maker-failed', rounds: [] });
+  expect(mainHead()).toBe(env.base);
+
+  expect(await resetAndRunAgain('autoResetFailed')).toMatchObject({ status: 'completed', missionProgress: { status: 'passed', bestRound: 1 } });
+  expect(calls('maker')).toHaveLength(2);
+}, 60_000);
+
+test('the time limit stops the second maker: the scored round 1 lands', async () => {
+  await withBudgetStop(2, () => start({ makers: [{}, { hang: true }], judges: [5] }));
+  const row = await readRow();
+  expect(calls('maker')).toHaveLength(2);
+  expect(row).toMatchObject({ status: 'completed', missionProgress: { status: 'stopped', stopReason: 'maker-failed', bestRound: 1 } });
+  expect(record()).toMatchObject({ status: 'stopped', stopReason: 'maker-failed', bestRound: 1 });
+  expect(onMain('work.txt')).toBe('round 1');
+}, 60_000);
+
+test.each([
+  ['the memory cap', 'SIGKILL', 137, /memory cap/, () => {
+    // As when the scope is gone and only the journal names the cap.
+    const scope = require('../lib/process/memoryScope.cjs');
+    return [vi.spyOn(scope, 'scopeOomUnknown').mockReturnValue(true), vi.spyOn(scope, 'wasScopeOomKilled').mockResolvedValue(true)];
+  }],
+  ['the idle watchdog', 'SIGTERM', 143, /maker run failed: exit 143/, () => [
+    vi.spyOn(require('../scheduler/budget.cjs'), 'resolveBudgetKillOutcome').mockReturnValue({ killedByWatchdog: 'idle-tail', budgetKillReason: null }),
+  ]],
+])('%s stops the first maker: the row fails and is not retried as an outside kill', async (_name, signal, exitCode, error, stopBy) => {
+  const spies = stopBy();
+  try { await start({ makers: [{ commit: false, signal }] }); } finally { for (const spy of spies) spy.mockRestore(); }
+  const row = await readRow();
+  expect(row).toMatchObject({ status: 'failed', exitCode, error: expect.stringMatching(error), missionProgress: { status: 'failed' } });
+  expect(row.transientRetries).toBe(undefined);
+  expect(calls('maker')).toHaveLength(1);
+  expect(record()).toMatchObject({ status: 'running', stopReason: 'maker-failed', rounds: [] });
 }, 60_000);
 
 test.each([

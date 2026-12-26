@@ -183,7 +183,33 @@ describe('runMissionLoop', () => {
   it('a failed maker stops with the best round', async () => {
     const env = setup({ judges: [scored(4)], makers: [{}, { run: { exitCode: 2 } }] });
     const r = await runMissionLoop(env.opts);
-    expect(r).toMatchObject({ ok: true, stopReason: 'maker-failed' });
+    expect(r).toMatchObject({ ok: true, status: 'stopped', stopReason: 'maker-failed', land: true });
+    expect(r.bestRound.n).toBe(1);
+    expect(r.makerStopped).toBe(undefined);
+    expect(last(env)).toMatchObject({ status: 'stopped', stopReason: 'maker-failed', bestRound: 1 });
+  });
+
+  it.each([
+    ['the time limit', { exitCode: 143, killedByWatchdog: 'budget', budgetKillReason: 'wall-clock budget exceeded: ran 90m' }, 'maker run failed: exit 143'],
+    ['the memory cap', { exitCode: 137, error: 'job hit its memory cap', memoryCapReason: 'job hit its memory cap' }, 'maker run failed: job hit its memory cap'],
+    ['a crash', { exitCode: 2 }, 'maker run failed: exit 2'],
+  ])('a first maker ended by %s pauses the mission, and the next dispatch starts a maker', async (_name, run, error) => {
+    const env = setup({ makers: [{ run }] });
+    const r = await runMissionLoop(env.opts);
+    expect(r).toMatchObject({ ok: false, status: 'running', stopReason: 'maker-failed', bestRound: null, land: false, error });
+    const { error: _error, ...stop } = run;
+    expect(r.makerStopped).toEqual(stop);
+    expect(last(env)).toMatchObject({ status: 'running', stopReason: 'maker-failed', rounds: [] });
+
+    const env2 = setup({ state: last(env), judges: [scored(9, true)] });
+    expect(await runMissionLoop(env2.opts)).toMatchObject({ ok: true, status: 'passed' });
+    expect(env2.makerCalls).toBe(1);
+  });
+
+  it('a failed maker after an unscored round pauses too, and the round stays counted', async () => {
+    const env = setup({ evidence: { 1: 0 }, makers: [{}, { run: { exitCode: 2 } }] });
+    expect(await runMissionLoop(env.opts)).toMatchObject({ ok: false, status: 'running', stopReason: 'maker-failed' });
+    expect(last(env)).toMatchObject({ status: 'running', rounds: [{ n: 1, status: 'no-evidence' }] });
   });
 
   it.each([

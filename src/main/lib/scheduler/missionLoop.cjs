@@ -15,6 +15,9 @@
  * An outage or an outside kill pauses the mission as 'interrupted'. The result's
  * `interrupted` ({ networkError, exitCode? }) is what the scheduler's retry rule reads;
  * `opts.isTransientKill(run)` = that rule's answer for an exit 143 or 137.
+ * Any other failed maker run (time limit, idle watchdog, memory cap, crash) ends the mission
+ * on its best round. With no scored round there is nothing to end on: it pauses as
+ * 'maker-failed', and the result's `makerStopped` says how that run ended.
  *
  * `opts.missionFolder` = the worktree's `.sm-mission`, which holds evidenceDir, notesPath
  * and split.json. The maker can swap it for a link, so store.openMissionFolder makes it
@@ -155,6 +158,13 @@ async function runMissionLoop(opts) {
     return { ok: false, status: 'waiting', stopReason: 'split', bestRound: best(), lastRun, land: false };
   }
 
+  // A maker run failed: end on the best round, or pause when no round is scored yet.
+  const makerFailed = (error, run) => {
+    if (best()) return finish('maker-failed', error);
+    const { exitCode, killedByWatchdog, budgetKillReason, memoryCapReason } = run ?? {};
+    return pause('maker-failed', error, { makerStopped: { exitCode, killedByWatchdog, budgetKillReason, memoryCapReason } });
+  };
+
   async function finish(stopReason, failure) {
     const kept = best();
     let land = false;
@@ -268,7 +278,7 @@ async function runMissionLoop(opts) {
     try { openFolder(n); } catch (e) {
       const why = `round ${n} refused: .sm-mission cannot be made a real folder: ${errText(e)}`;
       log(why);
-      return finish('maker-failed', why);
+      return makerFailed(why, null);
     }
     try { emptyDir(evidenceDir); } catch (e) { log(`evidence folder not emptied: ${errText(e)}`); }
     try { opts.split?.clear(); } catch (e) { log(`old split request not deleted: ${errText(e)}`); }
@@ -288,7 +298,7 @@ async function runMissionLoop(opts) {
       return pause('interrupted', run.error || `maker run of round ${n} was killed (exit ${run.exitCode})`, { interrupted: { networkError: false, exitCode: run.exitCode } });
     }
     if (!run || run.exitCode !== 0 || run.error) {
-      return finish('maker-failed', `maker run failed: ${run?.error || `exit ${run?.exitCode}`}`);
+      return makerFailed(`maker run failed: ${run?.error || `exit ${run?.exitCode}`}`, run);
     }
 
     // When this fails, the readers below refuse the folder themselves.

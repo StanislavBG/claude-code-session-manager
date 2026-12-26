@@ -397,6 +397,12 @@ const BUDGET_KILL_LOG_TAIL_BYTES = 2 * 1024 * 1024;
 const IDLE_OUTPUT_KILL_MS = 20 * 60_000;
 const IDLE_CHECK_INTERVAL_MS = 60_000;
 
+/** How often the wall-clock budget is checked. The env override lets a test see a budget stop within seconds. */
+function budgetCheckIntervalMs() {
+  const ms = Number(process.env.SM_BUDGET_CHECK_INTERVAL_MS);
+  return Number.isFinite(ms) && ms > 0 ? ms : IDLE_CHECK_INTERVAL_MS;
+}
+
 // Foreground Bash budget for every spawned `claude -p` job (executor +
 // investigation). The Claude Code harness auto-backgrounds any foreground
 // Bash command past its own default (120s) or max (600s) timeout and returns
@@ -4979,8 +4985,9 @@ function keptBranchCommits(job) {
 }
 
 /**
- * Ends the stored record of a mission whose maker hit a limit, as its loop does at
- * a live exit. A record that has ended keeps its end.
+ * Settles the stored record of a mission whose maker hit a limit, as its loop does at
+ * a live exit: it ends on its best round, or stays 'running' when no round is scored,
+ * so the next dispatch starts a maker. A record that has ended keeps its end.
  * @returns {boolean} true when a scored round is left: the next dispatch lands the
  *   best one without a maker (planMissionRestart).
  */
@@ -4990,7 +4997,7 @@ function endMissionAtLimit(job, cwd) {
     if (!stored) return false;
     const best = bestMissionRound(Array.isArray(stored.rounds) ? stored.rounds : [], stored.waits);
     if (!MISSION_ENDED.has(stored.status)) {
-      const status = !best ? 'failed' : best.passed ? 'passed' : 'stopped';
+      const status = !best ? 'running' : best.passed ? 'passed' : 'stopped';
       missionStore.writeMission(cwd, { ...stored, status, stopReason: 'maker-failed', bestRound: best?.n ?? null });
     }
     return Boolean(best);
@@ -5086,8 +5093,9 @@ function applyOrphanOutcome(job, outcome, killNote = '', confirmedLandedCommit =
 /**
  * Ends a row whose run hit a limit of ours. A budget kill, a landed commit and
  * unlanded commits (on the job branch or pinned) park it for review, as does git
- * giving no answer about them; else it fails. A mission goes back to the queue
- * only to land its best round.
+ * giving no answer about them; else it fails. A mission with a scored round goes
+ * back to the queue, only to land its best one. Without one a budget kill parks
+ * it and any other limit fails it; its record stays open (endMissionAtLimit).
  */
 function applyLimitKill(job, limitKill, killNote, confirmedLandedCommit, now) {
   const { unlanded, diverged, landedUnknown } = limitKill;
@@ -5096,8 +5104,8 @@ function applyLimitKill(job, limitKill, killNote, confirmedLandedCommit, now) {
     requeueMissionRow(job, `${limitKill.reason} — ${found}; re-queued to land the best round, no maker runs`, 'applyOrphanOutcome:mission-limit');
     return;
   }
-  const budgetKill = !job.mission && limitKill.watchdog === 'budget';
-  const review = !job.mission && Boolean(budgetKill || confirmedLandedCommit || landedUnknown || unlanded || diverged);
+  const budgetKill = limitKill.watchdog === 'budget';
+  const review = budgetKill || (!job.mission && Boolean(confirmedLandedCommit || landedUnknown || unlanded || diverged));
   const reason = [
     limitKill.reason,
     review && confirmedLandedCommit && `commit ${confirmedLandedCommit} landed — verify AC before treating as done`,
@@ -9015,7 +9023,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     let budgetWarningStamped = false;
     const budgetWatchdog = {
       label: 'budget',
-      intervalMs: IDLE_CHECK_INTERVAL_MS,
+      intervalMs: budgetCheckIntervalMs(),
       shouldFire(ctx) {
         if (budgetExempt) return false;
         const elapsedMs = Date.now() - ctx.startedAt;
@@ -11818,8 +11826,9 @@ async function cancelMissionChildren(parents) {
 
 /**
  * The run result the rest of spawnJob sees for a mission. The last maker run
- * speaks for the mission only when it was rate limited; its own exit code,
- * watchdog kill or refusal says nothing about the round that is kept.
+ * speaks for the mission when it was rate limited, or when it failed with no round
+ * scored yet (`makerStopped`): then the row ends as an ordinary job stopped that way.
+ * Else its exit code, watchdog kill or refusal says nothing about the round that is kept.
  * `missionInterrupted`: an outage, an outside kill or a silent git paused it, so the ordinary
  * transient retry (classifyFailureOutcome) sends the row back to the queue.
  */
@@ -11832,11 +11841,12 @@ function missionRunResult(result, lastRun, { cancelled, halted }) {
   if (cancelled || halted) return { ...base, error: cancelled ? 'cancelled' : 'queue halted' };
   if (result.stopReason === 'rate-limited') return { ...base, exitCode: run.exitCode || 1, rateLimited: true };
   if (result.ok) return { ...base, exitCode: 0, sandboxLimit: null };
-  const { interrupted } = result;
+  const { interrupted, makerStopped } = result;
   if (interrupted) {
     return { ...base, exitCode: interrupted.exitCode ?? 1, networkError: interrupted.networkError, gitUnknown: interrupted.gitUnknown === true, sandboxLimit: null, error: result.error, missionInterrupted: true };
   }
-  return { ...base, error: result.error || 'mission loop failed' };
+  const error = result.error || 'mission loop failed';
+  return makerStopped ? { ...base, ...makerStopped, exitCode: makerStopped.exitCode || 1, error } : { ...base, error };
 }
 
 /** Whether a maker killed with 143/137 died from outside, by the ordinary retry rule. Our own limits are not outside. */
@@ -12099,7 +12109,9 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
   const land = result.land === true && !cancelled && !halted;
   const waiting = result.status === 'waiting' && !cancelled;
   try {
-    await stampProgress(result.status === 'waiting' && cancelled ? 'failed' : result.status);
+    // After a failed maker the record stays open, but the row has stopped.
+    const stopped = Boolean(result.makerStopped) || (result.status === 'waiting' && cancelled);
+    await stampProgress(stopped ? 'failed' : result.status);
   } catch (e) { log(`progress not stamped: ${e?.message ?? e}`); }
   if (!land) {
     try { await pinRounds(); } catch (e) { log(`rounds not pinned: ${e?.message ?? e}`); }

@@ -329,6 +329,9 @@ function AgentCard({ agent, onOpen }: { agent: BoardAgent; onOpen: () => void })
           {mission && <span data-testid="guild-agent-role" title={name} className="max-w-[50%] shrink-0 truncate text-[13px] font-medium text-fg">{name}</span>}
           <span data-testid="guild-agent-step" className="min-w-0 truncate">{agent.step}</span>
         </div>
+        {agent.project && (
+          <span data-testid="guild-agent-project" title={agent.project} className="min-w-0 truncate text-[12px] text-fg-faint">{agent.project}</span>
+        )}
         {agent.status !== 'unassigned' && (
           <button
             type="button"

@@ -131,12 +131,46 @@ describe.each([
   })
 
   it('adds one tab when the project has none, then navigates', async () => {
-    // Tab closed between render and press: a card with no open project has no Open button.
+    // Tab closed between render and press.
     await openCard(owner, { beforeClick: () => useSessions.setState({ tabs: [alphaTab] }) })
     expect(tabCwds()).toEqual([ALPHA, BETA])
     expect(activeCwd()).toBe(BETA)
     expect(onNavigate).toHaveBeenCalledWith(nav)
     expect(cwdAtNavigate).toBe(BETA)
+  })
+
+  it('adds one tab for a project that never had one, then navigates', async () => {
+    useSessions.setState({ tabs: [alphaTab] })
+    await openCard(owner)
+    expect(tabCwds()).toEqual([ALPHA, BETA])
+    expect(activeCwd()).toBe(BETA)
+    expect(onNavigate).toHaveBeenCalledTimes(1)
+    expect(onNavigate).toHaveBeenCalledWith(nav)
+    expect(cwdAtNavigate).toBe(BETA)
+  })
+
+  it('names the project on the card only in the Other projects room', async () => {
+    useSessions.setState({ tabs: [alphaTab] })
+    slots.holders = [{ owner, at: '2026-12-25T20:00:00.000Z' }, { owner: 'scheduler:gone', at: '2026-12-25T20:00:00.000Z' }]
+    await act(async () => { root.render(<Home onNavigate={onNavigate} />) })
+    await act(async () => { setJobs([betaJob()]) })
+    const texts = (id: string) => [...container.querySelectorAll(`[data-testid="${id}"]`)].map((e) => e.textContent)
+    const cards = () => [...container.querySelectorAll<HTMLElement>('[data-testid="guild-agent-card"]')]
+    const known = cards().find((c) => c.dataset.status === 'working')!
+    const unknown = cards().find((c) => c.dataset.status === 'unassigned')!
+    expect(cards()).toHaveLength(2)
+    expect(known.querySelector('[data-testid="guild-agent-project"]')?.textContent).toBe('beta')
+    expect(known.querySelector('[data-testid="guild-agent-open"]')).not.toBeNull()
+    expect(unknown.textContent).toContain('Unassigned')
+    expect(unknown.textContent).toContain('Not linked to a known project')
+    expect(unknown.querySelector('[data-testid="guild-agent-project"]')).toBeNull()
+    expect(unknown.querySelector('[data-testid="guild-agent-open"]')).toBeNull()
+    expect(texts('guild-filter-working')).toEqual(['Working · 1'])
+
+    // Its project gets a tab: the card moves to that room, which already carries the name.
+    await act(async () => { useSessions.setState({ tabs: [alphaTab, betaTab] }) })
+    expect(cards()).toHaveLength(2)
+    expect(texts('guild-agent-project')).toEqual([])
   })
 
   it('matches a tab whose folder ends in a slash, as the rooms do', async () => {

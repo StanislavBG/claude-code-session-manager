@@ -2,7 +2,8 @@
 // output plus slot holders / needs-you rows and returns room columns with one
 // card per agent, idle projects, counts and the filter/search. No store
 // imports, no IPC, no React.
-import type { GuildRoom } from './guildRooms'
+import { holderCwd, type GuildRoom } from './guildRooms'
+import { projectNameFromCwd } from './homeProjectRows'
 import type { NeedsYouRow } from './homeNeedsYou'
 import { ownerMission, type MissionTag, type OwnerMissionSource } from './missionTag'
 
@@ -17,6 +18,8 @@ export interface BoardAgent {
   status: BoardAgentStatus
   step: string
   roomColor: string
+  /** Project name in the 'Other projects' room, which mixes projects; null in a project's own room or when not known. */
+  project: string | null
 }
 
 export interface BoardRoom {
@@ -38,8 +41,8 @@ export interface GuildBoardInput {
   rooms: GuildRoom[]
   holders: { owner: string }[]
   needsRows: Pick<NeedsYouRow, 'epicId'>[]
-  jobs: OwnerMissionSource['jobs']
-  epics: OwnerMissionSource['epics']
+  jobs: (OwnerMissionSource['jobs'][number] & { cwd?: string | null })[]
+  epics: Record<string, OwnerMissionSource['epics'][string] & { cwd?: string }>
   liveTabs: OwnerMissionSource['liveTabs']
   steps?: Record<string, string>
 }
@@ -100,7 +103,9 @@ export function buildGuildBoard(input: GuildBoardInput): GuildBoard {
       for (const owner of entry.owners) {
         let status: BoardAgentStatus
         let step: string
-        if (isOther) {
+        // This room also holds agents of known projects that have no open tab.
+        const otherCwd = isOther ? holderCwd(owner, input) : null
+        if (isOther && !otherCwd) {
           status = 'unassigned'
           step = UNLINKED_STEP
         } else {
@@ -112,7 +117,8 @@ export function buildGuildBoard(input: GuildBoardInput): GuildBoard {
         if (status === 'needs') needsCount += 1
         const role = entry.agentType
         const mission = role === 'unknown' ? null : ownerMission(owner, input)
-        agents.push({ owner, slot: slotOf.get(owner) ?? null, role, mission, status, step, roomColor: color })
+        const project = otherCwd ? projectNameFromCwd(otherCwd) : null
+        agents.push({ owner, slot: slotOf.get(owner) ?? null, role, mission, status, step, roomColor: color, project })
       }
     }
     if (agents.length === 0) {

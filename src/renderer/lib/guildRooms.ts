@@ -29,7 +29,10 @@ const norm = (cwd: string): string => cwd.replace(/\/+$/, '') || cwd
 export const sameProjectCwd = (a: string, b: string): boolean => norm(a) === norm(b)
 
 /** Project folder of a job (`scheduler:`) or chat (`chat:`) owner; null when it is not known. */
-export function holderCwd(owner: string, input: Pick<GuildRoomsInput, 'jobs' | 'epics'>): string | null {
+export function holderCwd(
+  owner: string,
+  input: { jobs: { slug: string; cwd?: string | null }[]; epics: Record<string, { cwd?: string }> },
+): string | null {
   if (owner.startsWith('scheduler:')) {
     const slug = owner.slice('scheduler:'.length)
     return input.jobs.find((j) => j.slug === slug)?.cwd ?? null

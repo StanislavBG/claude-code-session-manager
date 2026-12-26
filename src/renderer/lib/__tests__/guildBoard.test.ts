@@ -74,6 +74,64 @@ describe('buildGuildBoard', () => {
   })
 })
 
+describe('Other projects room: cards whose project folder is known', () => {
+  const other = buildGuildBoard({
+    rooms: [
+      { cwd: '/p/alpha', label: 'alpha', roster: [{ agentType: 'dev-lead', count: 1, owners: ['scheduler:a1'] }] },
+      {
+        cwd: null,
+        label: 'Other projects',
+        roster: [
+          { agentType: 'dev-lead', count: 3, owners: ['scheduler:k1', 'scheduler:k2', 'scheduler:nocwd'] },
+          { agentType: 'sm', count: 2, owners: ['chat:e1', 'chat:e2'] },
+          { agentType: 'unknown', count: 2, owners: ['scheduler:gone', 'chat:gone'] },
+        ],
+      },
+    ],
+    holders: [],
+    needsRows: [{ epicId: 'e1' }, { epicId: 'e9' }, { epicId: 'gone' }],
+    jobs: [
+      { slug: 'a1', cwd: '/p/alpha' },
+      { slug: 'k1', cwd: '/p/closed/' },
+      { slug: 'k2', cwd: '/p/closed', sourcePromptId: 'e9' },
+      { slug: 'nocwd', cwd: null, sourcePromptId: 'e9' },
+    ],
+    epics: { e1: { cwd: '/p/shut' }, e2: { cwd: '/p/shut' } },
+    liveTabs: [],
+    steps: { 'scheduler:k1': 'Running tests', 'scheduler:nocwd': 'Hidden step' },
+  })
+  const card = (o: string) => other.rooms.flatMap((r) => r.agents).find((a) => a.owner === o)!
+  const shown = (filter: 'working' | 'needs') =>
+    filterGuildBoard(other, { filter, query: '' }).rooms.flatMap((r) => r.agents).map((a) => a.owner)
+
+  it('carry their real status and step', () => {
+    expect(card('scheduler:k1')).toMatchObject({ status: 'working', step: 'Running tests' })
+    expect(card('scheduler:k2')).toMatchObject({ status: 'needs', step: 'Starting…' })
+    expect(card('chat:e1')).toMatchObject({ status: 'needs', step: 'Starting…' })
+    expect(card('chat:e2')).toMatchObject({ status: 'working', step: 'Starting…' })
+  })
+  it('carry their project name; cards in a project room do not', () => {
+    expect(card('scheduler:k1').project).toBe('closed')
+    expect(card('chat:e2').project).toBe('shut')
+    expect(card('scheduler:a1').project).toBeNull()
+  })
+  it('stay in the grey Other projects room', () => {
+    expect(other.rooms.map((r) => r.label)).toEqual(['alpha', 'Other projects'])
+    expect(card('scheduler:k1').roomColor).toBe(OTHER_ROOM_COLOR)
+  })
+  it('cards with no known folder stay unassigned, even with a needs row or a step', () => {
+    for (const o of ['scheduler:nocwd', 'scheduler:gone', 'chat:gone']) {
+      expect(card(o)).toMatchObject({ status: 'unassigned', step: 'Not linked to a known project', project: null })
+    }
+  })
+  it('count in needs and in the filters; unassigned cards do not', () => {
+    expect(other.agentCount).toBe(8)
+    expect(other.needsCount).toBe(2)
+    expect(shown('needs')).toEqual(['scheduler:k2', 'chat:e1'])
+    expect(shown('working')).toEqual(['scheduler:a1', 'scheduler:k1', 'chat:e2'])
+  })
+})
+
 describe('filterGuildBoard', () => {
   it('all keeps everything', () => {
     expect(filterGuildBoard(board, { filter: 'all', query: '' })).toEqual(board)

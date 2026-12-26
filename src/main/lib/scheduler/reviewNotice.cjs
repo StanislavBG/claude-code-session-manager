@@ -259,10 +259,12 @@ const HUMAN_CAUSE = {
   reaped_without_integration: 'the run was stopped before its work was merged into the main checkout',
   budget_exceeded: 'the run used up its time or cost budget before finishing',
   run_commit_not_landed: 'the run committed work that never reached the main branch; the commit is kept under a named ref',
+  'environment_limit:sandbox-widen': 'a fix job wants to change the job sandbox, which only this session may decide',
 };
 
 function humanCauseFor(cause) {
-  return HUMAN_CAUSE[cause] ?? cause;
+  if (HUMAN_CAUSE[cause]) return HUMAN_CAUSE[cause];
+  return cause?.startsWith('environment_limit:') ? 'the job sandbox blocked a step the job needs' : cause;
 }
 
 // One phrase per ladder rung, in the fixed order the ladder itself runs
@@ -317,6 +319,14 @@ function timedOutAnswer(j) {
     + 'If the work is already done, archive it instead.';
 }
 
+// Another run of a job the sandbox stopped is refused at the same step, so
+// the step or the PRD has to change before a reset helps.
+function sandboxStoppedAnswer(j) {
+  return `a plain reset of ${j.slug} hits the same wall. Do the blocked step from this session's chat, `
+    + 'or change the PRD with scheduler_update_prd so the job does not need it. '
+    + `Then reset ${j.slug}, or archive it if nothing is left to do.`;
+}
+
 function answerNeededFor(group, j, n) {
   const cause = group.cause ?? n.cause ?? '';
   if (cause === 'needs_human' || cause.startsWith('needs_human:')) {
@@ -327,6 +337,8 @@ function answerNeededFor(group, j, n) {
     return `commit or discard ${paths.join(', ')} in ${group.cwd ?? 'the project'}, then reset ${j.slug}.`;
   }
   if (cause === 'budget_exceeded') return timedOutAnswer(j);
+  // Asked of the row, not the group: rows can share a cause for different reasons.
+  if (reviewLadder.isRunCutShortBySandbox(j) && j.environmentLimit.kind !== 'sandbox-widen') return sandboxStoppedAnswer(j);
   return `reset ${j.slug} to retry, update its PRD if the spec is wrong, or archive it if the work is already done.`;
 }
 

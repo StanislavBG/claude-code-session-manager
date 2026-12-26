@@ -537,6 +537,8 @@ without opening the Scheduler), delivers it to the authoring Epic whatever that 
 names any pending PRD the group still blocks via `dependsOn` instead of
 always claiming nothing is waiting, and retries a send that errors up to 3
 times, then stamps it sent anyway so a dead Epic cannot loop forever.
+For a job the sandbox stopped, the `Answer needed:` line does not advise a plain reset, but
+doing the blocked step in the chat or changing the PRD first.
 
 **Automatic, no operator action required:** the starvation watchdog forcing a tick (§3); rungs
 1, 2, 4, 5, and the bounded part of rung 6 of the needs_review ladder (§4); the reap/orphan

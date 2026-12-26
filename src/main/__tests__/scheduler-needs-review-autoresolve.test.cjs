@@ -214,6 +214,9 @@ function stampedJob(overrides = {}) {
   });
 }
 
+const notTakenRequeue = (verdict, attempt) => `needs_review auto-resolve: parked on '${verdict}', auto-fix does not take this job — requeued for one more run (attempt ${attempt}/2)`;
+const notTakenSkip = (verdict) => `needs_review auto-resolve: parked on '${verdict}', auto-fix does not take this job, no completion evidence after 2 requeue attempt(s) — auto-skipped to unblock downstream dependsOn rows`;
+
 function assertSandboxSkip(job, attempts) {
   assert.equal(job.status, 'skipped');
   assert.equal(job.needsReviewAutoResolvedSkip, true);
@@ -257,7 +260,7 @@ test('a stamped row whose work landed completes; a stamped FAIL with looksDone i
 });
 
 test.each(['worktree_integration_failed', 'uncommitted_changes', 'run_commit_not_landed'])(
-  'a stamped row parked on %s is requeued twice, without its stamp, then skipped with the usual texts',
+  'a stamped row parked on %s is requeued twice, without its stamp, then skipped, and never claims a spent auto-fix',
   (verifierVerdict) => {
     const job = stampedJob({ verifierVerdict });
     assert.equal(selectExhaustedNeedsReviewTargets([job], Date.now(), THRESHOLD_MS).length, 1);
@@ -270,15 +273,59 @@ test.each(['worktree_integration_failed', 'uncommitted_changes', 'run_commit_not
       assert.equal(job.environmentLimit, undefined);
       assert.equal(
         job.statusHistory[job.statusHistory.length - 1].reason,
-        `needs_review auto-resolve: exhausted auto-fix, no completion evidence — requeued for one more run (attempt ${attempt}/2)`,
+        notTakenRequeue(verifierVerdict, attempt),
       );
     }
     job.status = 'needs_review';
     job.environmentLimit = { ...LIMIT };
     assert.equal(applyNeedsReviewAutoResolve(job), 'skipped');
-    assert.match(job.error, /exhausted auto-fix path .* after 2 requeue attempt\(s\)/);
+    assert.equal(job.error, notTakenSkip(verifierVerdict));
   },
 );
+
+// --- rows auto-fix never takes: no text may claim an exhausted auto-fix ---
+
+const lastReason = (job) => job.statusHistory[job.statusHistory.length - 1].reason;
+
+test.each(['sentinel_fail', undefined])('a fix plan parked on %s says auto-fix does not take it', (verifierVerdict) => {
+  const job = stampedJob({ slug: '3641-fix-x', isFixPlan: true, environmentLimit: undefined, verifierVerdict });
+  assert.equal(applyNeedsReviewAutoResolve(job), 'requeued');
+  assert.equal(lastReason(job), notTakenRequeue(verifierVerdict ?? 'unknown', 1));
+  job.status = 'needs_review';
+  job.exhaustedResolveAttempts = NEEDS_REVIEW_RESOLVE_CAP;
+  assert.equal(applyNeedsReviewAutoResolve(job), 'skipped');
+  assert.equal(job.error, notTakenSkip(verifierVerdict ?? 'unknown'));
+});
+
+test('a mission keeps its own requeue text, and its skip says auto-fix does not take it', () => {
+  const job = stampedJob({ mission: { rounds: 3 }, environmentLimit: undefined });
+  assert.equal(applyNeedsReviewAutoResolve(job), 'requeued');
+  assert.equal(
+    lastReason(job),
+    "needs_review auto-resolve: mission loop parked on 'sentinel_fail', no fix PRD — requeued for one more run (attempt 1/2)",
+  );
+  job.status = 'needs_review';
+  job.exhaustedResolveAttempts = NEEDS_REVIEW_RESOLVE_CAP;
+  assert.equal(applyNeedsReviewAutoResolve(job), 'skipped');
+  assert.equal(job.error, notTakenSkip('sentinel_fail'));
+});
+
+test('a row whose auto-fix really ran keeps the exhausted texts word for word', () => {
+  const job = exhaustedJob({ verifierVerdict: 'sentinel_fail' });
+  assert.equal(applyNeedsReviewAutoResolve(job), 'requeued');
+  assert.equal(
+    lastReason(job),
+    'needs_review auto-resolve: exhausted auto-fix, no completion evidence — requeued for one more run (attempt 1/2)',
+  );
+  job.status = 'needs_review';
+  job.exhaustedResolveAttempts = NEEDS_REVIEW_RESOLVE_CAP;
+  assert.equal(applyNeedsReviewAutoResolve(job), 'skipped');
+  assert.equal(
+    job.error,
+    'needs_review auto-resolve: exhausted auto-fix path (autoFixOutcome=no-plan, autoFixRetries=1) with no completion evidence '
+      + 'after 2 requeue attempt(s) — auto-skipped to unblock downstream dependsOn rows',
+  );
+});
 
 test('a stamped ordinary budget_exceeded row is not picked', () => {
   const job = stampedJob({ verifierVerdict: 'budget_exceeded' });

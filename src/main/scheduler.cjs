@@ -16345,13 +16345,15 @@ function selectHistoryJobs(jobs, limit, historyEntries = []) {
  * e.g. auto-fix genuinely exhausted, or parked directly by a GUARD_VERDICT_EVIDENCE_
  * ELIGIBLE verdict with no auto-fix history at all. `originIsGuardParked` picks
  * which door this particular row came through, purely to make the requeue/skip
- * reason text (and the Queue UI's job.error) name the RIGHT evidence — a
- * guard-parked row was never "exhausted auto-fix" and must never claim to be.
+ * reason text (and the Queue UI's job.error) name the RIGHT evidence — no row
+ * auto-fix never took (guard-parked, a fix plan, a mission, stamped
+ * environmentLimit) may claim an "exhausted auto-fix".
  */
 function applyNeedsReviewAutoResolve(j, jobsInProject = []) {
   if (!j || j.status !== 'needs_review' || isCancelledRow(j) || !reviewLadder.isEligibleForNeedsReviewAutoResolve(j, jobsInProject)) return null;
   if ((j.exhaustedResolveAttempts ?? 0) > reviewLadder.NEEDS_REVIEW_RESOLVE_CAP) return null;
   const originIsGuardParked = !reviewLadder.isExhaustedAutoFix(j) && reviewLadder.isGuardParkedWithoutAutoFix(j);
+  const autoFixNeverTook = j.autoFixAttempted !== true;
 
   // A looksDone stamped before PRD 4500 must never complete a FAIL row.
   if (j.looksDone && j.verifierVerdict !== 'sentinel_fail') {
@@ -16377,6 +16379,8 @@ function applyNeedsReviewAutoResolve(j, jobsInProject = []) {
         + `requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`
       : isUnfinishedMission(j)
       ? `needs_review auto-resolve: mission loop parked on '${j.verifierVerdict ?? 'unknown'}', no fix PRD — requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`
+      : autoFixNeverTook
+      ? `needs_review auto-resolve: parked on '${j.verifierVerdict ?? 'unknown'}', auto-fix does not take this job — requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`
       : `needs_review auto-resolve: exhausted auto-fix, no completion evidence — requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`;
     transitionJob(j, 'pending', { reason, source: 'needsReviewAutoResolve' });
     appendAuditEvent('needs_review_auto_resolved', { slug: j.slug, cwd: j.cwd ?? null, outcome: 'requeued', attempt });
@@ -16388,6 +16392,9 @@ function applyNeedsReviewAutoResolve(j, jobsInProject = []) {
     ? `${environmentLimitMessage(j.environmentLimit.kind, j.environmentLimit.evidence)} — auto-skipped to unblock downstream dependsOn rows`
     : originIsGuardParked
     ? `needs_review auto-resolve: guard verdict '${j.verifierVerdict}' with no completion evidence after `
+      + `${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP} requeue attempt(s) — auto-skipped to unblock downstream dependsOn rows`
+    : autoFixNeverTook
+    ? `needs_review auto-resolve: parked on '${j.verifierVerdict ?? 'unknown'}', auto-fix does not take this job, no completion evidence after `
       + `${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP} requeue attempt(s) — auto-skipped to unblock downstream dependsOn rows`
     : `needs_review auto-resolve: exhausted auto-fix path (autoFixOutcome=${j.autoFixOutcome ?? 'none'}, `
       + `autoFixRetries=${j.autoFixRetries ?? 0}) with no completion evidence after ${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP} `

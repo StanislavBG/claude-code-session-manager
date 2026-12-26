@@ -527,6 +527,56 @@ test('a job timed out during its finish review names the landed commit and says 
   expect(rowText('sentinel_fail', row)).toContain('Answer needed: reset 1-a to retry');
 });
 
+// --- a job the sandbox stopped ---
+
+const SANDBOX_ANSWER = "Answer needed: a plain reset of 1-a hits the same wall. Do the blocked step from this session's chat, "
+  + 'or change the PRD with scheduler_update_prd so the job does not need it. '
+  + 'Then reset 1-a, or archive it if nothing is left to do.';
+const GENERIC_ANSWER = 'Answer needed: reset 1-a to retry, update its PRD if the spec is wrong, or archive it if the work is already done.';
+
+// Through buildReviewNotice, so the cause is the one a real park records.
+function stampedText(verifierVerdict, kind = 'network-allowlist') {
+  const job = { slug: '1-a', status: 'needs_review', verifierVerdict, environmentLimit: { kind, evidence: 'x' } };
+  const { cause } = buildReviewNotice({ job, report: null, now: 't' });
+  return { cause, text: rowText(cause, job) };
+}
+
+test('a stamped sentinel_fail row is not told that a plain reset helps', () => {
+  const { text } = stampedText('sentinel_fail');
+  expect(lineOf(text, 'Answer needed')).toBe(SANDBOX_ANSWER);
+  expect(text.split('\n')[0]).toBe('1 PRD(s) stopped for the same reason: the run reported that it could not complete the work.');
+});
+
+test('a stamped row with no verdict names the sandbox in plain words', () => {
+  const { cause, text } = stampedText(undefined);
+  expect(cause).toBe('environment_limit:network-allowlist');
+  expect(lineOf(text, 'Answer needed')).toBe(SANDBOX_ANSWER);
+  expect(text.split('\n')[0]).toBe('1 PRD(s) stopped for the same reason: the job sandbox blocked a step the job needs.');
+});
+
+test('a stamped uncommitted_changes row keeps the generic answer', () => {
+  expect(lineOf(stampedText('uncommitted_changes').text, 'Answer needed')).toBe(GENERIC_ANSWER);
+});
+
+test('a sandbox-widen row says what the fix job wants and keeps the generic answer', () => {
+  const { cause, text } = stampedText(undefined, 'sandbox-widen');
+  expect(cause).toBe('environment_limit:sandbox-widen');
+  expect(lineOf(text, 'Answer needed')).toBe(GENERIC_ANSWER);
+  expect(text.split('\n')[0]).toBe(
+    '1 PRD(s) stopped for the same reason: a fix job wants to change the job sandbox, which only this session may decide.',
+  );
+});
+
+test('rows with one cause each get their own answer', () => {
+  const row = { status: 'needs_review', verifierVerdict: 'sentinel_fail', reviewNotice: {} };
+  const text = formatReviewNotice({
+    cwd: '/proj', epicId: 'e', cause: 'sentinel_fail',
+    jobs: [{ ...row, slug: '1-a', environmentLimit: { kind: 'network-allowlist' } }, { ...row, slug: '2-b' }],
+  });
+  expect(text).toContain(SANDBOX_ANSWER);
+  expect(text).toContain('Answer needed: reset 2-b to retry');
+});
+
 // --- time limits changed by env vars ---
 // budget.cjs reads them once, at load, so each case needs its own process.
 

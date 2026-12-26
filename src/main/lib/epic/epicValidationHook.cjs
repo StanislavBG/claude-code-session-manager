@@ -201,7 +201,8 @@ const _rowInEpic = (r, epicId) => r && (r.epicId === epicId || r.sourcePromptId 
  * 'digest-kept' (no confirmed delivery, resent later) | 'digest-undelivered' |
  * 'digest-handed-off'.
  * `sendPrompt(epicId, prompt, extra, { onStored })` may await onStored() once it has
- * stored the digest, before the send; the digest event is written then.
+ * stored the digest, before the send; the digest event is written then. Its fourth argument
+ * also has `needsChat`: a stopped or held PRD, which the report-handler mission always hands back.
  * `checkPreflight(row)` runs one untried row's preflight and records its hold.
  */
 async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
@@ -346,9 +347,10 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
         try { (log || console).error('[epicValidationHook] digest event failed', epicId, e); } catch { /* noop */ }
       }
     };
+    const needsChat = [settle.failed, settle.parked, settle.cancelled, settle.held].some((l) => l?.length > 0);
     let sent;
     try {
-      sent = await sendPrompt(epicId, prompt, { origin: 'scheduler', heldKind: 'settle-digest' }, { onStored });
+      sent = await sendPrompt(epicId, prompt, { origin: 'scheduler', heldKind: 'settle-digest' }, { onStored, needsChat });
     } catch (e) {
       sent = { disposition: 'unconfirmed', reason: e && e.message ? e.message : String(e) };
     }

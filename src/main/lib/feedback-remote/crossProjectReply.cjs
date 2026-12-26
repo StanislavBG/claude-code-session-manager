@@ -156,6 +156,10 @@ function validateReplyInput(input) {
     if (!claim.ok) return bad(400, claim.error);
     release = claim.value;
   }
+  const { asksLiveCheck } = input;
+  if (asksLiveCheck !== undefined && asksLiveCheck !== null && typeof asksLiveCheck !== 'boolean') {
+    return bad(400, 'asksLiveCheck must be true or false');
+  }
   const unfilled = replyClaims.findUnfilledPlaceholders(message, { allowVersionToken: !!(deliverWhen || release) });
   if (unfilled.length) {
     return bad(400, `message still holds an unfilled placeholder: ${unfilled.join(', ')} — `
@@ -165,6 +169,7 @@ function validateReplyInput(input) {
     ok: true,
     value: {
       message, outcome: input.outcome, referencePaths,
+      ...(asksLiveCheck ? { asksLiveCheck } : {}),
       ...(deliverWhen ? { deliverWhen } : {}),
       ...(release ? { release } : {}),
     },
@@ -257,7 +262,7 @@ function earlierDelivery(receipt, { targetCwd, rt, threadField, sent }) {
 /**
  * sendFeedbackReply(input, deps) → Promise<result>
  *
- * input: { message, outcome, referencePaths?, toEpicId?, deliverWhen?, fromCwd,
+ * input: { message, outcome, referencePaths?, asksLiveCheck?, toEpicId?, deliverWhen?, fromCwd,
  *          originProjectRoot?, originClaudeSessionId }
  *        deliverWhen { appVersionAbove: 'x.y.z' } holds the reply in the
  *        pending-reply ledger (pendingReplies.cjs) instead of sending it; its
@@ -277,7 +282,7 @@ async function sendFeedbackReply(input, deps = {}) {
   // 1. Validation.
   const valid = validateReplyInput(input);
   if (!valid.ok) return valid;
-  const { outcome, referencePaths, deliverWhen, release } = valid.value;
+  const { outcome, referencePaths, asksLiveCheck, deliverWhen, release } = valid.value;
   let { message } = valid.value;
 
   // 2. Identity — Y comes ONLY from the caller's chat session id.
@@ -399,6 +404,7 @@ async function sendFeedbackReply(input, deps = {}) {
         referencePaths,
         appVersionAbove: deliverWhen.appVersionAbove,
         commits: release ? release.commits : undefined,
+        asksLiveCheck,
         hash,
         ySource: y.source || {},
         sentAtScheduling: used + 1,
@@ -423,7 +429,7 @@ async function sendFeedbackReply(input, deps = {}) {
 
     return deliverAuthorizedReply({
       replierCwd, yId, y, rt, legacy, eventMode, threadField, targetCwd,
-      message, outcome, referencePaths, hash, sent: used, originClaudeSessionId,
+      message, outcome, referencePaths, asksLiveCheck, hash, sent: used, originClaudeSessionId,
       ...(releaseMeta ? { release: releaseMeta } : {}),
     }, deps);
   });
@@ -437,7 +443,7 @@ async function sendFeedbackReply(input, deps = {}) {
  * already counted against the cap (this one excluded).
  *
  * ctx:  { replierCwd, yId, y, rt, legacy, eventMode, threadField, targetCwd,
- *         message, outcome, referencePaths, hash, sent, originClaudeSessionId? }
+ *         message, outcome, referencePaths, asksLiveCheck?, hash, sent, originClaudeSessionId? }
  * deps: { sendPrompt, appendEvent, appendAudit, openFallback } (see sendFeedbackReply)
  *       plus routeReport(report): takes a 'done' reply and either calls
  *       report.send() or hands it to a fresh session (epic/reportRouter.cjs).
@@ -445,7 +451,7 @@ async function sendFeedbackReply(input, deps = {}) {
 async function deliverAuthorizedReply(ctx, deps = {}) {
   const {
     replierCwd, yId, y, rt, legacy, eventMode, threadField = {}, targetCwd,
-    message, outcome, referencePaths = [], hash, sent, originClaudeSessionId, release,
+    message, outcome, referencePaths = [], asksLiveCheck, hash, sent, originClaudeSessionId, release,
   } = ctx;
   const releaseField = release ? { release } : {};
   const sendPrompt = deps.sendPrompt || defaultSendPrompt;
@@ -560,11 +566,12 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
   if (!appended || !appended.ok) return fallback((appended && appended.reason) || 'append-failed');
 
   // A 'done' reply rarely needs the chat's history, so it must not reload an
-  // expired one; 'blocked' and 'question' usually do, so they always go to it.
+  // expired one; 'blocked' and 'question' usually do, so they always go to it. So does a
+  // 'done' that asks for a live check: a handler job cannot run one and would hand it back.
   const send = () => sendPrompt(x.id, prompt, { sessionId: x.claudeSessionId, cwd: x.cwd || targetCwd });
   let sendResult;
   try {
-    sendResult = outcome === 'done'
+    sendResult = outcome === 'done' && !asksLiveCheck
       ? await routeReport({ cwd: targetCwd, epicId: x.id, sessionId: x.claudeSessionId, kind: 'reply', prompt, send })
       : await send();
   } catch (e) {
@@ -948,6 +955,7 @@ async function deliverOneDueReply(entry, version, deps) {
       targetCwd, message, outcome, referencePaths,
       hash: replyHash(outcome, message), sent,
       ...(commits ? { release: { version, commits } } : {}),
+      ...(entry.asksLiveCheck === true ? { asksLiveCheck: true } : {}),
     }, { ...deps, appendEvent });
   });
 }

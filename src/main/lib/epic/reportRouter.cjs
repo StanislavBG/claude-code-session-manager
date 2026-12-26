@@ -68,6 +68,8 @@ async function reasonToSend(report, deps) {
   if (typeof deps.createPrd !== 'function') return 'no createPrd';
   // The store refuses a blank field.
   if (['cwd', 'epicId', 'sessionId', 'kind', 'prompt'].some((k) => !report[k])) return 'incomplete report';
+  // A handler job would only hand it back, so both would be paid for.
+  if (report.needsChat === true) return 'only the chat can act on it';
   if (isBusy(report.epicId)) return 'chat is busy';
   const cache = readCacheState({ cwd: report.cwd, claudeSessionId: report.sessionId, now: now() });
   if (cache?.cold !== true) return 'chat is not cold';
@@ -175,7 +177,8 @@ async function announce({ cwd, epicId }, slug, appendEvent = appendResponseEvent
  * Deliver one automatic report. Never throws.
  *
  * @param {{ cwd: string, epicId: string, sessionId: string, kind: 'settled'|'reviewed'|'reply',
- *           prompt: string, send: () => any }} report
+ *           prompt: string, needsChat?: boolean, send: () => any }} report
+ *   `needsChat`: the caller knows that a handler job could not act on this report.
  *   `send` delivers `prompt` to the chat; it is called at most once.
  * @param {object} [deps] `createPrd(input)` comes from the caller (missing = always send), as do
  *   `isBusy(epicId)` and `isQueuePaused()`. Defaults exist for readCacheState, store,

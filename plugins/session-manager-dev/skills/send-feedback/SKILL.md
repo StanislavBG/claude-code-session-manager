@@ -205,6 +205,7 @@ feedback_reply({
   message: "<what was done or what blocks you — concrete paths, tool names, commits, version>",
   outcome: "done" | "blocked" | "question",
   referencePaths: ["/abs/path", ...],          // optional
+  asksLiveCheck: true,                         // only when you ask them to check something in the running app
 })
 ```
 

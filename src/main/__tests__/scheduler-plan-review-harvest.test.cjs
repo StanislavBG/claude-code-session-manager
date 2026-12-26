@@ -594,6 +594,13 @@ describe('plan review harvest', () => {
         expect(record().digestSent).toEqual(MARK);
       });
 
+      test.each([['amend', 1, 0], ['block', 0, 1]])('a cold chat and a review with %s: %i job(s), %i chat turn(s)', async (decision, jobs, turns) => {
+        const review = { ...amendReview, prds: amendReview.prds.map((p) => (p.decision === 'amend' ? { ...p, decision } : p)) };
+        const { send, createPrd } = await harvest(review);
+        expect(createPrd).toHaveBeenCalledTimes(jobs);
+        expect(send).toHaveBeenCalledTimes(turns);
+      });
+
       test('an undelivered late digest leaves no entry for its round', async () => {
         const send = vi.fn(async () => ({ disposition: 'sent' }));
         await harvestPlanReview(reviewJob({ status: 'failed' }), EPIC, null, { rows: rows(), sendPrompt: send, reportDeps: { readCacheState: () => ({ cold: false }) } });

@@ -119,6 +119,7 @@ function buildEntry(input, now = new Date()) {
     referencePaths: Array.isArray(e.referencePaths) ? e.referencePaths.filter((p) => typeof p === 'string') : [],
     appVersionAbove: e.appVersionAbove,
     ...(commits.length ? { commits } : {}),
+    ...(e.asksLiveCheck === true ? { asksLiveCheck: true } : {}),
     // What delivery needs once the scheduling Epic has closed: its source
     // (externalRef / proposal / replyTo) and the cap count this reply took.
     ySource: normalizeYSource(e.ySource),

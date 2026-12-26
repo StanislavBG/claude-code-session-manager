@@ -81,6 +81,12 @@ describe('routeReport sends to the chat', () => {
     });
   }
 
+  it('only the chat can act on it: a cold chat gets it and no job is made', async () => {
+    const t = setup({ report: { needsChat: true } });
+    await expectSentOnly(t);
+    assert.equal(t.createPrd.mock.calls.length, 0);
+  });
+
   it('reads the kill switch from process.env by default', async () => {
     vi.stubEnv('SM_FRESH_REPORTS', '0');
     try {

@@ -220,6 +220,19 @@ describe('recoverOrphanReports: a pending report-handler and the usage hold', ()
   });
 });
 
+it('a kept report only the chat can act on goes to the chat after the hold, not to a job', async () => {
+  await scheduler.sendEpicReport({
+    cwd, epicId: EPIC, kind: 'reviewed', prompt: 'PLAN REVIEWED B', needsChat: true,
+    extra: { origin: 'scheduler', heldKind: 'scheduler-notice', sessionId: 's1' },
+  }, { sendPrompt: async () => ({ disposition: 'held', reason: HOLD.reason }), readCacheState: () => ({ cold: true }) });
+  expect(kept()).toHaveLength(1);
+  const t = setup();
+  await t.run();
+  expect(t.createPrd).not.toHaveBeenCalled();
+  expect(t.send).toHaveBeenCalledTimes(1);
+  expect(t.send.mock.calls[0][1]).toContain('PLAN REVIEWED B');
+});
+
 describe.each(['queued', 'sent'])("a report answered '%s'", (disposition) => {
   const sendReport = () => scheduler.sendEpicReport({
     cwd, epicId: EPIC, kind: 'settled', prompt: 'PLAN SETTLED Q', extra: { origin: 'scheduler', heldKind: 'settle-digest', sessionId: 's1' },

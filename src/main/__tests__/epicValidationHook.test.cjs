@@ -603,13 +603,14 @@ describe('runEpicSettle with sendEpicReport', () => {
   });
 
   const settleWith = async ({ cold = true, events = [checkin('1-a', 1), verdict('1-a', 'verified', 2)], ...over } = {}) => {
-    const { answer = async () => ({ disposition: 'sent' }), appendResponseEvent, ...reportDeps } = over;
+    const { answer = async () => ({ disposition: 'sent' }), appendResponseEvent, jobs, ...reportDeps } = over;
     const send = vi.fn(answer);
     const readCacheState = vi.fn(() => ({ cold }));
     const deps = settleDeps(events, {
       readVerdictFiles: async () => [],
-      sendPrompt: (epicId, prompt, extra, { onStored } = {}) => sendEpicReport(
-        { cwd, epicId, kind: 'settled', prompt, extra },
+      ...(jobs ? { loadJobs: async () => jobs } : {}),
+      sendPrompt: (epicId, prompt, extra, { onStored, needsChat } = {}) => sendEpicReport(
+        { cwd, epicId, kind: 'settled', prompt, extra, needsChat },
         { sendPrompt: send, readCacheState, appendEvent: async () => true, ...reportDeps, onStored },
       ),
       ...(appendResponseEvent ? { appendResponseEvent } : {}),
@@ -653,6 +654,10 @@ describe('runEpicSettle with sendEpicReport', () => {
 
   test('warm chat: the digest goes to the chat', async () => {
     expect(routeOf(await settleWith({ cold: false }))).toEqual(sentToChat());
+  });
+
+  test('a parked PRD: a cold chat gets the digest at once, as a job would only hand it back', async () => {
+    expect(routeOf(await settleWith({ jobs: [parkedRow('2-b', { cwd, agentType: 'dev-lead' })] }))).toEqual(sentToChat());
   });
 
   test('SM_FRESH_REPORTS=0: a cold chat still gets the digest', async () => {

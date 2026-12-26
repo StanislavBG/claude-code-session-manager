@@ -301,7 +301,7 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
 - **A reply on an existing thread lands in the Epic that asked, not as a new proposed Epic.** When the sender
   resolves to an Epic with a Claude session, the receiving Epic is stamped `source.replyTo = { cwd, epicId,
   claudeSessionId }`. The receiving session answers with `feedback_reply` (`crossProjectReply.cjs`,
-  `POST /admin/feedback/reply`; args `message`, `outcome: done | blocked | question`, `referencePaths`):
+  `POST /admin/feedback/reply`; args `message`, `outcome: done | blocked | question`, `referencePaths`, `asksLiveCheck`):
   - Delivery is an event on the asking Epic's chain (notice `cross-project-reply`) plus the next prompt of its own
     Claude session (`chatRunner.enqueueExternalPrompt`, which resumes it even with its tab closed). The prompt is
     framed as another project's agent's claim — verify before acting.

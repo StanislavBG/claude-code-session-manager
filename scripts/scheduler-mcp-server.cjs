@@ -1136,6 +1136,7 @@ const TOOLS = [
           type: 'array', items: { type: 'string' },
           description: 'Optional absolute paths worth reading, appended as Reference lines',
         },
+        asksLiveCheck: { type: 'boolean', description: 'Set true when the message asks the other project to check something in the running app (or do any other step a read-only job cannot). The reply then goes straight to its chat instead of first to a job that cannot do it.' },
         toEpicId: { type: 'string', description: 'Optional: the asking Epic id. May only restate the thread\'s own target — any other id is refused.' },
         deliverWhen: {
           type: 'object',

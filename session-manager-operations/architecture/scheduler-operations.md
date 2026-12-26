@@ -311,6 +311,11 @@ handles it.
 - **A clean digest is still handled.** A `PLAN SETTLED` with everything VERIFIED still gets a handler
   or a chat turn, because about a third of them led to a real next step. Only an all-ok review of a
   released plan skips both for a cold chat: it is stored as a note for the next turn.
+- **Straight to the chat.** A handler job that must hand its report back is paid for twice, so a report only
+  the chat can act on skips the job (`needsChat`): a review with a `block` decision, a digest with failed, parked,
+  cancelled or held PRDs, and a `done` reply sent with `asksLiveCheck: true`. Nothing guesses from the text: a wrong
+  guess wakes a cold chat (over $1) to save a job (about $0.40). `node scripts/report-costs.cjs` shows the
+  hand-back rate and cost per kind.
 - **Fallback to the chat.** The chat gets the report itself when it is not cold or is busy, the queue
   is paused, or the job cannot be created. It also gets the original report when the job fails, returns
   an invalid result, answers `needs-chat`, is pending for over 60 minutes (it is cancelled first), or

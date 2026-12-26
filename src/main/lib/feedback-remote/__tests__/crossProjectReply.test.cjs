@@ -1332,6 +1332,26 @@ test('blocked and question to a cold chat go straight to the chat, never through
   expect(d.routeReport).not.toHaveBeenCalled();
 });
 
+test("done with asksLiveCheck goes straight to the chat; a value that is not a boolean is refused", async () => {
+  const { a, b } = await setup();
+  const d = deps('sent', { routeReport: vi.fn(async () => ({ disposition: 'handed-off', slug: 's' })) });
+  expect(await sendFeedbackReply(input(b, { asksLiveCheck: true }), d)).toMatchObject({ ok: true, delivery: 'delivered' });
+  expect(d.routeReport).not.toHaveBeenCalled();
+  expect(d.calls).toEqual([['psess-x', events(a, 'psess-x').at(-1).text, { sessionId: 'cs-x', cwd: a }]]);
+  expect(await sendFeedbackReply(input(b, { asksLiveCheck: 'yes' }), d)).toMatchObject({ ok: false, status: 400 });
+});
+
+test('a held reply keeps asksLiveCheck until it is delivered', async () => {
+  await withSchedulerHome(async () => {
+    const { b } = await setup();
+    const d = deps('sent', { routeReport: vi.fn(async () => ({ disposition: 'handed-off', slug: 's' })) });
+    await sendFeedbackReply(input(b, { message: 'Live in v{version}.', asksLiveCheck: true, deliverWhen: { appVersionAbove: '0.141.0' } }), d);
+    expect(await deliverDueReplies({ appVersion: '0.142.0' }, d)).toMatchObject({ delivered: 1 });
+    expect(d.routeReport).not.toHaveBeenCalled();
+    expect(d.calls).toHaveLength(1);
+  });
+});
+
 /** Run fn with a temp home whose transcript for X's session last called the model `idleMs` ago. */
 async function withTranscript(cwd, idleMs, fn) {
   const { encodeCwd } = require('../../util/encodeCwd.cjs');

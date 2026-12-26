@@ -5543,7 +5543,7 @@ function epicChatSessionId(cwd, epicId) {
  * Keeps one direct report in the held-turn store from before its send until the
  * send's result is known, except while a report-handler job holds it.
  */
-function heldReportTurn({ epicId, kind, prompt, extra }) {
+function heldReportTurn({ epicId, kind, prompt, extra, needsChat }) {
   /** @type {string | null} */
   let id = null;
   let released = false;
@@ -5552,7 +5552,9 @@ function heldReportTurn({ epicId, kind, prompt, extra }) {
     begin() {
       try {
         ({ id } = heldSchedulerTurns.begin({
-          tabId: epicId, prompt, kind: extra.heldKind, reportKind: kind, sessionId: extra.sessionId, cwd: extra.cwd,
+          tabId: epicId, prompt, kind: extra.heldKind, sessionId: extra.sessionId, cwd: extra.cwd,
+          // Without a reportKind a kept report is never given to a handler job.
+          ...(needsChat ? {} : { reportKind: kind }),
         }));
         return true;
       } catch (e) {
@@ -5593,16 +5595,17 @@ function heldReportTurn({ epicId, kind, prompt, extra }) {
  * stop cannot lose it, and a send without a confirmed delivery is retried: that
  * resolves { disposition: 'held', reason: 'unconfirmed-send' }. Not so a 'reply':
  * its text is already an event on the asking chat. Never throws.
- * @param {{ cwd: string, epicId: string, kind: 'settled'|'reviewed'|'reply', prompt: string, extra?: object }} report
+ * @param {{ cwd: string, epicId: string, kind: 'settled'|'reviewed'|'reply', prompt: string, extra?: object, needsChat?: boolean }} report
+ *   `needsChat`: only the chat can act on it, so it never goes to a handler job.
  * @param {Record<string, any>} [deps] `sendPrompt` replaces the chat send. `onStored()` is
  *   awaited once the report is stored, before it is routed; it is not called when storing
  *   failed. The others override routeReport's.
  */
-async function sendEpicReport({ cwd, epicId, kind, prompt, extra }, { sendPrompt = enqueueExternalPrompt, onStored, ...deps } = {}) {
+async function sendEpicReport({ cwd, epicId, kind, prompt, extra, needsChat }, { sendPrompt = enqueueExternalPrompt, onStored, ...deps } = {}) {
   const sessionId = epicChatSessionId(cwd, epicId);
   const sendExtra = { ...extra, cwd, ...(sessionId ? { sessionId } : {}) };
   // No await before begin.
-  const turn = kind === 'reply' ? null : heldReportTurn({ epicId, kind, prompt, extra: sendExtra });
+  const turn = kind === 'reply' ? null : heldReportTurn({ epicId, kind, prompt, extra: sendExtra, needsChat });
   if (turn?.begin() && onStored) {
     try {
       await onStored();
@@ -5611,7 +5614,7 @@ async function sendEpicReport({ cwd, epicId, kind, prompt, extra }, { sendPrompt
     }
   }
   const result = await routeReport({
-    cwd, epicId, kind, prompt, sessionId,
+    cwd, epicId, kind, prompt, sessionId, needsChat,
     send: () => {
       turn?.beginAgain();
       return sendPrompt(epicId, prompt, sendExtra);
@@ -5641,8 +5644,8 @@ function defaultScheduleSettle({ cwd, epicId }) {
     readGateMs: readValidatorGateMs,
     checkPreflight: (row) => settlePreflightCheck(row, cwd),
     jobBudget: { factor: budget.JOB_BUDGET_FACTOR, ceilingMs: budget.JOB_BUDGET_CEILING_MS },
-    sendPrompt: (tabId, prompt, extra, { onStored } = {}) => sendEpicReport({
-      cwd, epicId: tabId, kind: 'settled', prompt, extra: { ...(extra || {}), origin: 'scheduler' },
+    sendPrompt: (tabId, prompt, extra, { onStored, needsChat } = {}) => sendEpicReport({
+      cwd, epicId: tabId, kind: 'settled', prompt, needsChat, extra: { ...(extra || {}), origin: 'scheduler' },
     }, { onStored }),
     appendResponseEvent: appendResponseEventIfKnown,
   };
@@ -6574,6 +6577,8 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
     let marked = false;
     const result = await sendEpicReport({
       cwd: job.cwd, epicId, kind: 'reviewed', prompt: text,
+      // The report-handler mission always hands a blocked plan back.
+      needsChat: checked.ok && checked.value.prds.some((p) => p.decision === 'block'),
       extra: { origin: 'scheduler', heldKind: 'scheduler-notice' },
     }, {
       sendPrompt: deps.sendPrompt,

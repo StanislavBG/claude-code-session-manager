@@ -30,9 +30,10 @@ every run pins the exact agent definition it used as an immutable AgentSnapshot.
   persona (`agentModelResolve.cjs`) instead of running "no persona + default model".
 - Snapshot: `src/main/lib/claude/agentSnapshot.cjs` — content-addressed (sha256 of canonical JSON), written
   once under `agents/snapshots/` (writer `agents`). Pinned at Epic mint (`epicMint.cjs`) and per job dispatch;
-  a resume re-runs the pinned snapshot. Re-pinning is the audited "Update agent" action, plus one case: changing
+  a resume re-runs the pinned snapshot. Re-pinning is the audited "Update agent" action, plus two cases. Changing
   a PRD's `agentType` re-pins its snapshot to the new persona, recorded as `agentSnapshotRepinned`
-  (`{from, to, reason: 'agentType_changed'}`) in the run meta.
+  (`{from, to, reason: 'agentType_changed'}`) in the run meta. A session still waiting for approval that names the
+  retired `architect` is also re-pinned, to `sm`, when its project's session list loads (`renameRetiredAgents`).
 - Why: a persona edit mid-plan silently changed what a resumed or retried run was — the run's identity must be
   the definition it started with, not whatever the file says now.
 

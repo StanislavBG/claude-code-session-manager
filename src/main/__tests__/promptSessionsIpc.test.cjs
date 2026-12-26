@@ -74,4 +74,59 @@ describe('promptSessionsIpc read tier', () => {
     await expect(ipc.writeArchive(path.join(os.tmpdir(), 'nope'), 'e1', archive, { ...roots, writeJson })).rejects.toThrow(/not a registered/);
     expect(calls).toHaveLength(1);
   });
+
+  describe('the load-active-index answer', () => {
+    const { renameRetiredAgents } = require('../lib/epic/epicAgentRefresh.cjs');
+    const { getPersonaBody } = require('../agentLibrary.cjs');
+    const file = () => path.join(root, 'session-manager-operations', 'prompt-sessions', 'active-index.json');
+    const seed = (extra) => fs.writeFileSync(file(), JSON.stringify({
+      sessions: { w: { id: 'w', cwd: root, status: 'proposed', agentType: 'architect', ...extra } }, events: {},
+    }));
+
+    it('returns the renamed rows in the same call', async () => {
+      require('../config.cjs').addAllowedRoot(root);
+      const globalDir = path.join(root, 'global-agents');
+      fs.mkdirSync(globalDir);
+      fs.writeFileSync(path.join(globalDir, 'sm.md'), '---\nname: sm\ndescription: test\nmodel: opus\neffort: medium\n---\nBODY\n');
+      seed();
+      const rename = (cwd) => renameRetiredAgents(cwd, {
+        snapshotDeps: { globalDir, getPersonaBody: (a) => getPersonaBody({ ...a, globalDir }) }, auditOpts: { target: path.join(root, 'audit.jsonl') },
+      });
+      const answer = await ipc.loadActiveIndexRenamed(root, { ...roots, rename });
+      expect(answer.exists).toBe(true);
+      expect(answer.data.sessions.w).toMatchObject({ agentType: 'sm', status: 'proposed' });
+      expect(answer.data.sessions.w.agentSnapshotId).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it('is a plain read when no waiting session names the retired agent, or the cwd is refused', async () => {
+      const rename = vi.fn();
+      for (const extra of [{ status: 'active' }, { agentType: 'sm' }, { agentCli: 'codex' }]) {
+        seed(extra);
+        const before = fs.readFileSync(file(), 'utf8');
+        expect(await ipc.loadActiveIndexRenamed(root, { ...roots, rename })).toEqual(ipc.loadActiveIndex(root, roots));
+        expect(fs.readFileSync(file(), 'utf8')).toBe(before);
+      }
+      expect(await ipc.loadActiveIndexRenamed(path.join(os.tmpdir(), 'not-a-project'), { ...roots, rename }))
+        .toEqual({ exists: false, data: null, refused: true, reason: 'not-registered' });
+      expect(rename).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['refuses', async () => ({ ok: false, code: 'persona_missing', message: 'no sm' })],
+      ['throws', async () => { throw new Error('boom'); }],
+    ])('answers with the list as it is when the rename %s, and does not try again', async (_name, impl) => {
+      seed();
+      const rename = vi.fn(impl);
+      for (let i = 0; i < 2; i++) {
+        const answer = await ipc.loadActiveIndexRenamed(root, { ...roots, rename });
+        expect(answer.data.sessions.w.agentType).toBe('architect');
+      }
+      expect(rename).toHaveBeenCalledTimes(1);
+    });
+
+    it('is what the registered channel answers with', () => {
+      const src = fs.readFileSync(path.join(__dirname, '..', 'promptSessionsIpc.cjs'), 'utf8');
+      expect(src).toMatch(/'promptSessions:load-active-index', v\([^\n]*loadActiveIndexRenamed\(cwd\)/);
+    });
+  });
 });

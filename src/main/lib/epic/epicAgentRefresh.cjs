@@ -1,23 +1,30 @@
 'use strict';
 
 /**
- * epicAgentRefresh.cjs — the ONLY path by which a live persona edit reaches an existing Epic.
+ * epicAgentRefresh.cjs — the two paths by which an agent change reaches an existing Epic.
  *
  * An Epic minted with an agentType pins its persona as an AgentSnapshot (epicMint.cjs's
  * AGENT SNAPSHOT PIN); every later turn builds from that snapshot, so an edit to the persona
- * file reaches only NEW Epics. refreshEpicAgentSnapshot is the explicit, audited action that
- * re-snapshots the persona (same agentType + packs) and re-stamps the Epic's agentSnapshotId.
- * One audit record { kind: 'epic_agent_snapshot_updated', epicId, from, to } per change; an
- * unchanged persona (same content id) is a no-op that writes nothing.
+ * file reaches only NEW Epics. The exceptions:
+ *  1. refreshEpicAgentSnapshot — the explicit action that re-snapshots the persona (same
+ *     agentType + packs) and re-stamps the Epic's agentSnapshotId. An unchanged persona (same
+ *     content id) is a no-op that writes nothing.
+ *  2. renameRetiredAgents — for WAITING ('proposed') Epics only: one that names the retired
+ *     `architect` moves to `sm`, so approving it does not start an agent that is gone.
+ * Both write one audit record { kind: 'epic_agent_snapshot_updated', epicId, from, to } per change.
  *
  * Electron-free at load; electron/config/ipcSchemas are required lazily in the register fn.
  */
 
-const { activeIndexPath, readActiveIndex, writeActiveIndex, withPathLock } = require('./epicMint.cjs');
+const { activeIndexPath, readActiveIndex, writeActiveIndex, withPathLock, personaFileExists } = require('./epicMint.cjs');
 const { mirrorEpicStatus } = require('./epicStatusMirror.cjs');
 const { appendAuditEvent } = require('../telemetry/auditLog.cjs');
 
 const AUDIT_KIND = 'epic_agent_snapshot_updated';
+
+// Only `architect`: every other retired agent has a mission of the same name, which still resolves.
+const RETIRED_AGENT = 'architect';
+const REPLACEMENT_AGENT = 'sm';
 
 const fail = (code, message) => ({ ok: false, code, message });
 
@@ -81,6 +88,76 @@ async function refreshEpicAgentSnapshot({ cwd, epicId, deps = {} } = {}) {
   return result;
 }
 
+/** True for a session row renameRetiredAgents would move: waiting, Claude Code, on the retired agent. */
+function isWaitingOnRetiredAgent(row) {
+  return !!row && row.status === 'proposed' && !row.agentCli && row.agentType === RETIRED_AGENT;
+}
+
+const packsOf = (row) => (Array.isArray(row.packs) ? row.packs : []);
+const waitingRows = (index) => Object.entries(index.sessions).filter(([, row]) => isWaitingOnRetiredAgent(row));
+
+/**
+ * Move every waiting session of `cwd` that names the retired agent to its replacement, pinned to
+ * a snapshot of the replacement with the session's own packs. Never throws. Writes nothing when
+ * the retired name still resolves, or when a snapshot cannot be built.
+ * @param {string} cwd
+ * @param {object} [deps]
+ * @returns {Promise<{ ok: true, changed: number } | { ok: false, code: string, message: string }>}
+ */
+async function renameRetiredAgents(cwd, deps = {}) {
+  let changes;
+  try {
+    const waiting = waitingRows(readActiveIndex(cwd));
+    if (!waiting.length) return { ok: true, changed: 0 };
+    const snapshotDeps = deps.snapshotDeps || {};
+    if (personaFileExists(cwd, RETIRED_AGENT, snapshotDeps)) return { ok: true, changed: 0 };
+
+    const agentSnapshot = require('../claude/agentSnapshot.cjs');
+    const build = deps.buildAgentSnapshot || agentSnapshot.buildAgentSnapshot;
+    const write = deps.writeAgentSnapshot || agentSnapshot.writeAgentSnapshot;
+    // One snapshot per distinct pack list. All are built before any is written.
+    const builtByPacks = new Map();
+    for (const [, row] of waiting) {
+      const packs = packsOf(row);
+      const key = JSON.stringify(packs);
+      if (builtByPacks.has(key)) continue;
+      const built = await build({ cwd, agentType: REPLACEMENT_AGENT, packs, deps: snapshotDeps });
+      if (built.refusal) return fail(built.refusal.code, built.refusal.detail);
+      builtByPacks.set(key, built);
+    }
+    for (const built of builtByPacks.values()) await write(cwd, built.snapshot);
+
+    changes = await withPathLock(activeIndexPath(cwd), async () => {
+      const index = readActiveIndex(cwd);
+      const done = [];
+      for (const [epicId, row] of waitingRows(index)) {
+        const built = builtByPacks.get(JSON.stringify(packsOf(row)));
+        if (!built) continue; // appeared since the first read; the next load moves it
+        const session = { ...row, agentType: REPLACEMENT_AGENT, agentSnapshotId: built.id };
+        index.sessions[epicId] = session;
+        done.push({ epicId, from: typeof row.agentSnapshotId === 'string' ? row.agentSnapshotId : null, to: built.id, session });
+      }
+      if (!done.length) return done;
+      writeActiveIndex(cwd, index);
+      for (const { epicId, session } of done) {
+        // The list is already written: one bad mirror must not hide the other changes.
+        try {
+          mirrorEpicStatus(cwd, epicId, { session });
+        } catch (err) {
+          console.warn(`[epicAgentRefresh] could not mirror ${epicId}:`, err && err.message);
+        }
+      }
+      return done;
+    });
+  } catch (err) {
+    return fail('rename_failed', `Could not move waiting sessions to ${REPLACEMENT_AGENT}: ${err && err.message ? err.message : err}`);
+  }
+  for (const { epicId, from, to } of changes) {
+    appendAuditEvent(AUDIT_KIND, { cwd, epicId, from, to, fromAgent: RETIRED_AGENT, toAgent: REPLACEMENT_AGENT }, deps.auditOpts || {});
+  }
+  return { ok: true, changed: changes.length };
+}
+
 function registerEpicAgentRefreshHandlers() {
   const { ipcMain } = require('electron');
   const { validatePath } = require('../../config.cjs');
@@ -94,4 +171,10 @@ function registerEpicAgentRefreshHandlers() {
   );
 }
 
-module.exports = { refreshEpicAgentSnapshot, registerEpicAgentRefreshHandlers, AUDIT_KIND };
+module.exports = {
+  refreshEpicAgentSnapshot,
+  renameRetiredAgents,
+  isWaitingOnRetiredAgent,
+  registerEpicAgentRefreshHandlers,
+  AUDIT_KIND,
+};

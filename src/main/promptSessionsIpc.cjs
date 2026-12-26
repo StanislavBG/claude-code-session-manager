@@ -5,12 +5,15 @@
  * read active-index.json, per-Epic archives and the Claude session JSONL via
  * config:readJson/listDir/readText — all `deny` for a remote (web) browser, so
  * the remote UI could never list or open a Session. These channels are the
- * dedicated, fenced replacement: every handler reads ONLY under
+ * dedicated, fenced replacement: every handler works ONLY under
  * `<cwd>/session-manager-operations/prompt-sessions` (via opsPath()) — except
  * read-session-transcript, which resolves the project's own Claude JSONL via
  * transcripts.cjs — and refuses a cwd that is not a registered project root
  * (the two polled reads return `{ refused: true, reason }`, the rest throw).
- * Reads only: the single-writer law (opsOwnership.cjs) is untouched.
+ * Two handlers write, both inside the single-writer law (opsOwnership.cjs):
+ * write-archive, and load-active-index, which first moves waiting sessions of
+ * a retired agent to `sm` (epicAgentRefresh.cjs's renameRetiredAgents). Every
+ * other handler only reads.
  */
 
 const fs = require('node:fs');
@@ -129,6 +132,36 @@ function loadActiveIndex(cwd, { projectRoots = defaultProjectRoots } = {}) {
   }
 }
 
+/** Projects whose rename failed; not tried again until the app restarts. */
+const renameFailedCwds = new Set();
+
+/**
+ * loadActiveIndex for the window: a waiting session that names a retired agent
+ * is moved to `sm` first, so the answer already holds the renamed rows. The
+ * window calls this often, so the check only looks at the rows just loaded.
+ * A failed rename answers with the list as it is.
+ */
+async function loadActiveIndexRenamed(cwd, { projectRoots = defaultProjectRoots, rename } = {}) {
+  const loaded = loadActiveIndex(cwd, { projectRoots });
+  const sessions = loaded.data && loaded.data.sessions;
+  if (!sessions || typeof sessions !== 'object') return loaded;
+  const { isWaitingOnRetiredAgent, renameRetiredAgents } = require('./lib/epic/epicAgentRefresh.cjs');
+  const key = norm(cwd);
+  if (renameFailedCwds.has(key) || !Object.values(sessions).some(isWaitingOnRetiredAgent)) return loaded;
+  let result;
+  try {
+    result = await (rename || renameRetiredAgents)(cwd);
+  } catch (err) {
+    result = { ok: false, message: String(err && err.message ? err.message : err) };
+  }
+  if (!result.ok) {
+    renameFailedCwds.add(key);
+    console.warn(`[promptSessionsIpc] waiting sessions of ${cwd} keep their retired agent:`, result.message);
+  }
+  // Always load again: the list may have changed while the rename was awaited.
+  return loadActiveIndex(cwd, { projectRoots });
+}
+
 function listArchived(cwd, { projectRoots = defaultProjectRoots } = {}) {
   const { dir, reason } = resolveDirOrRefusal(cwd, projectRoots);
   if (reason) return { ok: false, ids: [], refused: true, reason };
@@ -191,11 +224,11 @@ async function writeArchive(cwd, epicId, archive, { projectRoots = defaultProjec
 function registerPromptSessionsReadHandlers() {
   const { ipcMain } = require('electron');
   const { schemas: s, validated: v } = require('./ipcSchemas.cjs');
-  ipcMain.handle('promptSessions:load-active-index', v(s.promptSessionsCwd, ({ cwd }) => loadActiveIndex(cwd)));
+  ipcMain.handle('promptSessions:load-active-index', v(s.promptSessionsCwd, ({ cwd }) => loadActiveIndexRenamed(cwd)));
   ipcMain.handle('promptSessions:list-archived', v(s.promptSessionsCwd, ({ cwd }) => listArchived(cwd)));
   ipcMain.handle('promptSessions:read-archived', v(s.promptSessionsReadArchived, ({ cwd, epicId }) => readArchived(cwd, epicId)));
   ipcMain.handle('promptSessions:write-archive', v(s.promptSessionsWriteArchive, ({ cwd, epicId, archive }) => writeArchive(cwd, epicId, archive)));
   ipcMain.handle('promptSessions:read-session-transcript', v(s.promptSessionsReadSessionTranscript, ({ cwd, sessionId }) => readSessionTranscript(cwd, sessionId)));
 }
 
-module.exports = { defaultProjectRoots, makeRegisteredRootsCache, __resetRegisteredRootsCacheForTests, loadActiveIndex, listArchived, readArchived, readSessionTranscript, writeArchive, registerPromptSessionsReadHandlers };
+module.exports = { defaultProjectRoots, makeRegisteredRootsCache, __resetRegisteredRootsCacheForTests, loadActiveIndex, loadActiveIndexRenamed, listArchived, readArchived, readSessionTranscript, writeArchive, registerPromptSessionsReadHandlers };

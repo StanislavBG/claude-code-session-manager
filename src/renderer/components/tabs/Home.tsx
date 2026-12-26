@@ -15,7 +15,7 @@ import { useScheduleState } from '../../state/scheduleState'
 import { usePromptSessions } from '../../state/promptSessions'
 import { useChatSignals } from '../../lib/useChatSignals'
 import { useKnownProjects } from '../../lib/useKnownProjects'
-import { buildNeedsYouRows, type NeedsYouRow } from '../../lib/homeNeedsYou'
+import { buildNeedsYouRows, TOOL_CONFIRM_APP, type NeedsYouRow } from '../../lib/homeNeedsYou'
 import { useOutsideNeedsYou } from '../../lib/useOutsideNeedsYou'
 import { usePanelFocus } from '../../lib/panelFocus'
 import { useDashboardRefresh } from '../../lib/useDashboardRefresh'
@@ -475,7 +475,7 @@ export function NeedsYouSection({
 }: {
   rows: NeedsYouRow[]
   onNavigate?: (k: NavKey) => void
-  /** useOutsideNeedsYou().answer — sends an 'outside-item' row's chosen option. */
+  /** useOutsideNeedsYou().answer — sends an 'outside-item' row's chosen option, or 'Done' when it has none. */
   onAnswer?: OutsideAnswer
 }) {
   const [openId, setOpenId] = useState<string | null>(null)
@@ -493,7 +493,7 @@ export function NeedsYouSection({
     if (!row.app || !row.itemId || !onAnswer || busyId) return
     setBusyId(row.id)
     onAnswer(row.app, row.itemId, value)
-      .then((r) => { if (!r.ok) toast.error(r.error || 'Could not send the answer.'); else toast.info(`Answered "${value}" for ${row.app}.`) })
+      .then((r) => { if (!r.ok) toast.error(r.error || 'Could not send the answer.'); else toast.info(row.options ? `Answered "${value}" for ${row.app}.` : 'Cleared.') })
       .catch((err) => toast.error(err instanceof Error ? err.message : String(err)))
       .finally(() => { setBusyId(null); setOpenId(null) })
   }
@@ -587,6 +587,10 @@ export function NeedsYouSection({
                         {(row.options ?? []).map((opt) => (
                           <NeedsButton key={opt} onClick={() => answerOutside(row, opt)} disabled={busyId === row.id}>{opt}</NeedsButton>
                         ))}
+                        {/* 'Done' is needsYouStore.cjs DONE_ANSWER; the store refuses it for tool-risk items. */}
+                        {!row.options && row.app !== TOOL_CONFIRM_APP && (
+                          <NeedsButton quiet onClick={() => answerOutside(row, 'Done')} disabled={busyId === row.id}>Done</NeedsButton>
+                        )}
                         {row.link && (
                           <NeedsButton quiet onClick={() => openOutsideLink(row)}>Open</NeedsButton>
                         )}

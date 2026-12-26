@@ -220,6 +220,46 @@ test('answer returns null for no options, value outside options, missing or non-
   expect((await store.listNeedsYou({ app: 'portfolio', id: 'no-opts' })).find((i) => i.id === 'no-opts').status).toBe('open');
 });
 
+test('Done closes an open item without options as answered', async () => {
+  expect(store.DONE_ANSWER).toBe('Done');
+  await store.postNeedsYou(base());
+  const item = await store.answerNeedsYou({ app: 'portfolio', id: 'q-1', answer: 'Done' });
+  expect(item).toMatchObject({ id: 'q-1', options: null, status: 'answered', answer: 'Done' });
+  expect(typeof item.answeredAt).toBe('string');
+  expect(readFile().items).toEqual([item]);
+});
+
+test('an item without options refuses every text but Done', async () => {
+  await store.postNeedsYou(base());
+  for (const answer of ['done', 'Done ', '', 'Approve', null, undefined]) {
+    expect(await store.answerNeedsYou({ app: 'portfolio', id: 'q-1', answer })).toBeNull();
+  }
+  expect(readFile().items[0]).toMatchObject({ status: 'open', answer: null });
+});
+
+test('an item with options accepts Done only when it is one of them', async () => {
+  await store.postNeedsYou(base({ id: 'ab', options: ['A', 'B'] }));
+  expect(await store.answerNeedsYou({ app: 'portfolio', id: 'ab', answer: 'Done' })).toBeNull();
+  await store.postNeedsYou(base({ id: 'done', options: ['Done', 'Later'] }));
+  expect(await store.answerNeedsYou({ app: 'portfolio', id: 'done', answer: 'Done' })).toMatchObject({ answer: 'Done' });
+});
+
+test('a tool-risk item without options never accepts Done', async () => {
+  await store.postNeedsYou(base({ app: store.CONFIRM_APP }));
+  expect(await store.answerNeedsYou({ app: store.CONFIRM_APP, id: 'q-1', answer: 'Done' })).toBeNull();
+  expect(readFile().items[0].status).toBe('open');
+});
+
+test('Done frees a slot at the app limit, and re-posting the closed id changes nothing', async () => {
+  for (let i = 0; i < 10; i++) await store.postNeedsYou(base({ id: `q-${i}` }));
+  await expect(store.postNeedsYou(base({ id: 'q-10' }))).rejects.toMatchObject({ code: 'NEEDS_YOU_LIMIT' });
+  const closed = await store.answerNeedsYou({ app: 'portfolio', id: 'q-0', answer: 'Done' });
+  expect((await store.postNeedsYou(base({ id: 'q-10' }))).created).toBe(true);
+  const again = await store.postNeedsYou(base({ id: 'q-0', title: 'Changed' }));
+  expect(again).toEqual({ item: closed, created: false, changed: false });
+  expect(again.item.status).toBe('answered');
+});
+
 test('withdraw sets withdrawn on an open item, else null', async () => {
   await store.postNeedsYou(base());
   const item = await store.withdrawNeedsYou({ app: 'portfolio', id: 'q-1' });

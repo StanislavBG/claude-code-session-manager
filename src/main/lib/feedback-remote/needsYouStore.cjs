@@ -422,13 +422,23 @@ async function withdrawNeedsYou({ app, id }) {
   });
 }
 
+/** The one answer an item without options accepts: the owner has read it and cleared it. */
+const DONE_ANSWER = 'Done';
+
+/** A tool-risk item is a clearance request, so it never closes through DONE_ANSWER. */
+function acceptsAnswer(item, answer) {
+  if (typeof answer !== 'string') return false;
+  if (item.options) return item.options.includes(answer);
+  return answer === DONE_ANSWER && item.app !== CONFIRM_APP;
+}
+
 /**
  * @param {{ app: string, id: string, answer: string }} args
  * @returns {Promise<NeedsYouItem | null>}
  */
 async function answerNeedsYou({ app, id, answer }) {
   const item = await updateOpen(app, id, (it, now) => {
-    if (!it.options || typeof answer !== 'string' || !it.options.includes(answer)) return false;
+    if (!acceptsAnswer(it, answer)) return false;
     it.status = 'answered';
     it.answer = answer;
     it.answeredAt = now;
@@ -450,6 +460,7 @@ module.exports = {
   drainConfirmationRequests,
   confirmationItemId,
   CONFIRM_APP,
+  DONE_ANSWER,
   MAX_OPEN_PER_APP,
   MAX_OPEN_TOTAL,
   RETENTION_MS,

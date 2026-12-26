@@ -45,6 +45,11 @@ async function mount(items: OutsideItemLite[]) {
 
 const buttons = (el: HTMLElement) => Array.from(el.querySelectorAll('button'))
 const button = (el: HTMLElement, text: string) => buttons(el).find((b) => b.textContent === text)
+// Action buttons of the opened row: no expand toggles, no pager.
+const rowButtons = (el: HTMLElement) =>
+  buttons(el)
+    .filter((b) => !b.closest('[data-testid^="home-needs-pager"]') && !/[▴▾]$/.test(b.textContent ?? ''))
+    .map((b) => b.textContent)
 const click = async (b: Element) => {
   await act(async () => {
     b.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -113,13 +118,37 @@ describe('NeedsYouSection outside-item rows', () => {
     expect(openMock).toHaveBeenCalledWith({ as: 'external', url: 'https://example.com/deploy/1' })
   })
 
-  it('a row without options or link shows no answer or Open button', async () => {
+  it('a row without options or link shows exactly one button, Done', async () => {
     const el = await mount([item({ options: null, link: null })])
     await expand(el, 'Ship the')
-    expect(button(el, 'Ship')).toBeUndefined()
-    expect(button(el, 'Hold')).toBeUndefined()
-    expect(button(el, 'Open')).toBeUndefined()
-    // Only the row's own expand toggle remains.
-    expect(buttons(el).filter((b) => !b.closest('[data-testid^="home-needs-pager"]')).length).toBe(1)
+    expect(rowButtons(el)).toEqual(['Done'])
+  })
+
+  it('Done sends the answer once and says the note was cleared', async () => {
+    const info = vi.spyOn(toast, 'info')
+    const el = await mount([item({ options: null })])
+    await expand(el, 'Ship the')
+    expect(rowButtons(el).sort()).toEqual(['Done', 'Open'])
+    await click(button(el, 'Done')!)
+    expect(answerMock).toHaveBeenCalledTimes(1)
+    expect(answerMock).toHaveBeenCalledWith({ app: 'Portfolio', id: 'deploy-1', answer: 'Done' })
+    expect(info.mock.calls).toEqual([['Cleared.']])
+  })
+
+  it('a row with options shows no Done button', async () => {
+    const el = await mount([item()])
+    await expand(el, 'Ship the')
+    expect(button(el, 'Done')).toBeUndefined()
+  })
+
+  it('a tool-risk row shows no Done button, with or without confirm', async () => {
+    const el = await mount([
+      item({ app: 'tool-risk', id: 'c-1', title: 'No digest', options: null, link: null }),
+      item({ app: 'tool-risk', id: 'c-2', title: 'With digest', options: null, link: null, why: `A job tried \`Bash: ls\`. Args digest: ${'a'.repeat(64)}.` }),
+    ])
+    await expand(el, 'No digest')
+    expect(rowButtons(el)).toEqual([])
+    await expand(el, 'With digest')
+    expect(rowButtons(el)).toEqual(['Approve', 'Deny'])
   })
 })

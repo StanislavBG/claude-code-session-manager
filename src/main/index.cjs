@@ -1156,7 +1156,7 @@ registerValidationQualityHandlers();
 pluginInstall.registerPluginInstallHandlers();
 memoryTool.registerMemoryHandlers();
 activeIndexMerge.registerActiveIndexMergeHandlers();
-require('./promptSessionsIpc.cjs').registerPromptSessionsReadHandlers();
+require('./promptSessionsIpc.cjs').registerPromptSessionsReadHandlers({ listJobs: () => scheduler.remote.listJobRowsSettled() });
 promptSessionsCreateEpic.registerPromptSessionsCreateEpicHandlers();
 ownerComment.registerOwnerCommentHandlers();
 require('./lib/epic/archivedTranscript.cjs').registerIpc(ipcMain);

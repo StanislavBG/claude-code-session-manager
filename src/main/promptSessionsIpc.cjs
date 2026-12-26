@@ -221,14 +221,37 @@ async function writeArchive(cwd, epicId, archive, { projectRoots = defaultProjec
   return { ok: true };
 }
 
-function registerPromptSessionsReadHandlers() {
+/**
+ * Bare slugs of the Epic's refuted work that main counts as repaired. The rule
+ * is epicOutsideRead.cjs's getEpicRecord; this only picks its answer. Never
+ * rejects: anything unreadable answers with none. The queue is read here
+ * because getEpicRecord takes a failed read as "no jobs", which would report a
+ * repair that is still running as done.
+ */
+async function repairedRefutations(cwd, epicId, { listJobs = () => [], projectRoots = defaultProjectRoots } = {}) {
+  try {
+    assertRegistered(cwd, projectRoots);
+    const jobs = await listJobs();
+    // Lazy: epicOutsideRead.cjs requires this module.
+    const { getEpicRecord } = require('./lib/epic/epicOutsideRead.cjs');
+    const record = await getEpicRecord(cwd, { id: epicId, listJobs: () => jobs, projectRoots });
+    const refuted = (record && record.refuted) || [];
+    return { repaired: refuted.filter((r) => r.repairedBy && r.repairedBy.length > 0).map((r) => r.slug) };
+  } catch {
+    return { repaired: [] };
+  }
+}
+
+/** @param {{ listJobs?: () => any }} [deps] listJobs: the scheduler's queue rows. */
+function registerPromptSessionsReadHandlers({ listJobs } = {}) {
   const { ipcMain } = require('electron');
   const { schemas: s, validated: v } = require('./ipcSchemas.cjs');
   ipcMain.handle('promptSessions:load-active-index', v(s.promptSessionsCwd, ({ cwd }) => loadActiveIndexRenamed(cwd)));
   ipcMain.handle('promptSessions:list-archived', v(s.promptSessionsCwd, ({ cwd }) => listArchived(cwd)));
   ipcMain.handle('promptSessions:read-archived', v(s.promptSessionsReadArchived, ({ cwd, epicId }) => readArchived(cwd, epicId)));
+  ipcMain.handle('promptSessions:repaired-refutations', v(s.promptSessionsReadArchived, ({ cwd, epicId }) => repairedRefutations(cwd, epicId, { listJobs })));
   ipcMain.handle('promptSessions:write-archive', v(s.promptSessionsWriteArchive, ({ cwd, epicId, archive }) => writeArchive(cwd, epicId, archive)));
   ipcMain.handle('promptSessions:read-session-transcript', v(s.promptSessionsReadSessionTranscript, ({ cwd, sessionId }) => readSessionTranscript(cwd, sessionId)));
 }
 
-module.exports = { defaultProjectRoots, makeRegisteredRootsCache, __resetRegisteredRootsCacheForTests, loadActiveIndex, loadActiveIndexRenamed, listArchived, readArchived, readSessionTranscript, writeArchive, registerPromptSessionsReadHandlers };
+module.exports = { defaultProjectRoots, makeRegisteredRootsCache, __resetRegisteredRootsCacheForTests, loadActiveIndex, loadActiveIndexRenamed, listArchived, readArchived, repairedRefutations, readSessionTranscript, writeArchive, registerPromptSessionsReadHandlers };

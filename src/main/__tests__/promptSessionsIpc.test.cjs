@@ -76,6 +76,66 @@ describe('promptSessionsIpc read tier', () => {
     expect(calls).toHaveLength(1);
   });
 
+  describe('repairedRefutations', () => {
+    const day = (n) => `2026-11-0${n}T00:00:00.000Z`;
+    const checkin = (prdSlug, at) => ({ kind: 'response', prdSlug, validation: 'unvalidated', outcome: 'completed', at });
+    const verdict = (prdSlug, validation, at) => ({ kind: 'response', prdSlug, validation, at, text: 'VALIDATION — why' });
+    const writePrd = (slug, fixes) => {
+      const dir = path.join(root, 'session-manager-operations', 'scheduler', 'epics', 'e1', 'prds');
+      fs.mkdirSync(dir, { recursive: true });
+      const list = JSON.stringify(fixes.map((prd) => ({ prd, missKind: 'spec-gap', reason: 'g' })));
+      fs.writeFileSync(path.join(dir, `${slug}.md`), `---\nfixes: ${list}\n---\n`);
+    };
+    const indexFile = () => path.join(root, 'session-manager-operations', 'prompt-sessions', 'active-index.json');
+    // An open Epic with two refuted PRDs, `a` and `b`; the verified `fix` names only `a`.
+    beforeEach(() => {
+      fs.writeFileSync(indexFile(), JSON.stringify({
+        sessions: { e1: { id: 'e1', cwd: root, goalText: 'T', claudeSessionId: 's-e1', status: 'active', createdAt: day(1) } },
+        events: {
+          e1: [
+            checkin('1-a', day(1)), verdict('a', 'refuted', day(2)),
+            checkin('3-b', day(1)), verdict('b', 'refuted', day(2)),
+            checkin('2-fix', day(3)), verdict('fix', 'verified', day(4)),
+          ],
+        },
+      }));
+      writePrd('1-a', []);
+      writePrd('3-b', []);
+      writePrd('2-fix', ['1-a']);
+    });
+
+    it('returns the repaired slug and leaves out the one with no repair', async () => {
+      expect(await ipc.repairedRefutations(root, 'e1', roots)).toEqual({ repaired: ['a'] });
+      writePrd('2-fix', []);
+      expect(await ipc.repairedRefutations(root, 'e1', roots)).toEqual({ repaired: [] });
+    });
+
+    it.each(['pending', 'running'])('does not report a repair whose queue row is %s', async (status) => {
+      const listJobs = async () => [{ slug: '2-fix', cwd: root, sourcePromptId: 'e1', epicId: 'e1', status }];
+      expect(await ipc.repairedRefutations(root, 'e1', { ...roots, listJobs })).toEqual({ repaired: [] });
+    });
+
+    it('answers with nothing for an unknown Epic, an unreadable index or an unreadable queue', async () => {
+      expect(await ipc.repairedRefutations(root, 'nope', roots)).toEqual({ repaired: [] });
+      const listJobs = async () => { throw new Error('queue'); };
+      expect(await ipc.repairedRefutations(root, 'e1', { ...roots, listJobs })).toEqual({ repaired: [] });
+      fs.writeFileSync(indexFile(), '{not json');
+      expect(await ipc.repairedRefutations(root, 'e1', roots)).toEqual({ repaired: [] });
+    });
+
+    it('answers with nothing for an unregistered project, also when the Epic is open in its index', async () => {
+      const listJobs = vi.fn(async () => []);
+      expect(await ipc.repairedRefutations(root, 'e1', { projectRoots: () => [], listJobs })).toEqual({ repaired: [] });
+      expect(listJobs).not.toHaveBeenCalled();
+    });
+
+    it('is registered as a channel', async () => {
+      const handlers = registeredHandlers(() => ipc.registerPromptSessionsReadHandlers({ listJobs: async () => [] }));
+      const handler = handlers.get('promptSessions:repaired-refutations');
+      expect(await handler(null, { cwd: path.join(os.tmpdir(), 'not-a-project'), epicId: 'e1' })).toEqual({ repaired: [] });
+    });
+  });
+
   describe('the load-active-index answer', () => {
     const { renameRetiredAgents } = require('../lib/epic/epicAgentRefresh.cjs');
     const { getPersonaBody } = require('../agentLibrary.cjs');

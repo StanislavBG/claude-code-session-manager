@@ -4300,6 +4300,9 @@ export interface SessionManagerAPI {
      *  Resolves `{ ok: false, error }` on a refused `limit` or a lister failure — never rejects. */
     listRestorableRecent: (opts?: { limit?: number }) => Promise<PromptSessionsListRestorableRecentResult | { ok: false; error: string }>;
     readArchived: (payload: { cwd: string; epicId: string }) => Promise<{ exists: boolean; data: unknown; error?: string }>;
+    /** Bare slugs of the Epic's refuted work that main counts as repaired. An unknown Epic or an
+     *  unregistered cwd resolves `{ repaired: [] }`. */
+    repairedRefutations: (payload: { cwd: string; epicId: string }) => Promise<{ repaired: string[] }>;
     readSessionTranscript: (payload: { cwd: string; sessionId: string }) => Promise<{ exists: boolean; text: string; error?: string }>;
     writeArchive: (payload: { cwd: string; epicId: string; archive: Record<string, unknown> }) => Promise<{ ok: true } | { ok: false; error: string }>;
     mergeActiveIndex: (payload: PromptSessionsMergeActiveIndexPayload) => Promise<PromptSessionsMergeActiveIndexResult>;

@@ -831,6 +831,8 @@ contextBridge.exposeInMainWorld('api', {
     /** Interactive restorable sessions across every known project, newest first; each row carries its cwd. */
     listRestorableRecent: (opts) => ipcRenderer.invoke('promptSessions:list-restorable-recent', opts),
     readArchived: (payload) => ipcRenderer.invoke('promptSessions:read-archived', payload),
+    /** Slugs of an Epic's refuted work that main counts as repaired (the rule lives in main). */
+    repairedRefutations: (payload) => ipcRenderer.invoke('promptSessions:repaired-refutations', payload),
     readSessionTranscript: (payload) => ipcRenderer.invoke('promptSessions:read-session-transcript', payload),
     /** Mutate-tier archive write for markCompleted (main builds the path; single-writer 'epics'). */
     writeArchive: (payload) => ipcRenderer.invoke('promptSessions:write-archive', payload),

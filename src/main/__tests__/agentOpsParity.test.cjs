@@ -204,6 +204,7 @@ const CHANNEL_TO_TOOL = {
   'macros:list': 'macro_list',
   'macros:save': 'macro_save',
   'project-pages:matrix': 'project_matrix_read',
+  'promptSessions:repaired-refutations': 'epic_get',
   'schedule:archive-prd': 'scheduler_archive_prd',
   'schedule:list-prds': 'scheduler_list_prds',
   'schedule:pause': 'scheduler_pause',

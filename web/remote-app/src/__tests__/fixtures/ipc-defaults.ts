@@ -58,5 +58,6 @@ export function ipcDefaults(ctx: IpcDefaultsCtx): Record<string, unknown> {
     'promptSessions:load-active-index': { exists: false, data: null },
     'promptSessions:read-archived': { exists: false, data: null },
     'promptSessions:read-session-transcript': { exists: false, text: '' },
+    'promptSessions:repaired-refutations': { repaired: [] },
   };
 }

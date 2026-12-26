@@ -2800,6 +2800,13 @@
  },
  {
   "ns": "promptSessions",
+  "method": "repairedRefutations",
+  "channel": "promptSessions:repaired-refutations",
+  "kind": "invoke",
+  "remote": "read"
+ },
+ {
+  "ns": "promptSessions",
   "method": "readSessionTranscript",
   "channel": "promptSessions:read-session-transcript",
   "kind": "invoke",

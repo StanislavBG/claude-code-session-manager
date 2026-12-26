@@ -133,6 +133,87 @@ describe('epic.approve / epic.discard', () => {
   });
 });
 
+describe('epic.approve / epic.discard with a list', () => {
+  const sessions = { prop2: { id: 'prop2', status: 'proposed', claudeSessionId: 'c2' } };
+  const yes = { humanRequestQuote: 'yes' };
+  const LIST = { epics: [{ epicId: 'prop' }, { epicId: 'prop2', cwd: '/q' }] };
+
+  test.each(['approve', 'discard'])('%s hands every entry to the renderer in order', async (action) => {
+    const s = setup({ sessions });
+    const r = await s.set(`epic.${action}`, LIST, yes);
+    expect(r.status).toBe(200);
+    expect(r.body.result).toEqual({ scheduled: true, note: NOTE, epics: [{ epicId: 'prop', cwd: '/p' }, { epicId: 'prop2', cwd: '/q' }] });
+    expect(s.sent.map(([, p]) => p)).toEqual([
+      { action, cwd: '/p', epicId: 'prop', claudeSessionId: 'prop' },
+      { action, cwd: '/q', epicId: 'prop2', claudeSessionId: 'c2' },
+    ]);
+  });
+
+  test.each([
+    ['both forms', { epicId: 'prop', epics: [{ epicId: 'prop2' }] }],
+    ['cwd beside a list', { cwd: '/p', epics: [{ epicId: 'prop' }] }],
+    ['neither form', {}],
+    ['cwd alone', { cwd: '/p' }],
+    ['an empty list', { epics: [] }],
+    ['21 entries', { epics: Array.from({ length: 21 }, (_, i) => ({ epicId: `e${i}` })) }],
+    ['the same session twice', { epics: [{ epicId: 'prop' }, { epicId: 'prop' }] }],
+    ['the same session twice, once with its project named', { epics: [{ epicId: 'prop' }, { epicId: 'prop', cwd: '/p' }] }],
+    ['an unknown key', { epicId: 'prop', bogus: 1 }],
+  ])('refuses %s with invalid_args', async (_n, args) => {
+    for (const op of ['epic.approve', 'epic.discard']) {
+      const s = setup({ sessions });
+      const r = await s.set(op, args, yes);
+      expect([r.status, r.body.error]).toEqual([400, 'invalid_args']);
+      expect(s.sent).toEqual([]);
+    }
+  });
+
+  test('accepts 20 entries', async () => {
+    const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`e${i}`, { id: `e${i}`, status: 'proposed' }]));
+    const s = setup({ sessions: many });
+    const r = await s.set('epic.approve', { epics: Object.keys(many).map((epicId) => ({ epicId })) }, yes);
+    expect(r.status).toBe(200);
+    expect(s.sent).toHaveLength(20);
+  });
+
+  test.each([
+    ['epic.approve', 'own', /not_proposed: own is active/],
+    ['epic.approve', 'nope', /epic_not_found: nope/],
+    ['epic.discard', 'done', /already_completed: done/],
+  ])('%s: one bad entry (%s) names it and sends nothing', async (op, epicId, reason) => {
+    const s = setup({ sessions });
+    const r = await s.set(op, { epics: [{ epicId: 'prop' }, { epicId }] }, yes);
+    expect(r.status).toBe(500);
+    expect(r.body.reason).toMatch(reason);
+    expect(s.sent).toEqual([]);
+  });
+
+  test('a refused path names the session and sends nothing', async () => {
+    const s = setup({ sessions, epicImpl: { validatePath: (p) => { if (p === '/bad') throw new Error('Path outside allowed boundaries: /bad'); return p; } } });
+    const r = await s.set('epic.approve', { epics: [{ epicId: 'prop' }, { epicId: 'prop2', cwd: '/bad' }] }, yes);
+    expect(r.body.reason).toMatch(/prop2.*outside allowed boundaries/);
+    expect(s.sent).toEqual([]);
+  });
+
+  test('one answer covers one list; a refused list leaves the answer usable', async () => {
+    const s = setup({ sessions });
+    expect((await s.set('epic.approve', { epics: [{ epicId: 'prop' }, { epicId: 'own' }] }, yes)).status).toBe(500);
+    expect((await s.set('epic.approve', LIST, yes)).status).toBe(200);
+    const again = await s.set('epic.approve', { epicId: 'prop' }, yes);
+    expect([again.status, again.body.error]).toEqual([409, 'request_already_used']);
+    expect(s.sent).toHaveLength(2);
+  });
+
+  test('ops.list shows both forms', async () => {
+    const list = (await setup().get('ops.list', {})).body.result;
+    for (const n of ['epic.approve', 'epic.discard']) {
+      const row = list.find((o) => o.name === n);
+      expect(row.summary).toMatch(/one target .*or a list/i);
+      expect(Object.keys(row.args.properties).sort()).toEqual(['cwd', 'epicId', 'epics']);
+    }
+  });
+});
+
 describe('main-function ops', () => {
   test('reopen calls reopenEpic; missing quote refused', async () => {
     const s = setup();

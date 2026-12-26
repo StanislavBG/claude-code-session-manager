@@ -84,6 +84,40 @@ function handOff(ctx, payload) {
 
 const target = z.object({ epicId: ID, cwd: CWD.optional() }).strict();
 
+/**
+ * One target ({ epicId, cwd? }) or a list ({ epics: [target] }). One object schema, so
+ * ops.list shows every field. A repeated id is refused whatever its cwd: the renderer
+ * holds sessions by id alone, so an id can only ever mean one session.
+ */
+const targets = z.object({ epicId: ID.optional(), cwd: CWD.optional(), epics: z.array(target).min(1).max(20).optional() })
+  .strict()
+  .refine((a) => (a.epicId === undefined) !== (a.epics === undefined), { message: 'pass exactly one of epicId or epics' })
+  .refine((a) => !(a.epics && a.cwd !== undefined), { message: 'with epics, give cwd inside each entry' })
+  .refine((a) => !a.epics || new Set(a.epics.map((e) => e.epicId)).size === a.epics.length, { message: 'duplicate_epic: a session is listed twice', path: ['epics'] });
+
+/**
+ * Check every target, and only then hand all of them to the renderer (all or nothing).
+ * @param {any} args @param {any} ctx @param {'approve'|'discard'} action
+ * @param {(found: { status: string|null, live: boolean }, epicId: string) => void} check throws when the Epic may not take the action
+ */
+function handOffTargets(args, ctx, action, check) {
+  const I = impl(ctx);
+  const payloads = (args.epics || [args]).map((/** @type {any} */ t) => {
+    let cwd;
+    try { cwd = cwdOf(t, ctx, I); } catch (e) {
+      // A path error does not say which entry it belongs to.
+      if (args.epics && e instanceof Error) e.message = `${t.epicId}: ${e.message}`;
+      throw e;
+    }
+    const found = findEpic(I, cwd, t.epicId);
+    check(found, t.epicId);
+    return { action, cwd, epicId: t.epicId, claudeSessionId: found.session.claudeSessionId || t.epicId };
+  });
+  for (const p of payloads) handOff(ctx, p);
+  const result = { scheduled: true, note: SCHEDULED_NOTE };
+  return args.epics ? { ...result, epics: payloads.map((/** @type {any} */ p) => ({ epicId: p.epicId, cwd: p.cwd })) } : result;
+}
+
 const ops = [
   defineOp({
     name: 'epic.complete',
@@ -105,28 +139,20 @@ const ops = [
   defineOp({
     name: 'epic.approve',
     kind: 'set',
-    summary: "Approve a proposed Epic (the owner's review voice). Runs after your turn ends.",
-    args: target,
-    run: (/** @type {any} */ args, /** @type {any} */ ctx) => {
-      const I = impl(ctx);
-      const cwd = cwdOf(args, ctx, I);
-      const { status, session } = findEpic(I, cwd, args.epicId);
-      if (status !== 'proposed') throw fail('not_proposed', `${args.epicId} is ${status}`);
-      return handOff(ctx, { action: 'approve', cwd, epicId: args.epicId, claudeSessionId: session.claudeSessionId || args.epicId });
-    },
+    summary: "Approve proposed Epics (the owner's review voice): one target { epicId, cwd? } or a list { epics: [{ epicId, cwd? }] } of 1 to 20, all or nothing. One human answer covers one call. Runs after your turn ends.",
+    args: targets,
+    run: (/** @type {any} */ args, /** @type {any} */ ctx) => handOffTargets(args, ctx, 'approve', ({ status }, epicId) => {
+      if (status !== 'proposed') throw fail('not_proposed', `${epicId} is ${status}`);
+    }),
   }),
   defineOp({
     name: 'epic.discard',
     kind: 'set',
-    summary: 'Discard an Epic that is not completed (same as the human pressing Discard). Runs after your turn ends.',
-    args: target,
-    run: (/** @type {any} */ args, /** @type {any} */ ctx) => {
-      const I = impl(ctx);
-      const cwd = cwdOf(args, ctx, I);
-      const { status, session, live } = findEpic(I, cwd, args.epicId);
-      if (!live || status === 'completed') throw fail('already_completed', args.epicId);
-      return handOff(ctx, { action: 'discard', cwd, epicId: args.epicId, claudeSessionId: session.claudeSessionId || args.epicId });
-    },
+    summary: 'Discard Epics that are not completed (same as the human pressing Discard): one target { epicId, cwd? } or a list { epics: [{ epicId, cwd? }] } of 1 to 20, all or nothing. One human answer covers one call. Runs after your turn ends.',
+    args: targets,
+    run: (/** @type {any} */ args, /** @type {any} */ ctx) => handOffTargets(args, ctx, 'discard', ({ status, live }, epicId) => {
+      if (!live || status === 'completed') throw fail('already_completed', epicId);
+    }),
   }),
   defineOp({
     name: 'epic.reopen',

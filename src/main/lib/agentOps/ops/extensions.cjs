@@ -8,6 +8,7 @@
  * A function result of { ok:false } throws => 500 op_failed.
  * Test seam: ctx.deps.extensionsImpl overrides any function in defaultImpl().
  */
+const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { z } = require('zod');
@@ -54,7 +55,7 @@ function okOrThrow(r, what) {
 /** Plugin ops are file-less on the wire: path '' + area 'plugins'. */
 const pluginsChanged = () => ({ path: '', mtimeMs: Date.now(), kind: 'change', area: 'plugins' });
 
-/** Renderer channel each set op emits (exactly once per success). */
+/** Renderer channel each set op emits (once per success; persona.delete once per deleted persona). */
 const CHANNELS = Object.freeze({
   'persona.save': 'agents:changed',
   'persona.delete': 'agents:changed',
@@ -72,6 +73,14 @@ function macrosChanged(ctx) {
   if (typeof f === 'function') f();
 }
 
+const personaName = schemas.agentsDeletePersona.shape.name;
+
+/** One persona ({ name }) or a list ({ names }); one object schema, so ops.list shows both fields. */
+const personaDeleteArgs = z.object({ name: personaName.optional(), names: z.array(personaName).min(1).max(20).optional() })
+  .strict()
+  .refine((a) => (a.name === undefined) !== (a.names === undefined), { message: 'pass exactly one of name or names' })
+  .refine((a) => !a.names || new Set(a.names).size === a.names.length, { message: 'a name is listed twice', path: ['names'] });
+
 module.exports = [
   defineOp({
     name: 'persona.save',
@@ -87,11 +96,24 @@ module.exports = [
   defineOp({
     name: 'persona.delete',
     kind: 'set',
-    summary: 'Delete a global persona by name (as agents:delete-persona); an unknown persona fails.',
-    args: schemas.agentsDeletePersona,
+    summary: 'Delete global personas (as agents:delete-persona): one target { name } or a list { names: [] } of 1 to 20. An unknown persona fails, and then none is deleted. One human answer covers one call.',
+    args: personaDeleteArgs,
     run: async (/** @type {any} */ a, /** @type {any} */ ctx) => {
       const d = impl(ctx);
-      return d.deletePersona(a, sender(ctx), { requireExisting: true, ...(d.agentsDir ? { globalDir: d.agentsDir } : {}) });
+      const opts = { requireExisting: true, ...(d.agentsDir ? { globalDir: d.agentsDir } : {}) };
+      if (!a.names) return d.deletePersona(a, sender(ctx), opts);
+      const dir = d.agentsDir || path.join(os.homedir(), '.claude', 'agents');
+      const missing = a.names.filter((/** @type {string} */ n) => !fs.existsSync(path.join(dir, `${n}.md`)));
+      if (missing.length) throw new Error(`unknown agent: ${missing.join(', ')}; nothing was deleted`);
+      /** @type {string[]} */
+      const deleted = [];
+      for (const name of a.names) {
+        try { await d.deletePersona({ name }, sender(ctx), opts); } catch (e) {
+          throw new Error(`${name}: ${e instanceof Error ? e.message : String(e)} (already deleted: ${deleted.join(', ') || 'none'})`);
+        }
+        deleted.push(name);
+      }
+      return { ok: true, names: deleted };
     },
   }),
   defineOp({

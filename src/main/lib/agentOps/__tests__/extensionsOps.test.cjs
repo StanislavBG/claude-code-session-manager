@@ -53,9 +53,9 @@ function setup(over = {}) {
     extensionsImpl,
   });
   let n = 0;
-  const call = async (kind, op, args, quote = 'yes') => {
+  const call = async (kind, op, args, quote = 'yes', session = `s${n++}`) => {
     const res = mkRes();
-    const body = { op, args, originClaudeSessionId: `s${n++}` };
+    const body = { op, args, originClaudeSessionId: session };
     if (quote) body.humanRequestQuote = quote;
     await routes[`/admin/ops/${kind}`](mkReq(JSON.stringify(body)), res);
     return res;
@@ -103,6 +103,68 @@ describe('extensions agent ops', () => {
     expect(r.status).toBe(500);
     expect(r.body.error).toBe('op_failed');
     expect(t.sent).toEqual([]);
+  });
+
+  describe('persona.delete with a list', () => {
+    const seed = (t, ...names) => names.forEach((x) => fs.writeFileSync(path.join(t.dir, `${x}.md`), 'x'));
+
+    it('deletes every named persona', async () => {
+      const t = setup();
+      seed(t, 'a-one', 'b-two', 'c-keep');
+      const r = await t.call('set', 'persona.delete', { names: ['a-one', 'b-two'] });
+      expect(r.status).toBe(200);
+      expect(r.body.result).toEqual({ ok: true, names: ['a-one', 'b-two'] });
+      expect(fs.readdirSync(t.dir)).toEqual(['c-keep.md']);
+    });
+
+    it('names every missing persona and deletes none', async () => {
+      const t = setup();
+      seed(t, 'a-one');
+      const r = await t.call('set', 'persona.delete', { names: ['a-one', 'gone-x', 'gone-y'] });
+      expect([r.status, r.body.error]).toEqual([500, 'op_failed']);
+      expect(r.body.reason).toContain('gone-x, gone-y');
+      expect(fs.readdirSync(t.dir)).toEqual(['a-one.md']);
+      expect(t.sent).toEqual([]);
+    });
+
+    it('says what was already deleted when a later delete fails', async () => {
+      const t = setup({ deletePersona: async ({ name }) => { if (name === 'b-two') throw new Error('EACCES'); return { ok: true }; } });
+      seed(t, 'a-one', 'b-two');
+      const r = await t.call('set', 'persona.delete', { names: ['a-one', 'b-two'] });
+      expect(r.body.reason).toBe('b-two: EACCES (already deleted: a-one)');
+    });
+
+    it.each([
+      ['both forms', { name: 'a-one', names: ['b-two'] }],
+      ['neither form', {}],
+      ['an empty list', { names: [] }],
+      ['21 names', { names: Array.from({ length: 21 }, (_, i) => `p-${i}`) }],
+      ['a name twice', { names: ['a-one', 'a-one'] }],
+      ['a path as a name', { names: ['../a-one'] }],
+    ])('refuses %s with invalid_args', async (_n, args) => {
+      const t = setup();
+      seed(t, 'a-one', 'b-two');
+      const r = await t.call('set', 'persona.delete', args);
+      expect([r.status, r.body.error]).toEqual([400, 'invalid_args']);
+      expect(fs.readdirSync(t.dir)).toHaveLength(2);
+    });
+
+    it('one answer covers one list; a refused list leaves the answer usable', async () => {
+      const t = setup();
+      seed(t, 'a-one', 'b-two', 'c-three');
+      const del = (args) => t.call('set', 'persona.delete', args, 'yes', 'same');
+      expect((await del({ names: ['a-one', 'gone-x'] })).status).toBe(500);
+      expect((await del({ names: ['a-one', 'b-two'] })).status).toBe(200);
+      const again = await del({ name: 'c-three' });
+      expect([again.status, again.body.error]).toEqual([409, 'request_already_used']);
+      expect(fs.readdirSync(t.dir)).toEqual(['c-three.md']);
+    });
+
+    it('ops.list shows both forms', async () => {
+      const row = (await setup().call('get', 'ops.list', {})).body.result.find((o) => o.name === 'persona.delete');
+      expect(row.summary).toMatch(/one target .*or a list/i);
+      expect(Object.keys(row.args.properties).sort()).toEqual(['name', 'names']);
+    });
   });
 
   it('persona.save without a human quote is refused', async () => {

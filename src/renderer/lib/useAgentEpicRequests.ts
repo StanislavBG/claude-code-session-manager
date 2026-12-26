@@ -8,15 +8,16 @@
  * The action waits until that Epic's chat run is idle so the agent's last message is
  * not cut off. A pending request is dropped (with a toast) after 10 minutes or when
  * the Epic's status changes meanwhile. Pending requests live only in memory: an app
- * reload drops them. A request for an Epic this renderer has not loaded shows one
- * info toast naming the Epic (repeats for the same id are silent) and runs nothing;
- * a second request for an Epic that already has one pending is ignored.
+ * reload drops them. A request for an Epic this renderer has not loaded (its project
+ * is not open) first hydrates that project; if the Epic is still unknown, one info
+ * toast names it (repeats for the same id are silent) and nothing runs. A second
+ * request for an Epic that already has one loading or pending is ignored.
  *
  * Stores are islands: chat + promptSessions are read via getState()/subscribe inside
  * the effect, never via a cross-store subscription.
  */
 import { useEffect } from 'react'
-import { usePromptSessions } from '../state/promptSessions'
+import { usePromptSessions, type PromptSession } from '../state/promptSessions'
 import { useChat } from '../state/chat'
 import { toast } from '../state/toast'
 import { approveAndStart } from './inboundAutoApprove'
@@ -51,17 +52,34 @@ function run(req: AgentEpicRequest): void {
 /** Returns a request handler + a dispose that clears every pending request. */
 export function createAgentEpicRequestHandler(): { handle: (req: AgentEpicRequest) => void; dispose: () => void } {
   const pending = new Map<string, () => void>()
+  const loading = new Set<string>()
   const unknownNotified = new Set<string>()
+  let disposed = false
 
   const handle = (req: AgentEpicRequest): void => {
     if (!req || typeof req.epicId !== 'string') return
+    if (loading.has(req.epicId)) return
     const epic = usePromptSessions.getState().sessions[req.epicId]
-    if (!epic) {
-      if (unknownNotified.has(req.epicId)) return
-      unknownNotified.add(req.epicId)
-      toast.info(`Agent ${req.action} request for "${req.epicId}" skipped: that session is not loaded in this window.`)
+    if (epic) handleLoaded(req, epic)
+    else void loadThenHandle(req)
+  }
+
+  const loadThenHandle = async (req: AgentEpicRequest): Promise<void> => {
+    loading.add(req.epicId)
+    await usePromptSessions.getState().hydrate(req.cwd) // never throws
+    loading.delete(req.epicId)
+    if (disposed) return
+    const epic = usePromptSessions.getState().sessions[req.epicId]
+    if (epic) {
+      handleLoaded(req, epic)
       return
     }
+    if (unknownNotified.has(req.epicId)) return
+    unknownNotified.add(req.epicId)
+    toast.info(`Agent ${req.action} request for "${req.epicId}" skipped: that session is not loaded in this window.`)
+  }
+
+  const handleLoaded = (req: AgentEpicRequest, epic: PromptSession): void => {
     // Loaded now: re-arm the unknown toast for this id only (it may be removed later).
     unknownNotified.delete(req.epicId)
     if (pending.has(req.epicId)) return
@@ -105,6 +123,7 @@ export function createAgentEpicRequestHandler(): { handle: (req: AgentEpicReques
   }
 
   const dispose = (): void => {
+    disposed = true
     for (const clear of [...pending.values()]) clear()
     unknownNotified.clear()
   }

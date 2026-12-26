@@ -9,22 +9,27 @@ import { useChat, type TabChat } from '../../state/chat'
 import { createAgentEpicRequestHandler, AGENT_REQUEST_TTL_MS, type AgentEpicRequest } from '../useAgentEpicRequests'
 
 const markCompleted = vi.fn(async () => {})
+const hydrate = vi.fn(async (_cwd: string): Promise<void> => {})
 const ACTIONS: AgentEpicRequest['action'][] = ['complete', 'approve', 'discard']
 
 function seed(status: string): void {
   usePromptSessions.setState({
     sessions: { e1: { id: 'e1', cwd: '/p', status, title: 'T', claudeSessionId: 'e1' } as unknown as PromptSession },
     markCompleted,
+    hydrate,
   } as never)
 }
 function setRunning(running: boolean): void {
   useChat.setState({ chats: { e1: { running, queuedPosition: 0 } as unknown as TabChat } })
 }
 const req = (action: AgentEpicRequest['action'], epicId = 'e1'): AgentEpicRequest => ({ action, cwd: '/p', epicId, claudeSessionId: epicId })
+/** Let a pending hydrate and its follow-up settle. */
+const settle = async (): Promise<void> => { await vi.advanceTimersByTimeAsync(0) }
 
 beforeEach(() => {
   vi.useFakeTimers()
   approveAndStart.mockReset(); toastError.mockReset(); toastInfo.mockReset(); markCompleted.mockClear()
+  hydrate.mockReset(); hydrate.mockImplementation(async () => {})
   useChat.setState({ chats: {} })
 })
 afterEach(() => vi.useRealTimers())
@@ -69,14 +74,63 @@ describe.each(ACTIONS)('agent request %s', (action) => {
     expect(markCompleted).not.toHaveBeenCalled()
   })
 
-  it('shows one info toast naming an unknown Epic and runs nothing', () => {
+  it('shows one info toast naming an unknown Epic and runs nothing', async () => {
     seed(status)
     const h = createAgentEpicRequestHandler()
-    h.handle(req(action, 'nope')); h.handle(req(action, 'nope'))
+    h.handle(req(action, 'nope')); await settle()
+    h.handle(req(action, 'nope')); await settle()
     expect(toastInfo).toHaveBeenCalledTimes(1)
     expect(toastInfo.mock.calls[0][0]).toContain('"nope"')
     expect(approveAndStart).not.toHaveBeenCalled()
     expect(markCompleted).not.toHaveBeenCalled()
+  })
+
+  it('loads the project of an unknown session first, then runs once', async () => {
+    seed(status)
+    const loaded = usePromptSessions.getState().sessions
+    usePromptSessions.setState({ sessions: {} } as never)
+    let done = (): void => {}
+    hydrate.mockImplementation(() => new Promise<void>((resolve) => {
+      done = () => { usePromptSessions.setState({ sessions: loaded } as never); resolve() }
+    }))
+    const h = createAgentEpicRequestHandler()
+    h.handle(req(action)); h.handle(req(action))
+    expect(hydrate.mock.calls).toEqual([['/p']])
+    await settle()
+    expect(approveAndStart).not.toHaveBeenCalled()
+    expect(markCompleted).not.toHaveBeenCalled()
+    done()
+    h.handle(req(action)) // in the store now, but the first request has not resumed yet
+    await settle()
+    expect(approveAndStart).toHaveBeenCalledTimes(action === 'approve' ? 1 : 0)
+    expect(markCompleted).toHaveBeenCalledTimes(action === 'approve' ? 0 : 1)
+    expect(toastInfo).not.toHaveBeenCalled()
+  })
+
+  it('still waits for a busy chat after loading', async () => {
+    seed(status); setRunning(true)
+    const loaded = usePromptSessions.getState().sessions
+    usePromptSessions.setState({ sessions: {} } as never)
+    hydrate.mockImplementation(async () => { usePromptSessions.setState({ sessions: loaded } as never) })
+    createAgentEpicRequestHandler().handle(req(action))
+    await settle()
+    expect(approveAndStart.mock.calls.length + markCompleted.mock.calls.length).toBe(0)
+    setRunning(false)
+    expect(approveAndStart.mock.calls.length + markCompleted.mock.calls.length).toBe(1)
+  })
+
+  it('runs nothing when disposed while loading', async () => {
+    seed(status)
+    const loaded = usePromptSessions.getState().sessions
+    usePromptSessions.setState({ sessions: {} } as never)
+    hydrate.mockImplementation(async () => { usePromptSessions.setState({ sessions: loaded } as never) })
+    const h = createAgentEpicRequestHandler()
+    h.handle(req(action)); h.handle(req(action, 'nope'))
+    h.dispose()
+    await settle()
+    expect(approveAndStart).not.toHaveBeenCalled()
+    expect(markCompleted).not.toHaveBeenCalled()
+    expect(toastInfo).not.toHaveBeenCalled()
   })
 
   it('ignores a duplicate pending request', () => {
@@ -90,19 +144,19 @@ describe.each(ACTIONS)('agent request %s', (action) => {
 })
 
 describe('unknown-Epic toast re-arm', () => {
-  it('toasts once per unknown id; a known Y does not re-arm X; X loaded then removed re-arms', () => {
+  it('toasts once per unknown id; a known Y does not re-arm X; X loaded then removed re-arms', async () => {
     seed('active')
     const h = createAgentEpicRequestHandler()
-    h.handle(req('complete', 'X'))
-    h.handle(req('complete', 'X'))
+    h.handle(req('complete', 'X')); await settle()
+    h.handle(req('complete', 'X')); await settle()
     expect(toastInfo).toHaveBeenCalledTimes(1)
     h.handle(req('complete', 'e1'))
-    h.handle(req('complete', 'X'))
+    h.handle(req('complete', 'X')); await settle()
     expect(toastInfo).toHaveBeenCalledTimes(1)
     usePromptSessions.setState({ sessions: { X: { id: 'X', cwd: '/p', status: 'active', title: 'T', claudeSessionId: 'X' } as unknown as PromptSession } } as never)
     h.handle(req('complete', 'X'))
     usePromptSessions.setState({ sessions: {} } as never)
-    h.handle(req('complete', 'X'))
+    h.handle(req('complete', 'X')); await settle()
     expect(toastInfo).toHaveBeenCalledTimes(2)
   })
 })

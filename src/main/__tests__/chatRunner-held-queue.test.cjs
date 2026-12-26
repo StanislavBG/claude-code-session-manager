@@ -68,7 +68,8 @@ beforeEach(() => {
   win = fakeWindow();
   cr.attachWindow(win);
 });
-afterEach(() => {
+afterEach(async () => {
+  await cr.cancel(TAB); // a run left behind by a failed test must not reach the next one
   vi.restoreAllMocks();
   cr.attachWindow(null);
   cr.__setExecutor(null);

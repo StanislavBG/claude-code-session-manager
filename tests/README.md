@@ -73,6 +73,9 @@ When authoring a test that touches real time or spawns child processes, prefer:
 - One real child-process spawn to prove the wiring, with the actual case matrix run in-process
   against the same module's exported pure logic (see `guard-destructive-git-policy.cjs`, split out
   by PRD 1412) — never a loop that spawns a real process per case.
+- `vi.waitFor` without a limit: it waits 10 seconds (`tests/setup/schedulerSandbox.cjs`), not 1.
+- Waiting for the content of a file another process writes, not only for the file to exist: it
+  exists before its content is written.
 
 CI (`.github/workflows/ci.yml`), job `ci` (ubuntu, Node 20): `npm ci` → `npm run typecheck` →
 `npm run lint` → `npm run test:unit` → `npm run build` → `npx playwright install chromium --with-deps` →

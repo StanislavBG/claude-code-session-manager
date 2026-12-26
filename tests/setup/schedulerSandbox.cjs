@@ -14,7 +14,7 @@
  */
 
 // ESM import (vite-node transforms .cjs setup files like the tests; require('vitest') is rejected).
-import { inject, afterEach } from 'vitest';
+import { inject, afterEach, vi } from 'vitest';
 
 // A unit run launched from inside a scheduled job inherits the job's identity env;
 // scrub it so tests see a neutral process. Tests that need these set them explicitly.
@@ -66,6 +66,15 @@ if (env) {
   if (!process.env.SM_OWN_LEDGER_CWD) {
     process.env.SM_OWN_LEDGER_CWD = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-own-ledger-'));
   }
+}
+
+// vi.waitFor gives up after 1 s unless told otherwise. Many tests wait for real disk writes
+// or processes, which take longer on a loaded machine (as testTimeout in vitestShared.ts).
+// A wait that is met in time costs nothing extra. Wrapped once: 'pure' files share a worker.
+if (!vi.waitFor.patientByDefault) {
+  const { waitFor } = vi;
+  vi.waitFor = (callback, options = {}) => waitFor(callback, typeof options === 'number' ? options : { timeout: 10_000, ...options });
+  vi.waitFor.patientByDefault = true;
 }
 
 afterEach(() => {

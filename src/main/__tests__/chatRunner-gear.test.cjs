@@ -103,7 +103,8 @@ async function runTurn(snapshotExtra, o = {}) {
     tabId: sid, sessionId: sid, cwd, prompt: 'hi',
     ...(o.origin ? { origin: o.origin } : {}), ...(o.relay ? { relay: o.relay } : {}),
   });
-  expect(await waitFor(() => fs.existsSync(logFile))).toBe(true);
+  // The log exists before its line is written: wait for the whole line.
+  expect(await waitFor(() => fs.existsSync(logFile) && fs.readFileSync(logFile, 'utf8').includes('\n'))).toBe(true);
   return JSON.parse(fs.readFileSync(logFile, 'utf8').split('\n')[0]).argv;
 }
 

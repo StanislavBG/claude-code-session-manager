@@ -33,15 +33,20 @@ const bareList = (v) => (Array.isArray(v) ? v.filter((s) => typeof s === 'string
  *   verdicts?: Map<string, { verdict: 'verified'|'refuted', t: number, validator: string|null }>,
  *   finishedAt?: Map<string, number>,
  *   live?: Set<string>,
+ *   stopped?: Map<string, number>,
  *   links?: { slug: string, fixes: string[], dependsOn: string[] }[],
  * }} [args] `verdicts` = newest per slug; `finishedAt` = newest completed
- *   finish in ms; `live` = rows neither finished nor cancelled.
+ *   finish in ms (a stop counts as one); `live` = rows neither finished nor
+ *   cancelled; `stopped` = stop time in ms of a PRD that ended failed or
+ *   needs_review and has no row left. Such a repair passes only when it was
+ *   verified or repaired after its stop.
  * @returns {{ repairedBy(bare: string, sinceMs: number): string[] }}
  */
 function makeRepairResolver(args) {
   const verdicts = args?.verdicts instanceof Map ? args.verdicts : new Map();
   const finishedAt = args?.finishedAt instanceof Map ? args.finishedAt : new Map();
   const live = args?.live instanceof Set ? args.live : new Set();
+  const stopped = args?.stopped instanceof Map ? args.stopped : new Map();
 
   /** @type {Map<string, Set<string>>} known PRD -> its dependsOn */
   const depsOf = new Map();
@@ -85,11 +90,13 @@ function makeRepairResolver(args) {
   const passed = (slug, seen) => {
     if (seen.has(slug)) return seen.get(slug);
     seen.set(slug, false);
+    if (live.has(slug)) return false;
     const v = verdicts.get(slug);
     // A verdict older than the newest finish says nothing about that run.
-    if (live.has(slug) || !v || !(v.t >= finishedAt.get(slug))) return false;
-    const ok = v.verdict === 'verified'
-      || (v.verdict === 'refuted' && resolve(slug, v.t, seen).length > 0);
+    const judged = v && v.t >= finishedAt.get(slug);
+    if (!judged && !stopped.has(slug)) return false;
+    const ok = (judged && v.verdict === 'verified')
+      || resolve(slug, judged ? v.t : stopped.get(slug), seen).length > 0;
     seen.set(slug, ok);
     return ok;
   };

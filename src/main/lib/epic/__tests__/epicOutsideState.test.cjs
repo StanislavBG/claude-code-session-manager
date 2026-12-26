@@ -392,3 +392,28 @@ test('malformed links and refutedBy never throw', () => {
     expect(run({ links: bad, refutedBy: bad, events: refutedA }).state).toBe('blocked');
   }
 });
+
+describe.each(['needs_review', 'failed'])('a second repair that stopped at %s and has no row', (outcome) => {
+  const links = [...FIX_LINKS, { slug: '3-fix-b', fixes: ['1-a'], dependsOn: [] }, { slug: '4-fix-c', fixes: ['3-fix-b'], dependsOn: [] }];
+  const events = [...refutedA, checkin('2-fix-a', 3), verdict('fix-a', 4), checkin('3-fix-b', 5, outcome)];
+  const itemA = (evs) => run({ links, events: evs }).refuted.find((p) => p.slug === 'a');
+
+  test('holds the refuted PRD back', () => {
+    expect(itemA(events)).not.toHaveProperty('repairedBy');
+    // A verdict older than the stop does not help.
+    expect(itemA([...events, verdict('fix-b', 4)])).not.toHaveProperty('repairedBy');
+  });
+
+  test('passes once verified, or once its own repair is verified', () => {
+    expect(itemA([...events, verdict('fix-b', 6)]).repairedBy).toEqual(['fix-a', 'fix-b']);
+    const repaired = [...events, checkin('4-fix-c', 6), verdict('fix-c', 7)];
+    expect(itemA(repaired).repairedBy).toEqual(['fix-a', 'fix-b']);
+    expect(run({ links, events: repaired }).state).toBe('verified');
+    expect(itemA(repaired.slice(0, -1))).not.toHaveProperty('repairedBy');
+  });
+
+  test('is ignored when it stopped before the refuted verdict', () => {
+    const early = [checkin('3-fix-b', 0, outcome), ...refutedA, checkin('2-fix-a', 3), verdict('fix-a', 4)];
+    expect(itemA(early).repairedBy).toEqual(['fix-a']);
+  });
+});

@@ -216,3 +216,21 @@ describe('bad input', () => {
     expect(arg).toEqual(before);
   });
 });
+
+describe('a stopped repair', () => {
+  const stoppedResolver = (links, over = {}) => makeRepairResolver({
+    ...input({ finishedAt: { 'fix-a': 200, ...over.finishedAt }, verdicts: over.verdicts, links }),
+    stopped: new Map([['fix-a', 200], ...(over.stopped ?? [])]),
+  });
+
+  test('does not pass by itself, passes through its own repair', () => {
+    expect(stoppedResolver(LINKS).repairedBy('a', 100)).toEqual([]);
+    const links = [...LINKS, link('30-fix-2', ['20-fix-a'])];
+    expect(stoppedResolver(links, { finishedAt: { 'fix-2': 300 }, verdicts: { 'fix-2': ok(310) } }).repairedBy('a', 100)).toEqual(['fix-a']);
+  });
+
+  test('a fixes cycle through stopped repairs ends with []', () => {
+    const links = [...LINKS, link('30-fix-2', ['20-fix-a']), link('20-fix-a', ['30-fix-2'])];
+    expect(stoppedResolver(links, { finishedAt: { 'fix-2': 300 }, stopped: [['fix-2', 300]] }).repairedBy('a', 100)).toEqual([]);
+  });
+});

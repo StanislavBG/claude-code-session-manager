@@ -155,18 +155,22 @@ function repairResolverFor(known, verdicts, links, refutedBy) {
   }
   const finishedAt = new Map();
   const live = new Set();
+  const stopped = new Map();
   for (const k of known) {
     const finishes = [];
     if (k.completedCheckin) finishes.push(k.completedCheckin.t);
     if (k.row && k.status === 'completed') finishes.push(ts(k.row.finishedAt));
-    // A validator judged the work after the stop, so the stop was its finish.
-    if (isRowlessStop(k) && verdicts.get(k.bare)?.t > k.checkin.t) finishes.push(k.checkin.t);
+    // Stop time = the newest check-in, even a late review notice sent after the real stop (accepted).
+    if (isRowlessStop(k)) {
+      finishes.push(k.checkin.t);
+      stopped.set(k.bare, k.checkin.t);
+    }
     const newest = Math.max(...finishes.filter(Number.isFinite));
     if (Number.isFinite(newest)) finishedAt.set(k.bare, newest);
     // A row stopped at failed / needs_review has not passed, so it counts as live.
     if (k.row && !isCancelledRow(k.row) && k.status !== 'completed' && k.status !== 'skipped') live.add(k.bare);
   }
-  return makeRepairResolver({ verdicts: verdictInputs, finishedAt, live, links });
+  return makeRepairResolver({ verdicts: verdictInputs, finishedAt, live, stopped, links });
 }
 
 /**

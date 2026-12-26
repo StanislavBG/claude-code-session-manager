@@ -436,9 +436,11 @@ wins. A refuted PRD keeps the Epic `blocked` until one of these happens:
 2. **Every later repair of it passed.** A repair is a PRD whose `fixes` names the refuted one. It counts
    when it finished after the REFUTED verdict, or is still in the queue. At least one must exist. A repair
    passes when a validator verifies it at or after its finish, or when it was refuted and its own repairs passed.
+   One that stopped (`failed` or `needs_review`) passes only when it was verified or repaired after its stop.
 
 A repair that failed, is still pending or running, or has no verdict since its finish does not clear the
-PRD. A cancelled or skipped repair that never finished is not counted. A verdict on a PRD that is not linked
+PRD. A cancelled or skipped repair that never finished is not counted while its row is in the queue; once the
+row is gone, one whose check-in says `failed` or `needs_review` counts as stopped. A verdict on a PRD that is not linked
 by `fixes` clears nothing.
 
 Two more links count as naming the refuted PRD:

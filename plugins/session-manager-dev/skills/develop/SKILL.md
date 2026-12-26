@@ -198,7 +198,7 @@ A mission loop is not the Mission picked in New Session nor an instruction file 
    **Time limit:** it counts per round. Without an estimate it is 45 minutes (3 times the mission's
    `defaultEstimateMinutes` when it sets one and that is more); with `estimateMinutes` it is 3 times
    that, up to 180. Set an estimate when making and showing one round (long renders, builds) can
-   take over 45 minutes. Why: a round that runs out of time in round 1 fails for good.
+   take over 45 minutes. Why: if round 1 runs out of time, the PRD parks as `needs_review` until it is reset.
 3. **Brief** (the `mission` field; omit `agentType` except to use a maker of its own, such as `forma-artist`): `outcome` (what should exist, not how to
    build it), `qualities` (1–6, each `id`, `name`, `guide`, whole-number `pass`), and optionally
    `references` (repo-relative files, committed), `limits`, `tools` (hints; they grant nothing),

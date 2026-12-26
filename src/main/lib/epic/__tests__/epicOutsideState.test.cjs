@@ -1,6 +1,6 @@
 'use strict';
 
-import { test, expect } from 'vitest';
+import { test, expect, describe } from 'vitest';
 const { computeEpicOutsideState, EPIC_OUTSIDE_STATES } = require('../epicOutsideState.cjs');
 
 const T0 = Date.parse('2026-11-01T12:00:00.000Z');
@@ -260,4 +260,135 @@ test('refuted reason: falls back to the text split when the event has no reason 
   expect(r.refuted).toEqual([{ slug: 'a', reason: 'from text' }]);
   const r2 = run({ jobs: [job('1-a', 'completed')], events: [verdict('a', 5, 'refuted', 'only text')] });
   expect(r2.refuted).toEqual([{ slug: 'a', reason: 'only text' }]);
+});
+
+// --- Repaired and later-verified work stops blocking ---
+const link = (slug, fixes = [], dependsOn = []) => ({ slug, fixes, dependsOn });
+const FIX_LINKS = [link('1-a'), link('2-fix-a', ['1-a'])];
+const refutedA = [checkin('1-a', 1), verdict('a', 2, 'refuted', 'bad')];
+
+test('a refuted PRD with a verified repair stops blocking, and is still listed with repairedBy', () => {
+  const r = run({ links: FIX_LINKS, events: [...refutedA, checkin('2-fix-a', 3), verdict('fix-a', 4)] });
+  expect(r.blocked).toBeNull();
+  expect(r.state).toBe('verified');
+  expect(r.phase).toBe('idle');
+  expect(r.refuted).toEqual([{ slug: 'a', reason: 'bad', repairedBy: ['fix-a'] }]);
+  expect(r.verified).toEqual(['fix-a']);
+});
+
+test('only the unrepaired refuted PRD blocks, with exactly slug and reason', () => {
+  const r = run({
+    links: FIX_LINKS,
+    events: [...refutedA, checkin('2-fix-a', 3), verdict('fix-a', 4), checkin('3-c', 5), verdict('c', 6, 'refuted', 'worse')],
+  });
+  expect(r.blocked).toEqual({ kind: 'refuted', prds: [{ slug: 'c', reason: 'worse' }] });
+  expect(r.phase).toBe('rescheduling');
+  expect(r.refuted).toEqual([{ slug: 'a', reason: 'bad', repairedBy: ['fix-a'] }, { slug: 'c', reason: 'worse' }]);
+});
+
+test.each([
+  ['no repair', {}],
+  ['an unvalidated repair', { events: [checkin('2-fix-a', 3)] }],
+  ['a refuted repair', { events: [checkin('2-fix-a', 3), verdict('fix-a', 4, 'refuted', 'no')] }],
+  ['a repair older than the verdict', { events: [checkin('2-fix-a', 1), verdict('fix-a', 4)] }],
+  ['a repair that is running again', { events: [checkin('2-fix-a', 3), verdict('fix-a', 4)], jobs: [job('2-fix-a', 'running')] }],
+  ['a verified repair but no links', { events: [checkin('2-fix-a', 3), verdict('fix-a', 4)], links: undefined }],
+])('a refuted PRD still blocks with %s', (_name, { events = [], ...over }) => {
+  const r = run({ links: FIX_LINKS, ...over, events: [...refutedA, ...events] });
+  expect(r.state).toBe('blocked');
+  expect(r.blocked.kind).toBe('refuted');
+  expect(r.blocked.prds).toContainEqual({ slug: 'a', reason: 'bad' });
+  expect(r.refuted).toContainEqual({ slug: 'a', reason: 'bad' });
+});
+
+test('a repair known only by its completed row counts from finishedAt', () => {
+  const r = run({ links: FIX_LINKS, jobs: [job('2-fix-a', 'completed', { finishedAt: at(3) })], events: [...refutedA, verdict('fix-a', 4)] });
+  expect(r.state).toBe('verified');
+});
+
+test('a refuted repair that was itself repaired clears the first PRD', () => {
+  const r = run({
+    links: [...FIX_LINKS, link('3-fix-2', ['2-fix-a'])],
+    events: [...refutedA, checkin('2-fix-a', 3), verdict('fix-a', 4, 'refuted', 'no'), checkin('3-fix-2', 5), verdict('fix-2', 6)],
+  });
+  expect(r.state).toBe('verified');
+  expect(r.refuted.map((p) => p.repairedBy)).toEqual([['fix-a'], ['fix-2']]);
+});
+
+test('real shape (a): a validator refuted under its own slug, its dependency repaired', () => {
+  const links = [
+    link('1-x-post-close-composer'),
+    link('2-validate-x-post-live-publish', [], ['1-x-post-close-composer']),
+    link('3-x-post-capture-id', ['1-x-post-close-composer']),
+  ];
+  const r = run({
+    links,
+    events: [
+      checkin('1-x-post-close-composer', 1), verdict('x-post-close-composer', 2),
+      checkin('2-validate-x-post-live-publish', 3, 'completed', { agentType: 'validator' }),
+      verdict('validate-x-post-live-publish', 4, 'refuted', 'live check'),
+      checkin('3-x-post-capture-id', 5), verdict('x-post-capture-id', 6),
+    ],
+  });
+  expect(r.state).toBe('verified');
+  expect(r.refuted).toEqual([{ slug: 'validate-x-post-live-publish', reason: 'live check', repairedBy: ['x-post-capture-id'] }]);
+});
+
+describe('real shape (b): a made-up label, repaired through the validator that gave it', () => {
+  const V = 'validate-football-match3d-first-live';
+  const links = [link(`1-${V}`), link('2-fix-one', [`1-${V}`]), link('3-fix-two', [`1-${V}`])];
+  const label = verdict('football-match3d-live', 2, 'refuted', 'not live');
+  const rest = [checkin('2-fix-one', 3), checkin('3-fix-two', 4), verdict('fix-one', 5)];
+
+  test.each([
+    ['the event field', { ...label, validator: `1-${V}` }, {}],
+    ['the refutedBy fallback', label, { refutedBy: { 'football-match3d-live': V } }],
+  ])('validator from %s', (_name, ev, over) => {
+    const both = run({ links, ...over, events: [ev, ...rest, verdict('fix-two', 6)] });
+    expect(both.state).toBe('verified');
+    expect(both.refuted[0].repairedBy).toEqual(['fix-one', 'fix-two']);
+    const one = run({ links, ...over, events: [ev, ...rest] });
+    expect(one.state).toBe('blocked');
+    expect(one.blocked).toEqual({ kind: 'refuted', prds: [{ slug: 'football-match3d-live', reason: 'not live' }] });
+  });
+
+  test('the event field wins over refutedBy', () => {
+    const events = [{ ...label, validator: 'validate-other' }, ...rest, verdict('fix-two', 6)];
+    expect(run({ links, events, refutedBy: { 'football-match3d-live': V } }).state).toBe('blocked');
+  });
+});
+
+test.each(['needs_review', 'failed'])('real shape (c): a row-less %s check-in, refuted, then verified', (outcome) => {
+  const slug = 'blog-video-repress-three-slots';
+  const events = [checkin(`1-${slug}`, 1, outcome), verdict(slug, 2, 'refuted', 'x'), verdict(slug, 3)];
+  const r = run({ events });
+  expect(r.state).toBe('verified');
+  expect(r.phase).toBe('idle');
+  expect(r.unvalidated).toEqual([]);
+  expect(r.prds).toMatchObject({ total: 1, completed: 1, failed: 0, needsReview: 0 });
+  // A queue row in that status still blocks; so does a verdict older than the check-in.
+  expect(run({ events, jobs: [job(`1-${slug}`, outcome)] }).blocked.kind).toBe(outcome);
+  expect(run({ events: [verdict(slug, 1), checkin(`1-${slug}`, 2, outcome)] }).blocked.kind).toBe(outcome);
+});
+
+test.each(['needs_review', 'failed'])('a row-less %s PRD with a verified repair counts as completed', (outcome) => {
+  const events = [checkin('1-a', 1, outcome), checkin('2-fix-a', 3), verdict('fix-a', 4)];
+  const r = run({ links: FIX_LINKS, events });
+  expect(r.state).toBe('verified');
+  expect(r.phase).toBe('idle');
+  expect(r.unvalidated).toEqual([]);
+  expect(r.prds).toMatchObject({ total: 2, completed: 2, failed: 0, needsReview: 0 });
+  expect(run({ links: FIX_LINKS, events: events.slice(0, 2) }).blocked.kind).toBe(outcome);
+  expect(run({ links: FIX_LINKS, events, jobs: [job('1-a', outcome)] }).blocked.kind).toBe(outcome);
+});
+
+test('a repair that stopped but was verified afterwards counts as a passed repair', () => {
+  const r = run({ links: FIX_LINKS, events: [...refutedA, checkin('2-fix-a', 3, 'needs_review'), verdict('fix-a', 4)] });
+  expect(r.state).toBe('verified');
+});
+
+test('malformed links and refutedBy never throw', () => {
+  for (const bad of [null, 'x', 5, [null, {}, { slug: 3 }]]) {
+    expect(run({ links: bad, refutedBy: bad, events: refutedA }).state).toBe('blocked');
+  }
 });

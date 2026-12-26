@@ -9,14 +9,19 @@
  * PRDs whose queue rows are gone are still known from their check-ins.
  *
  * Unlike epicSettle (windowed) this reads the whole event chain and keys
- * verdicts by bare slug with the newest winning, so a refuted PRD stops
- * blocking once a validator later verifies the same PRD. Unlike the renderer's
- * epicDisplayStatus it is not a display rule. No fs, no clock, no mutation.
+ * verdicts by bare slug with the newest winning. A refuted PRD stops blocking
+ * once a validator later verifies the same PRD, or once later PRDs repaired it
+ * (epicRepairs.cjs); a repaired one stays in `refuted`, with `repairedBy`. A
+ * stopped PRD (failed / needs_review) whose queue row is gone clears the same
+ * two ways and then counts as completed; one that still has its row blocks.
+ * Unlike the renderer's epicDisplayStatus it is not a display rule. No fs, no
+ * clock, no mutation.
  */
 
 const { bareSlug } = require('../prd/depSlugResolve.cjs');
 const { isCancelledRow } = require('../scheduler/cancelledRow.cjs');
 const { phaseOfJob, phaseOfEpic } = require('../phaseProjection.cjs');
+const { makeRepairResolver } = require('./epicRepairs.cjs');
 
 // Mirrors epicSettle's (unexported) isValidatorCheckin.
 const isValidatorCheckin = (e, bare) =>
@@ -131,15 +136,52 @@ function reviewReason(row) {
   return typeof n.summary === 'string' ? n.summary : '';
 }
 
+// A stopped PRD known only from its check-in: no queue row can move it on.
+const isRowlessStop = (k) => !k.row && (k.status === 'failed' || k.status === 'needs_review');
+
 /**
- * @param {{ session?: any, events?: any[], jobs?: any[], needsInput?: boolean, chatBusy?: boolean }} [args]
+ * The epicRepairs resolver over this Epic's known PRDs.
+ * @param {any[]} known
+ * @param {Map<string, { event: any, t: number }>} verdicts newest per bare slug
+ * @param {any} links
+ * @param {any} refutedBy
+ */
+function repairResolverFor(known, verdicts, links, refutedBy) {
+  const verdictInputs = new Map();
+  for (const [bare, { event, t }] of verdicts) {
+    const named = [event.validator, isObj(refutedBy) && Object.hasOwn(refutedBy, bare) ? refutedBy[bare] : null]
+      .find((v) => typeof v === 'string' && v);
+    verdictInputs.set(bare, { verdict: event.validation, t, validator: named ? bareSlug(named) : null });
+  }
+  const finishedAt = new Map();
+  const live = new Set();
+  for (const k of known) {
+    const finishes = [];
+    if (k.completedCheckin) finishes.push(k.completedCheckin.t);
+    if (k.row && k.status === 'completed') finishes.push(ts(k.row.finishedAt));
+    // A validator judged the work after the stop, so the stop was its finish.
+    if (isRowlessStop(k) && verdicts.get(k.bare)?.t > k.checkin.t) finishes.push(k.checkin.t);
+    const newest = Math.max(...finishes.filter(Number.isFinite));
+    if (Number.isFinite(newest)) finishedAt.set(k.bare, newest);
+    // A row stopped at failed / needs_review has not passed, so it counts as live.
+    if (k.row && !isCancelledRow(k.row) && k.status !== 'completed' && k.status !== 'skipped') live.add(k.bare);
+  }
+  return makeRepairResolver({ verdicts: verdictInputs, finishedAt, live, links });
+}
+
+/**
+ * `links` = readEpicPrdLinks output: which PRD repairs or waits on which.
+ * `refutedBy` = bare slug -> validator slug, used when a verdict event does not
+ * name its validator.
+ *
+ * @param {{ session?: any, events?: any[], jobs?: any[], needsInput?: boolean, chatBusy?: boolean, links?: { slug: string, fixes: string[], dependsOn: string[] }[], refutedBy?: Record<string, string> }} [args]
  * @returns {{
  *   state: string,
  *   phase: string,
  *   blocked: null | { kind: 'refuted'|'failed'|'needs_review'|'quarantined', prds: { slug: string, reason: string }[] },
  *   prds: { total: number, pending: number, running: number, completed: number, failed: number, needsReview: number, quarantined: number, skipped: number, cancelled: number },
  *   verified: string[],
- *   refuted: { slug: string, reason: string }[],
+ *   refuted: { slug: string, reason: string, repairedBy?: string[] }[],
  *   unvalidated: string[],
  * }}
  */
@@ -152,6 +194,26 @@ function computeEpicOutsideState(args) {
   const chatBusy = a.chatBusy === true;
 
   const known = [...buildKnownPrds(session, events, allRows).values()];
+
+  // Newest verdict per bare slug over the whole chain (later array entry wins a tie).
+  const verdicts = new Map(); // bare -> { event, t }
+  for (const e of events) {
+    if (e.kind !== 'response' || typeof e.prdSlug !== 'string') continue;
+    if (e.validation !== 'verified' && e.validation !== 'refuted') continue;
+    const bare = bareSlug(e.prdSlug);
+    const t = ts(e.at);
+    if (isNewer(t, verdicts.get(bare))) verdicts.set(bare, { event: e, t });
+  }
+
+  const repairs = repairResolverFor(known, verdicts, a.links, a.refutedBy);
+  const cleared = new Set(); // bare slugs of row-less stops that no longer count as stopped
+  for (const k of known) {
+    if (!isRowlessStop(k)) continue;
+    const v = verdicts.get(k.bare);
+    const verifiedSince = v?.event.validation === 'verified' && v.t > k.checkin.t;
+    if (verifiedSince || repairs.repairedBy(k.bare, k.checkin.t).length > 0) cleared.add(k.bare);
+  }
+  for (const k of known) if (cleared.has(k.bare)) k.status = 'completed';
 
   const prds = { total: 0, pending: 0, running: 0, completed: 0, failed: 0, needsReview: 0, quarantined: 0, skipped: 0, cancelled: 0 };
   for (const k of known) {
@@ -171,24 +233,17 @@ function computeEpicOutsideState(args) {
     }
   }
 
-  // Newest verdict per bare slug over the whole chain (later array entry wins a tie).
-  const verdicts = new Map(); // bare -> { event, t }
-  for (const e of events) {
-    if (e.kind !== 'response' || typeof e.prdSlug !== 'string') continue;
-    if (e.validation !== 'verified' && e.validation !== 'refuted') continue;
-    const bare = bareSlug(e.prdSlug);
-    const t = ts(e.at);
-    if (isNewer(t, verdicts.get(bare))) verdicts.set(bare, { event: e, t });
-  }
-
   const verified = [];
   const refuted = [];
-  for (const [bare, { event }] of verdicts) {
-    if (event.validation === 'verified') verified.push(bare);
-    else refuted.push({ slug: bare, reason: cut(typeof event.reason === 'string' ? event.reason : refutedReason(event.text)) });
+  for (const [bare, { event, t }] of verdicts) {
+    if (event.validation === 'verified') { verified.push(bare); continue; }
+    const item = { slug: bare, reason: cut(typeof event.reason === 'string' ? event.reason : refutedReason(event.text)) };
+    const repairedBy = repairs.repairedBy(bare, t);
+    refuted.push(repairedBy.length > 0 ? { ...item, repairedBy } : item);
   }
   verified.sort();
   refuted.sort(bySlug);
+  const unrepaired = refuted.filter((p) => !p.repairedBy);
 
   // A completed work PRD is unvalidated unless a verdict lands at or after its
   // newest completed check-in (or after the row's finishedAt when it has none).
@@ -197,6 +252,7 @@ function computeEpicOutsideState(args) {
   for (const k of known) {
     if (k.status !== 'completed' || k.validator) continue;
     completedWork++;
+    if (cleared.has(k.bare)) continue; // its own later verdict or its repair's stands for it
     const v = verdicts.get(k.bare);
     if (!v) { unvalidatedSet.add(k.bare); continue; }
     const finished = k.completedCheckin ? k.completedCheckin.t : ts(k.row ? k.row.finishedAt : undefined);
@@ -218,7 +274,7 @@ function computeEpicOutsideState(args) {
     status: session.status,
     needsInput,
     chatBusy,
-    refuted: refuted.length,
+    refuted: unrepaired.length,
     jobPhases: known.map((k) => phaseOfJob(k.row || { status: k.status })),
   });
 
@@ -228,7 +284,7 @@ function computeEpicOutsideState(args) {
   if (session.status === 'proposed') return result('awaiting_approval');
   if (needsInput && !chatBusy) return result('needs_input');
 
-  if (refuted.length > 0) return result('blocked', { kind: 'refuted', prds: refuted.map((p) => ({ ...p })) });
+  if (unrepaired.length > 0) return result('blocked', { kind: 'refuted', prds: unrepaired.map((p) => ({ ...p })) });
   const failed = knownPrds('failed', errorOf);
   if (failed.length > 0) return result('blocked', { kind: 'failed', prds: failed });
   const parked = knownPrds('needs_review', reviewOf);

@@ -747,3 +747,67 @@ describe('blocked.since', () => {
     expect(ok.blocked).toBeNull();
   });
 });
+
+describe('repaired work does not block', () => {
+  const day = (n) => `2026-11-0${n}T00:00:00.000Z`;
+  const verdictEvent = (prdSlug, validation, at, extra = {}) => ({ kind: 'response', prdSlug, validation, at, text: 'VALIDATION — why', ...extra });
+  const writePrd = (cwd, epicId, slug, fixes = []) => {
+    const dir = path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', epicId, 'prds');
+    fs.mkdirSync(dir, { recursive: true });
+    const list = JSON.stringify(fixes.map((prd) => ({ prd, missKind: 'spec-gap', reason: 'g' })));
+    fs.writeFileSync(path.join(dir, `${slug}.md`), `---\nfixes: ${list}\n---\n`);
+  };
+  /** The same record through both readers. */
+  const both = async (cwd, id) => {
+    const rec = await getEpicRecord(cwd, opts(cwd, { id }));
+    const list = await listOpenEpicRecords(cwd, opts(cwd));
+    expect(list.epics.find((e) => e.epicId === id)).toEqual(rec);
+    return rec;
+  };
+
+  test('links come from the PRD files', async () => {
+    const cwd = await mkTmp('sm-outside-read-cwd-');
+    const events = [checkin('1-a', day(1)), verdictEvent('a', 'refuted', day(2)), checkin('2-fix', day(3)), verdictEvent('fix', 'verified', day(4))];
+    setup(cwd, [session('e-r', cwd)], { 'e-r': events });
+    writePrd(cwd, 'e-r', '1-a');
+    writePrd(cwd, 'e-r', '2-fix');
+    expect((await both(cwd, 'e-r')).state).toBe('blocked');
+    writePrd(cwd, 'e-r', '2-fix', ['1-a']);
+    const rec = await both(cwd, 'e-r');
+    expect(rec.state).toBe('verified');
+    expect(rec.blocked).toBeNull();
+    expect(rec.refuted).toEqual([{ slug: 'a', reason: 'why', repairedBy: ['fix'] }]);
+  });
+
+  const labelEpic = async (labelExtra = {}) => {
+    const cwd = await mkTmp('sm-outside-read-cwd-');
+    setup(cwd, [session('e-l', cwd)], {
+      'e-l': [verdictEvent('made-up', 'refuted', day(2), labelExtra), checkin('6-fix', day(3)), verdictEvent('fix', 'verified', day(4))],
+    });
+    writePrd(cwd, 'e-l', '5-validate-live');
+    writePrd(cwd, 'e-l', '6-fix', ['5-validate-live']);
+    return cwd;
+  };
+
+  test('a label validator falls back to the verdict file; numbered slugs are matched bare', async () => {
+    const cwd = await labelEpic();
+    expect((await both(cwd, 'e-l')).state).toBe('blocked');
+    writeVerdictFile(cwd, 'e-l', 'a.verdicts.json', file('5-validate-live', day(2), [entry('9-made-up', 'REFUTED', 'why')]));
+    const rec = await both(cwd, 'e-l');
+    expect(rec.state).toBe('verified');
+    expect(rec.refuted).toEqual([{ slug: 'made-up', reason: 'why', repairedBy: ['fix'] }]);
+  });
+
+  test('the fallback is not used when the newest file entry is VERIFIED', async () => {
+    const cwd = await labelEpic();
+    writeVerdictFile(cwd, 'e-l', 'a.verdicts.json', file('5-validate-live', day(2), [entry('9-made-up', 'REFUTED', 'why')]));
+    writeVerdictFile(cwd, 'e-l', 'b.verdicts.json', file('5-validate-live', day(3), [entry('8-made-up', 'VERIFIED')]));
+    expect((await both(cwd, 'e-l')).state).toBe('blocked');
+  });
+
+  test('the event validator field is used, and wins over the file', async () => {
+    const cwd = await labelEpic({ validator: '5-validate-live' });
+    writeVerdictFile(cwd, 'e-l', 'a.verdicts.json', file('validate-other', day(2), [entry('9-made-up', 'REFUTED', 'why')]));
+    expect((await both(cwd, 'e-l')).state).toBe('verified');
+  });
+});

@@ -280,21 +280,42 @@ function readPrdLinkEntries(cwd, epicId) {
   return out;
 }
 
+const fixesOf = (entries) => entries.flatMap((e) => e.fixes.map((f) => ({ prd: f.prd, missKind: f.missKind })));
+const prdLinksOf = (entries) => entries.map((e) => ({ slug: e.slug, fixes: e.fixes.map((f) => f.prd), dependsOn: [...e.dependsOn] }));
+
 /** Flat fixes[] ({ prd, missKind }) from this Epic's PRD files; [] on any failure. */
 function readEpicFixes(cwd, epicId) {
-  return readPrdLinkEntries(cwd, epicId).flatMap((e) => e.fixes.map((f) => ({ prd: f.prd, missKind: f.missKind })));
+  return fixesOf(readPrdLinkEntries(cwd, epicId));
 }
 
 /** { slug, fixes: string[], dependsOn: string[] } per PRD file of this Epic: which PRD repairs or waits on which. [] on any failure. */
 function readEpicPrdLinks(cwd, epicId) {
-  return readPrdLinkEntries(cwd, epicId).map((e) => ({ slug: e.slug, fixes: e.fixes.map((f) => f.prd), dependsOn: [...e.dependsOn] }));
+  return prdLinksOf(readPrdLinkEntries(cwd, epicId));
+}
+
+/** bare slug -> bare validator slug, for each PRD whose newest verdict file entry is REFUTED. */
+function refutedByOf(verdicts) {
+  const out = {};
+  for (const v of verdicts) {
+    if (v.verdict === 'REFUTED' && v.validator) out[bareSlug(v.prd)] = bareSlug(v.validator);
+  }
+  return out;
 }
 
 function buildRecord(cwd, epicId, session, events, jobs, needsInput, chatBusy) {
-  const computed = computeEpicOutsideState({ session: { ...session, id: epicId }, events, jobs, needsInput, chatBusy });
+  const verdicts = readVerdictFiles(cwd, epicId);
+  const linkEntries = readPrdLinkEntries(cwd, epicId); // one read for both the links and the fixes
+  const computed = computeEpicOutsideState({
+    session: { ...session, id: epicId },
+    events,
+    jobs,
+    needsInput,
+    chatBusy,
+    links: prdLinksOf(linkEntries),
+    refutedBy: refutedByOf(verdicts),
+  });
   const source = isObj(session.source) ? session.source : {};
   const { title, goal } = splitGoal(session.goalText);
-  const verdicts = readVerdictFiles(cwd, epicId);
   const planReviews = readPlanReviewFiles(cwd, epicId);
   return {
     epicId,
@@ -323,7 +344,7 @@ function buildRecord(cwd, epicId, session, events, jobs, needsInput, chatBusy) {
     completedAt: str(session.completedAt),
     verdicts,
     planReviews,
-    planReviewStats: planReviewStats({ planReviews, verdictFiles: verdicts, fixes: readEpicFixes(cwd, epicId) }),
+    planReviewStats: planReviewStats({ planReviews, verdictFiles: verdicts, fixes: fixesOf(linkEntries) }),
   };
 }
 

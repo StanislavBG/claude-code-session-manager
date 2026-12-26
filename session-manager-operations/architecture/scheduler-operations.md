@@ -230,7 +230,7 @@ Kinds: `claude-dir-write`, `unix-socket`, `readonly-tmp`, `outside-write-roots` 
 | 3 | **quarantine** | `selectLeftoverQuarantineTarget`: resume recovery already spent AND the job parked `needs_review`/`uncommitted_changes` again, excluding any path already dirty pre-run (`preRunDirtyPaths`) — never touches foreign WIP. Kill switch `SM_LEFTOVER_QUARANTINE_DISABLE=1`. | `quarantineLeftovers`/`performLeftoverQuarantine` commits the job's own leftovers onto a throwaway `sm-salvage/<slug>` ref (never `git stash`) and restores the shared tree to baseline. **The row itself stays `needs_review`** — no `transitionJob` call site resolves it directly; the tree being clean again is what lets a LATER worktree merge for this project succeed. |
 | 4 | **auto-fix** | `isEligibleForImmediateAutoFix`/`selectAutoFixTargets`: not resume/mechanical-eligible, has a `runId`, under `isFixPlanBeyondDepthCap`, one bounded retry (only if the prior `autoFixOutcome` was `'no-plan'`/`'error'`/unset). Capped machine-wide by `MAX_CONCURRENT_INVESTIGATIONS=1`. | `spawnInvestigation` launches a **fresh-context** `claude -p` that authors a `fix-<slug>.md` PRD. Source `spawnInvestigation:start`; the fix-plan's own success promotes the original via `transitionJob(orig, 'completed', {source: 'spawnJob:auto-promote'})`. |
 | 5 | **reverify** | `reverifyNeedsReview()` (`scheduler.cjs`), run once on boot and every 10 minutes (`shouldRunPeriodicReverify` gate) via `rescheduleInterval`. Re-runs the verifier over stale `needs_review`/`failed` rows and computes a `looksDone` annotation (a later commit touching the PRD's declared paths). | Genuinely stale + still-passing verdict → `completed` (source `reverifyNeedsReview:heal`). A row with `looksDone` but no direct heal path is left for rung 6. |
-| 6 | **bounded auto-resolve / manual-reset** | `applyNeedsReviewAutoResolve`, gated by `selectExhaustedNeedsReviewTargets`: an exhausted-auto-fix, guard-parked, stranded-auto-fix, or fix-plan row (fix plans never enter auto-fix, so they need no `autoFixAttempted`), or a row stamped `environmentLimit` (not `sandbox-widen`, `budget_exceeded` or `blocked_by_foreign_wip_streak`), that has sat `needs_review` for `NEEDS_REVIEW_RESOLVE_MS` (30 min). | `looksDone` → `completed`. A stamped row whose run could not finish is not run again: it is `skipped` on the first pass. Otherwise up to `NEEDS_REVIEW_RESOLVE_CAP=2` requeues to `pending`; the cap-exhausted pass auto-`skip`s the row (`needsReviewAutoResolvedSkip`) so a `dependsOn` chain behind it still drains. Anything not matching one of the sources above (an explicit human `scheduler_reset_job`) buckets as `manual-reset` in the ledger. |
+| 6 | **bounded auto-resolve / manual-reset** | `applyNeedsReviewAutoResolve`, gated by `selectExhaustedNeedsReviewTargets`: an exhausted-auto-fix, guard-parked, stranded-auto-fix, or fix-plan row (fix plans never enter auto-fix, so they need no `autoFixAttempted`), a mission loop, or a row stamped `environmentLimit` (not `sandbox-widen`, `budget_exceeded` or `blocked_by_foreign_wip_streak`), that has sat `needs_review` for `NEEDS_REVIEW_RESOLVE_MS` (30 min). | `looksDone` → `completed`. A stamped row whose run could not finish is not run again: it is `skipped` on the first pass. A mission parked on `budget_exceeded` or `mission_no_result` is neither requeued nor skipped by this rung. Otherwise up to `NEEDS_REVIEW_RESOLVE_CAP=2` requeues to `pending`; the cap-exhausted pass auto-`skip`s the row (`needsReviewAutoResolvedSkip`) so a `dependsOn` chain behind it still drains. Anything not matching one of the sources above (an explicit human `scheduler_reset_job`) buckets as `manual-reset` in the ledger. |
 
 Gate authority is not a seventh rung. It runs inside the shadow gate (`runGateShadow`) that rung 5
 already fires in the background, decided by `decideGateAuthority` (`lib/scheduler/gateAuthority.cjs`). A
@@ -515,7 +515,10 @@ not reset it, so the clock survives one more lap — it is still the same
 unresolved episode. The authoring Epic gets exactly ONE message per (project,
 Epic, cause) group, sent only when the ladder gives up on a row (an
 auto-resolve skip, rung 6) or the row has sat `needs_review` with no
-resolution for its wait. The normal wait is `SM_REVIEW_NOTICE_HOLD_MINUTES`
+resolution for its wait. A `failed` row with no automatic retry left
+(`isFailedForGood`: its three retries are used up, it failed as `fail-dirty`, or
+retry is turned off) gets the same grouped notice on the same waits, counted from
+its last failure; a failed row with retries left is not announced. The normal wait is `SM_REVIEW_NOTICE_HOLD_MINUTES`
 (default 240 minutes). It is 20 minutes (`STANDSTILL_HOLD_MINUTES`, or the
 normal wait if shorter) for a row that is the only thing holding up its session
 (`standstill.cjs`); a row the scheduler will still retry by itself (rung 4 or 6)
@@ -526,8 +529,8 @@ a fair chance first; two rows on the 20 minute wait go out together at once.
 `flushDueReviewNotices` runs from the 10 minute interval pass
 (`REVERIFY_INTERVAL_MS`), so a notice goes out up to 10 minutes after its wait
 ends (20 to 30 minutes for a standstill). That pass first runs
-`recordMissingReviewNotices`, which records a notice for a `needs_review` row
-that has none after 5 minutes, dated from when it was parked, so parks made
+`recordMissingReviewNotices`, which records a notice for a `needs_review` row,
+or a `failed` row with no retry left, that has none after 5 minutes, dated from when it stopped, so parks made
 while recovering from a restart are reported too. `scheduler.cjs`'s
 `flushDueReviewNotices` is the sole sender; it
 groups every row sharing the same cause into one plain-language message that carries, per PRD,
@@ -545,7 +548,7 @@ doing the blocked step in the chat or changing the PRD first.
 git-evidence gate promoting a wrongly-reaped row to `completed` (§5); the launch circuit breaker
 re-probing on backoff and self-clearing on a CLI version change (§6); torn `scheduler-machine.json`
 prefix recovery (§7); a leaked worktree-cap counter self-correcting against observed disk state
-(§7); failed → pending auto-reset (up to 3 attempts over 10-minute windows); a `failed` row that exhausted its 3 auto-resets and sat past `STUCK_FAILED_ESCALATE_MS` (24h) being auto-skipped (`applyStuckFailedAutoSkip`) with a grouped review notice so dependents drain; scheduler-sent Epic turns never ask questions (`SCHEDULER_TURN_INSTRUCTION`, `chatRunner.cjs`); a stranded
+(§7); failed → pending auto-reset (up to 3 attempts over 10-minute windows); a `failed` row that exhausted its 3 auto-resets and sat past `STUCK_FAILED_ESCALATE_MS` (24h) being auto-skipped (`applyStuckFailedAutoSkip`) with a grouped review notice so dependents drain, also when the earlier notice was already sent (only a row that `findStuckFailedJobs` selects: its run left no result or a verdict that can be checked again; a row that is never retried, such as `fail-dirty`, is not skipped); scheduler-sent Epic turns never ask questions (`SCHEDULER_TURN_INSTRUCTION`, `chatRunner.cjs`); a stranded
 `investigating` row being restored to its prior terminal status after 1 hour with no live probe.
 
 **Genuinely requires a human (usually):** a `'blocked'` (not `'starved'`) verdict from §3 — every
@@ -553,7 +556,7 @@ pending row is behind a terminal/parked dependency and no automatic pass can res
 (quarantine) never resolves a row by itself, only clears the shared tree so a later merge can
 succeed — the row needs a real fix; a `verifierVerdict: 'budget_exceeded'` park (§7) — it is
 excluded from ladder rungs 1-4 by design, so it sits until rung 5/6 finds `looksDone` evidence or
-a human intervenes (except a budget-killed validator, which arms the settle and needs no human); a launch breaker that has exhausted
+a human intervenes (except a budget-killed validator, which arms the settle and needs no human); a mission parked on `budget_exceeded` or `mission_no_result`, which rung 6 leaves alone (§4); a `fail-dirty` row; a launch breaker that has exhausted
 `LAUNCH_BLOCK_MAX_ATTEMPTS` (8) with no CLI version change; a quarantined row nobody has adopted past `QUARANTINE_ESCALATE_MS` (24h
 default) — quarantine promotion out of `quarantined` only ever happens through the adopt path,
 never a timer; a `worktree_integration_failed` verdict where the branch itself no longer exists

@@ -134,15 +134,19 @@ A PRD carrying a mission-loop brief runs as rounds in one worktree instead of on
   A round passes when every quality meets its `pass`. A tie with the best is settled by a comparison run (order alternates).
   Round statuses: `scored`, `judge-failed`, `no-evidence`, `judge-pending`, `commit-missing`.
 - **Stop reasons:** `passed`, `max-rounds` (brief's `maxRounds`, hard ceiling 8), `no-gain` (`noGainRounds`, default 2, rounds
-  with no new best), `judge-failed`, `maker-failed`, `no-evidence` (two rounds in a row with no commit or no evidence),
+  with no new best), `judge-failed`, `maker-failed` (with a scored round), `no-evidence` (two rounds in a row with no commit or no evidence),
   `error` (the loop itself threw; status `failed`), `children-not-linked` (split children could not be linked; status `failed`),
   `already-landed` (a restart found the loop already finished and landed; the stored reason is kept when there is one).
   Waiting (status `waiting`): `split` (waits for the child mission loops).
   Pauses (the record stays `running`; the row does not): `rate-limited`, `cancelled`, `not-started`, `interrupted`,
-  `split-unfinished` (the split of a round is not settled yet).
+  `split-unfinished` (the split of a round is not settled yet), `maker-failed` without a scored round: the next dispatch starts
+  a maker that is told where saved work is. A time-limit stop then parks the row as `needs_review` (`budget_exceeded`), which is
+  not requeued by itself; after any other maker failure the row is `failed`, with the ordinary automatic retries.
 - **Kept best round:** best = passed beats failed, then higher total, then the comparison. Each round's commit is pinned at
   `refs/sm-mission/<slug>/round-<n>`. On finish the worktree is reset to the best round (skipped, and the run fails, if the
-  tree is dirty) and only then is the branch landed. No scored round = `failed`, nothing lands.
+  tree is dirty) and only then is the branch landed. A loop that ended without
+  a result (say two rounds with no evidence) lands nothing: its record is `failed` and the row parks as `needs_review`
+  (`mission_no_result`), not requeued by itself.
 - **Restart:** an unfinished row is re-queued and continues from `mission.json` in the stored maker session, or in a
   fresh one with a restart prompt when that session is gone. A round whose commit is gone is `commit-missing` (counted,
   never best); when git gives no answer (timeout, spawn error) about a commit or its landing, nothing is marked or landed and the row is tried again; when every commit is gone the loop starts over. A person's reset archives the record so the next run starts at round 1.

@@ -217,9 +217,16 @@ rows leave the queue once their Session is completed and nothing waiting depends
 
 <p>The Scheduler fixes many stopped work orders by itself. If one stays stuck, the Session that
 planned it gets a message after about 4 hours. When nothing else in that Session can run and the
-Scheduler will not retry the work order, the message comes after about 20 minutes. It says how
+Scheduler will not retry the work order, the message comes sooner, after 20 to 30 minutes. It says how
 many work orders are held up. If the stopped work order left unfinished work, the message says where
 that work was saved.</p>
+
+<p>The same goes for a work order that failed and has used up its three automatic retries. If nobody
+acts within 24 hours of its last failure, the Scheduler may skip it so the work behind it can go on.
+That happens when the run ended without a clear result.</p>
+
+<p>For work that is scored in rounds, the time limit counts for each round, not for the whole piece.
+If time runs out before any round has a score, the work order stops and waits for an answer from its Session.</p>
 
 <h2>Work that is scored in rounds</h2>
 

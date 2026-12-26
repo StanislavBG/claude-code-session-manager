@@ -141,7 +141,7 @@ export function filterGuildBoard(board: GuildBoard, opts: { filter: GuildBoardFi
   for (const room of board.rooms) {
     const roomHit = !q || room.label.toLowerCase().includes(q)
     const agentHit = (a: BoardAgent): boolean =>
-      a.role.toLowerCase().includes(q) || (a.mission?.label.toLowerCase().includes(q) ?? false)
+      a.role.toLowerCase().includes(q) || (a.mission?.label.toLowerCase().includes(q) ?? false) || (a.project?.toLowerCase().includes(q) ?? false)
     const agents = room.agents.filter((a) => statusOk(a) && (roomHit || agentHit(a)))
     if (agents.length > 0) rooms.push({ ...room, agents })
   }

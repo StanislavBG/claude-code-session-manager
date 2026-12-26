@@ -66,8 +66,7 @@ export function guildRooms(input: GuildRoomsInput): GuildRoom[] {
   const chatSessionIds = new Set<string>()
   for (const holder of input.holders) {
     const agentType = resolveAgentType(holder.owner, input.jobs, input.chats, input.epics)
-    const cwd = agentType === 'unknown' ? null : holderCwd(holder.owner, input)
-    add(cwd, agentType, holder.owner)
+    add(holderCwd(holder.owner, input), agentType, holder.owner)
     if (agentType !== 'unknown' && holder.owner.startsWith('chat:')) {
       const sid = input.epics[holder.owner.slice('chat:'.length)]?.claudeSessionId
       if (sid) chatSessionIds.add(sid)

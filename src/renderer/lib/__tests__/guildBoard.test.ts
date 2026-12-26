@@ -130,6 +130,10 @@ describe('Other projects room: cards whose project folder is known', () => {
     expect(shown('needs')).toEqual(['scheduler:k2', 'chat:e1'])
     expect(shown('working')).toEqual(['scheduler:a1', 'scheduler:k1', 'chat:e2'])
   })
+  it('search finds them by project name, case-insensitively', () => {
+    const found = filterGuildBoard(other, { filter: 'all', query: 'SHUT' })
+    expect(found.rooms.flatMap((r) => r.agents).map((a) => a.owner)).toEqual(['chat:e1', 'chat:e2'])
+  })
 })
 
 describe('filterGuildBoard', () => {

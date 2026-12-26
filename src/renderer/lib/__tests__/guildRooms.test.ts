@@ -70,7 +70,7 @@ describe('guildRooms', () => {
     expect(rooms.map((r) => r.label)).toEqual(['Other projects'])
   })
 
-  it('a not-running chat holder does not suppress its live tab', () => {
+  it('a not-running chat holder stays in its project room and does not suppress its live tab', () => {
     const rooms = guildRooms(base({
       tabs: [{ cwd: '/p/a' }],
       holders: [{ owner: 'chat:e1', at: '' }],
@@ -78,7 +78,10 @@ describe('guildRooms', () => {
       epics: { e1: { cwd: '/p/a', goalText: '', claudeSessionId: 's1' } },
       liveTabs: [{ tabId: 't1', cwd: '/p/a', sessionUuid: 's1', lastEventAt: now }],
     }))
-    expect(rooms[0].roster).toEqual([{ agentType: 'claude', count: 1, owners: ['live:t1'] }])
-    expect(rooms[1]).toEqual({ cwd: null, label: 'Other projects', roster: [{ agentType: 'unknown', count: 1, owners: ['chat:e1'] }] })
+    expect(rooms.map((r) => r.label)).toEqual(['a'])
+    expect(rooms[0].roster).toEqual([
+      { agentType: 'claude', count: 1, owners: ['live:t1'] },
+      { agentType: 'unknown', count: 1, owners: ['chat:e1'] },
+    ])
   })
 })

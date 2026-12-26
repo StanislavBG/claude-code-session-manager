@@ -444,6 +444,52 @@ test('op args plan check: unknown epicId refused', async () => {
   expect(spoken).toEqual(["I don't know that session."]);
 });
 
+describe('op args plan check: every entry of args.epics', () => {
+  const approve = async (args) => {
+    const judgeTurn = vi.fn(async () => ({ say: 'Approve them?', action: { kind: 'op', op: 'epic.approve', args } }));
+    const h = mk({ judgeTurn, listOps: () => [{ name: 'epic.approve', kind: 'set' }] });
+    h.svc.setEnabled(true, { silent: true });
+    h.svc.handleTurn({ source: 'voice', text: 'approve them' });
+    await flush();
+    return h;
+  };
+
+  test.each([
+    ['unknown epicId after a known one', { epics: [{ epicId: 'e1' }, { epicId: 'nope' }] }],
+    ['unknown cwd on a known epicId', { epics: [{ epicId: 'e1', cwd: '/p/a' }, { epicId: 'e2', cwd: '/p/nope' }] }],
+    ['unknown epicId beside a non-object entry', { epics: [null, { epicId: 'nope' }] }],
+  ])('%s: refused with no confirmation', async (_name, args) => {
+    const { svc, deps, runs, spoken } = await approve(args);
+    expect(spoken).toEqual(["I don't know that session."]);
+    expect(deps.emit.mock.calls.some((c) => JSON.stringify(c).includes('"unknown-session"'))).toBe(true);
+    expect(svc.status().pending).toBeUndefined();
+    expect(runs).toEqual([]);
+  });
+
+  test('all known: asks, and a yes runs the op with args unchanged', async () => {
+    vi.useFakeTimers();
+    const args = { epics: [{ epicId: 'e1', cwd: '/p/a' }, { epicId: 'e2' }] };
+    const { svc, runs, spoken } = await approve(args);
+    expect(spoken).toEqual(['Approve them — say confirm or deny.']);
+    expect(runs).toEqual([]);
+    svc.handleTurn({ source: 'voice', text: 'yes' });
+    await flush();
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ id: 'sm', action: { name: 'op' } });
+    expect(runs[0].action.args).toEqual({ op: 'epic.approve', args: { epics: [{ epicId: 'e1', cwd: '/p/a' }, { epicId: 'e2' }] }, kind: 'set' });
+  });
+
+  test.each([['a string', 'e1'], ['an object', { epicId: 'e1' }], ['null', null], ['non-object entries', [null, 'e1', 7]]])(
+    'malformed epics (%s) does not throw: it reaches the op, whose schema refuses it', async (_name, epics) => {
+      vi.useFakeTimers();
+      const { svc, runs, spoken } = await approve({ epics });
+      expect(spoken).toEqual(['Approve them — say confirm or deny.']);
+      svc.handleTurn({ source: 'voice', text: 'yes' });
+      await flush();
+      expect(runs.map((r) => r.action.args.args)).toEqual([{ epics }]);
+    });
+});
+
 // ── design fields (PRD 6155) ──
 const entries = (deps) => pushes(deps).filter((p) => p.entry).map((p) => p.entry);
 

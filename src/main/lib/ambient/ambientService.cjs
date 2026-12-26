@@ -535,8 +535,11 @@ function createAmbientService(input) {
         const op = ops.find((o) => o.name === a.op);
         if (!op) return fail('That operation is not allowed by voice.', 'op-not-allowed');
         const oa = a.args && typeof a.args === 'object' ? a.args : {};
-        if (typeof oa.epicId === 'string' && !live.some((s) => s.epicId === oa.epicId)) return fail("I don't know that session.", 'unknown-session');
-        if (typeof oa.cwd === 'string' && !live.some((s) => s.cwd === oa.cwd)) return fail("I don't know that session.", 'unknown-session');
+        // Entries that are not objects are left for the op's own schema to refuse.
+        const targets = [oa, ...(Array.isArray(oa.epics) ? oa.epics.filter((e) => e && typeof e === 'object') : [])];
+        const unknown = targets.some((t) => (typeof t.epicId === 'string' && !live.some((s) => s.epicId === t.epicId))
+          || (typeof t.cwd === 'string' && !live.some((s) => s.cwd === t.cwd)));
+        if (unknown) return fail("I don't know that session.", 'unknown-session');
         if (op.kind === 'set' && !(await gate(item, res.say))) return;
         return runDriver(item, 'sm', { name: 'op', args: { op: a.op, args: a.args, kind: op.kind } }, 'op:' + a.op, true);
       }

@@ -59,6 +59,14 @@ test('recordHumanMessage maps ambient to via ambient-voice, else desktop', () =>
   expect(spy.mock.calls[1][2]).toMatchObject({ kind: 'human.message', via: 'desktop' });
 });
 
+test('two ids: an ambient message goes to the session that has the chat id', () => {
+  const resolve = require('../lib/claude/agentModelResolve.cjs');
+  vi.spyOn(resolve, 'findEpicByClaudeSessionId').mockImplementation((cwd, chat) => (cwd === '/c' && chat === 'chat-1' ? { id: 'session-1' } : null));
+  const spy = vi.spyOn(eventLog, 'appendEpicEvent').mockResolvedValue(null);
+  cr.recordHumanMessage({ cwd: '/c', sessionId: 'chat-1', prompt: 'hi there', origin: 'human', relay: 'ambient' });
+  expect(spy.mock.calls[0]).toMatchObject(['/c', 'session-1', { kind: 'human.message', via: 'ambient-voice', sessionId: 'chat-1' }]);
+});
+
 test('refused / no-window ambient sends leave no relay note and no ledger entry', async () => {
   const p = cr.enqueueExternalPrompt('t-r', 'please ship the release now', { relay: 'ambient' });
   expect(cr.__relayNoteCount('t-r', 'please ship the release now')).toBe(1);

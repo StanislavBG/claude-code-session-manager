@@ -38,6 +38,26 @@ test('personHasTyped', async () => {
   expect(personHasTyped({ cwd, sessionId: 'e2' })).toBe(false);
 });
 
+test('personHasTyped with two ids: the session log, the older chat-id log, no matching session', async () => {
+  const { cwd } = setup();
+  const typed = (epicId, sessionId) => personHasTyped({ cwd, sessionId, epicId });
+  expect(typed('session-1', 'chat-1')).toBe(false);
+  await appendEpicEvent(cwd, 'session-1', { kind: 'human.message' });
+  expect(typed('session-1', 'chat-1')).toBe(true);
+  // Typed before the chat used the session's id; the session's log has other events only.
+  await appendEpicEvent(cwd, 'chat-2', { kind: 'human.message' });
+  await appendEpicEvent(cwd, 'session-2', { kind: 'job.needs_input' });
+  expect(typed('session-2', 'chat-2')).toBe(true);
+  // No matching session: the caller passes the chat id for both.
+  expect(typed('chat-3', 'chat-3')).toBe(false);
+  await appendEpicEvent(cwd, 'chat-3', { kind: 'human.message' });
+  expect(typed('chat-3', 'chat-3')).toBe(true);
+  // An unsafe id is skipped; the other one still counts.
+  expect(typed('../x', 'chat-3')).toBe(true);
+  expect(typed('session-1', '../x')).toBe(true);
+  expect(typed('../x', '../y')).toBe(false);
+});
+
 test('widens a shipped mission, drops narrow scheduler tools, no mutation', () => {
   const { cwd, deps } = setup();
   const input = snap({});

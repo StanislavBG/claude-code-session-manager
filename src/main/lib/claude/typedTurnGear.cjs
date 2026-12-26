@@ -19,11 +19,11 @@ function isPersonTurn({ origin, relay } = {}) {
   return origin === 'external' && relay === 'web-remote';
 }
 
-/** True when the Epic's event log holds a human.message line. Never throws. */
-function personHasTyped({ cwd, sessionId } = {}) {
+/** True when events/<id>/events.jsonl holds a human.message line. Never throws. */
+function logHasHumanMessage(cwd, id) {
   try {
-    if (typeof sessionId !== 'string' || !SESSION_ID_RE.test(sessionId)) return false;
-    const text = fs.readFileSync(opsPath(cwd, 'events', sessionId, 'events.jsonl'), 'utf8');
+    if (typeof id !== 'string' || !SESSION_ID_RE.test(id)) return false;
+    const text = fs.readFileSync(opsPath(cwd, 'events', id, 'events.jsonl'), 'utf8');
     for (const line of text.split('\n')) {
       if (!line.includes('human.message')) continue;
       try {
@@ -33,6 +33,17 @@ function personHasTyped({ cwd, sessionId } = {}) {
     }
   } catch { /* missing or unreadable */ }
   return false;
+}
+
+/**
+ * True when a person has typed in this chat: a human.message line in its Epic's
+ * log, or in the older log named after the chat id (chats wrote there before
+ * they used the Epic's id). Never throws.
+ * @param {{ cwd?: string, sessionId?: string, epicId?: string }} [o]
+ */
+function personHasTyped({ cwd, sessionId, epicId } = {}) {
+  if (logHasHumanMessage(cwd, epicId)) return true;
+  return sessionId !== epicId && logHasHumanMessage(cwd, sessionId);
 }
 
 /** sm's tools / mcpServers / packs: installed when equipped, else the bundled seed. */

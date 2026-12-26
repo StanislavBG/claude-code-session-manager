@@ -2,7 +2,8 @@
  * chatRunner-epic-state-poke.test.cjs — a non-silent chat turn pokes the Epic
  * outside-state emitter when it is accepted and again when its lane frees (the
  * only moments that time 'working' / 'needs_input'); a silent probe pokes
- * neither time. Also: scheduler.remote.listJobRowsSettled resolves only after
+ * neither time. A finished turn pokes once more when its exchanges row is
+ * written, and every poke carries the session's id, not the chat id. Also: scheduler.remote.listJobRowsSettled resolves only after
  * a pending mutate() has written its rows.
  *
  * Run: timeout 120 npx vitest run src/main/__tests__/chatRunner-epic-state-poke.test.cjs
@@ -21,7 +22,21 @@ const originalHome = process.env.HOME;
 const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-epic-state-poke-home-'));
 process.env.HOME = tmpHome;
 
+// The real spawn path (executor null) runs this stub: a prompt with ASK_NOW ends on a question.
+// The shared setup removes stubs after every test, so each spawning test writes its own.
+const useStub = () => { process.env.SM_CLAUDE_BIN = require('../../../tests/helpers/claudeStub.cjs').writeClaudeStub({
+  body: `const ask = readPrompt().includes('ASK_NOW');
+const result = ask ? 'Part done.\\n<<<SM_NEEDS_INPUT>>>\\n{"questions":["Which one?"]}' : 'All done.';
+process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result }) + '\\n');
+process.exit(0);`,
+}); };
+
+// exchanges.cjs takes `summarize` out of its module at load, so stub it before chatRunner is required.
+let summarizeImpl = async () => ({ summary: 's', model: 'stub' });
+require('../lib/summarize.cjs').summarize = (text) => summarizeImpl(text);
+
 const emitter = require('../lib/epic/epicStateEmitter.cjs');
+const { readEpicEvents } = require('../lib/epic/epicEventLog.cjs');
 const cr = require('../chatRunner.cjs');
 
 const realPoke = emitter.pokeEpicState;
@@ -139,3 +154,79 @@ test('listJobRowsSettled resolves only after a pending mutate() has written its 
     fs.rmSync(projectCwd, { recursive: true, force: true });
   }
 });
+
+/** Give `cwd` one open session whose own id differs from its chat id. */
+function writeSession(cwd, id, claudeSessionId) {
+  const dir = path.join(cwd, 'session-manager-operations', 'prompt-sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  const row = { id, cwd, goalText: 'Two ids', claudeSessionId, status: 'active', tag: 'feature', createdAt: '2026-12-01T00:00:00.000Z' };
+  fs.writeFileSync(path.join(dir, 'active-index.json'), JSON.stringify({ sessions: { [id]: row }, events: {} }));
+}
+
+const CHAT = 'dddddddd-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const SESSION = 'two-ids-4d5e6f';
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('two ids: pokes carry the session id, and one more follows when recordExchange resolves or rejects', async () => {
+  useStub();
+  const cwd = fs.mkdtempSync(path.join(scratchCwd, 'ids-'));
+  writeSession(cwd, SESSION, CHAT);
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const realSummarize = summarizeImpl;
+  try {
+    for (const prompt of ['ASK_NOW', 'just do it']) {
+      for (const fails of [false, true]) {
+        poke.mockClear();
+        const gate = deferred();
+        summarizeImpl = async () => { await gate.promise; if (fails) throw new Error('no summary'); return { summary: 's', model: 'stub' }; };
+        cr.run({ tabId: SESSION, sessionId: CHAT, prompt, cwd, resume: false });
+        expect(await waitFor(() => poke.mock.calls.length >= 2, 1000)).toBe(true);
+        await delay(50);
+        expect(poke).toHaveBeenCalledTimes(2); // the row is not written yet
+        gate.resolve();
+        expect(await waitFor(() => poke.mock.calls.length >= 3)).toBe(true);
+        await delay(30);
+        expect(poke.mock.calls).toEqual([[cwd, SESSION], [cwd, SESSION], [cwd, SESSION]]);
+      }
+    }
+  } finally {
+    summarizeImpl = realSummarize;
+    logged.mockRestore();
+  }
+}, 30_000);
+
+test('real emitter, two ids, slow summary: a question leads to needs_input and the next turn leads out of it', async () => {
+  useStub();
+  const cwd = fs.mkdtempSync(path.join(scratchCwd, 'real-'));
+  writeSession(cwd, SESSION, CHAT);
+  const realSummarize = summarizeImpl;
+  summarizeImpl = async () => { await delay(300); return { summary: 's', model: 'stub' }; }; // far past the debounce
+  emitter._resetForTests();
+  emitter.configureEpicStateEmitter({ debounceMs: 10, isTabBusy: cr.isTabBusy, projectRoots: () => [cwd] });
+  emitter.startEpicStateEmitter();
+  poke.mockImplementation(realPoke);
+  const changes = async () => (await readEpicEvents(cwd, SESSION, { kinds: ['epic.state_changed'] })).events;
+  const exchangesFile = path.join(cwd, 'session-manager-operations', 'prompt-sessions', 'exchanges.jsonl');
+  const turn = async (prompt, resume, n) => {
+    cr.run({ tabId: SESSION, sessionId: CHAT, prompt, cwd, resume, origin: 'human' });
+    expect(await waitFor(() => fs.existsSync(exchangesFile) && fs.readFileSync(exchangesFile, 'utf8').trim().split('\n').length === n, 1000)).toBe(true);
+    await delay(50); // the poke that follows the row
+    await emitter._settleForTests();
+  };
+  try {
+    await turn('ASK_NOW', false, 1);
+    const asked = await changes();
+    expect(asked.at(-1)).toMatchObject({ epicId: SESSION, to: 'needs_input' });
+
+    await turn('the first one', true, 2);
+    const after = (await changes()).slice(asked.length);
+    expect(after.some((e) => e.from === 'needs_input')).toBe(true);
+    expect(after.at(-1).to).not.toBe('needs_input');
+
+    expect(fs.readdirSync(path.join(cwd, 'session-manager-operations', 'events')).filter((n) => n === CHAT)).toEqual([]);
+  } finally {
+    summarizeImpl = realSummarize;
+    poke.mockReset();
+    emitter._resetForTests();
+  }
+}, 30_000);

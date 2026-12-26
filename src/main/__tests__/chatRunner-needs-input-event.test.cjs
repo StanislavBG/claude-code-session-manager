@@ -18,10 +18,11 @@ const path = require('node:path');
 
 const STOP = '<<<SM_NEEDS_INPUT>>>';
 const finalText = `Did the part I could.\n${STOP}\n{"questions":["Which environment?","Overwrite config?"]}`;
-const stubPath = require('../../../tests/helpers/claudeStub.cjs').writeClaudeStub({
+// The shared setup removes stubs after every test, so a test that spawns writes its own.
+const useStub = () => { process.env.SM_CLAUDE_BIN = require('../../../tests/helpers/claudeStub.cjs').writeClaudeStub({
   body: `process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: ${JSON.stringify(finalText)} }) + '\\n');\nprocess.exit(0);`,
-});
-process.env.SM_CLAUDE_BIN = stubPath;
+}); };
+useStub();
 
 const cr = require('../chatRunner.cjs');
 const { readEpicEvents } = require('../lib/epic/epicEventLog.cjs');
@@ -85,4 +86,60 @@ test('a scheduler-originated prompt is not an answer; no open question → no hu
   await cr.recordAnswerIfOpen({ cwd, sessionId: epic, prompt: 'A' });
   const { events } = await readEpicEvents(cwd, epic);
   expect(events.map((e) => e.kind)).toEqual(['job.needs_input', 'human.answer']);
+});
+
+/** Give `cwd` one open session whose own id differs from its chat id. */
+function writeSession(cwd, id, claudeSessionId) {
+  const dir = path.join(cwd, 'session-manager-operations', 'prompt-sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  const row = { id, cwd, goalText: 'Two ids', claudeSessionId, status: 'active', tag: 'feature', createdAt: '2026-12-01T00:00:00.000Z' };
+  fs.writeFileSync(path.join(dir, 'active-index.json'), JSON.stringify({ sessions: { [id]: row }, events: {} }));
+}
+
+const eventsDir = (cwd, id) => path.join(cwd, 'session-manager-operations', 'events', id);
+
+test('two ids: question and answer land in the log of the session that has the chat id', async () => {
+  useStub();
+  cr.__resetQueueForTests();
+  const cwd = fs.mkdtempSync(path.join(scratchCwd, 'c-'));
+  const chat = 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  writeSession(cwd, 'two-ids-1a2b3c', chat);
+
+  cr.run({ tabId: 'two-ids-1a2b3c', sessionId: chat, prompt: 'do the thing', cwd, resume: false });
+  expect(await waitFor(async () => (await readEpicEvents(cwd, 'two-ids-1a2b3c', { kinds: ['job.needs_input'] })).events.length)).toBe(1);
+  await cr.recordAnswerIfOpen({ cwd, sessionId: chat, prompt: 'staging', origin: 'human' });
+
+  const { events } = await readEpicEvents(cwd, 'two-ids-1a2b3c');
+  expect(events.map((e) => [e.kind, e.epicId, e.sessionId])).toEqual([
+    ['job.needs_input', 'two-ids-1a2b3c', chat],
+    ['human.answer', 'two-ids-1a2b3c', chat],
+  ]);
+  expect(fs.existsSync(eventsDir(cwd, chat))).toBe(false);
+});
+
+test('no matching session, a corrupt index or a throwing lookup: the chat id is used and nothing throws', async () => {
+  const chat = 'dddddddd-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const ask = async (cwd) => {
+    await cr.recordNeedsInput({ cwd, sessionId: chat, questions: ['Q?'] });
+    const { events } = await readEpicEvents(cwd, chat);
+    expect(events.map((e) => [e.kind, e.epicId, e.sessionId])).toEqual([['job.needs_input', chat, chat]]);
+  };
+
+  const other = fs.mkdtempSync(path.join(scratchCwd, 'd-'));
+  writeSession(other, 'someone-else', 'another-chat');
+  await ask(other);
+
+  const corrupt = fs.mkdtempSync(path.join(scratchCwd, 'e-'));
+  writeSession(corrupt, 'x', chat);
+  fs.writeFileSync(path.join(corrupt, 'session-manager-operations', 'prompt-sessions', 'active-index.json'), '{"sessions":');
+  await ask(corrupt);
+
+  const resolve = require('../lib/claude/agentModelResolve.cjs');
+  const real = resolve.findEpicByClaudeSessionId;
+  resolve.findEpicByClaudeSessionId = () => { throw new Error('unreadable'); };
+  try {
+    await ask(fs.mkdtempSync(path.join(scratchCwd, 'f-')));
+  } finally {
+    resolve.findEpicByClaudeSessionId = real;
+  }
 });

@@ -280,6 +280,29 @@ test('desktop, phone and admin-API prompts log their kind + via; each relay tag 
   }
 });
 
+test('two ids: human.message and external.message land in the session\'s own log, not one named after the chat id', async () => {
+  const { cr, ran, msgEvents, done } = withRunner();
+  const chat = 'cccccccc-bbbb-4ccc-8ddd-000000006960';
+  const dir = path.join(cwd, 'session-manager-operations', 'prompt-sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'active-index.json'), JSON.stringify({
+    sessions: { [EPIC]: { id: EPIC, cwd, claudeSessionId: chat, status: 'active' } }, events: {},
+  }));
+  try {
+    cr.run({ tabId: EPIC, sessionId: chat, prompt: 'typed', cwd, resume: false, origin: 'human' });
+    void cr.enqueueExternalPrompt(EPIC, 'from agent', { relay: 'admin-api' });
+    cr.run({ tabId: EPIC, sessionId: chat, prompt: 'from agent', cwd, resume: true, origin: 'external' });
+    await waitFor(() => ran.length === 2);
+    expect((await msgEvents()).map((e) => [e.kind, e.epicId, e.sessionId])).toEqual([
+      ['human.message', EPIC, chat],
+      ['external.message', EPIC, chat],
+    ]);
+    expect(fs.existsSync(path.join(cwd, 'session-manager-operations', 'events', chat))).toBe(false);
+  } finally {
+    done();
+  }
+});
+
 test('a relay tag is keyed by tab + prompt and expires after its TTL', async () => {
   const { cr, ran, msgEvents, done } = withRunner();
   try {

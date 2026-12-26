@@ -503,20 +503,33 @@ function releaseOrphanSession(sessionId) { orphanSessions.delete(sessionId); pum
 const pendingStart = new Map();
 
 // ─── Epic event log: questions and answers ────────────────────────────────
-// An Epic chat's sessionId IS its Epic id (EPIC : CLI session = 1:1). A run
+// A chat's sessionId is its Epic's claudeSessionId, NOT the Epic id (Epic ids
+// are readable slugs); epicIdForChat maps one to the other. A run
 // that ends on the stop signal appends job.needs_input (Epic-level: no slug)
 // with the parsed questions; the next human-sent prompt on that session is
 // the answer and appends human.answer. Fire-and-forget: an event-log failure
 // never breaks a chat turn.
 
-/** sessionId → { cwd, questions } for a question still waiting on a human. */
+/** chat sessionId → { cwd, questions } for a question still waiting on a human. */
 const openQuestions = new Map();
 
-function appendChatEpicEvent(cwd, epicId, event) {
-  if (typeof cwd !== 'string' || !cwd || typeof epicId !== 'string' || !epicId) return Promise.resolve(null);
+/**
+ * The id of the Epic whose claudeSessionId is this chat's id; the chat id itself
+ * when no Epic has it or the active index cannot be read. Never throws.
+ */
+function epicIdForChat(cwd, sessionId) {
+  try {
+    const id = agentModelResolve.findEpicByClaudeSessionId(cwd, sessionId)?.id;
+    if (typeof id === 'string' && id) return id;
+  } catch { /* unreadable index: use the chat id */ }
+  return sessionId;
+}
+
+function appendChatEpicEvent(cwd, sessionId, event) {
+  if (typeof cwd !== 'string' || !cwd || typeof sessionId !== 'string' || !sessionId) return Promise.resolve(null);
   let p;
   try {
-    p = epicEventLog.appendEpicEvent(cwd, epicId, event);
+    p = epicEventLog.appendEpicEvent(cwd, epicIdForChat(cwd, sessionId), event);
   } catch (err) {
     p = Promise.reject(err);
   }
@@ -528,13 +541,13 @@ function appendChatEpicEvent(cwd, epicId, event) {
 
 /**
  * Poke the Epic outside-state emitter (lib/epic/epicStateEmitter.cjs) at a
- * turn's acceptance and settle — the only moments that time the 'working' and
- * 'needs_input' outside states. Lazy require; never throws, never alters a turn.
+ * turn's acceptance and settle, and once its exchanges row is written (the
+ * emitter reads the waiting question from that row). Takes the chat id. Lazy require; never throws, never alters a turn.
  */
 function pokeState(cwd, sessionId) {
   if (typeof cwd !== 'string' || !cwd || typeof sessionId !== 'string' || !sessionId) return;
   try {
-    require('./lib/epic/epicStateEmitter.cjs').pokeEpicState(cwd, sessionId);
+    require('./lib/epic/epicStateEmitter.cjs').pokeEpicState(cwd, epicIdForChat(cwd, sessionId));
   } catch (err) {
     console.error('[chatRunner] epic state poke failed', sessionId, err?.message ?? err);
   }
@@ -611,7 +624,7 @@ function recordAnswerIfOpen({ cwd, sessionId, prompt, origin }) {
 }
 
 /**
- * Append the message event for a prompt on an Epic chat (sessionId = Epic id):
+ * Append the message event for a prompt on an Epic chat (sessionId = the chat id):
  * - origin 'human' (a desktop composer submit) → human.message { via: 'desktop' };
  * - origin 'human' tagged relay 'ambient' (Ambient Agent voice) → human.message { via: 'ambient-voice' };
  * - origin 'external' tagged relay 'web-remote' (the paired phone) → human.message { via: 'web-remote' };
@@ -1064,7 +1077,7 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
     if (!isAgentCli && plan.persona && plan.persona.snapshot) {
       try {
         // Once a person has typed, a mission chat gets the operator's gear on every later turn.
-        const typed = typedTurnGear.isPersonTurn({ origin, relay }) || typedTurnGear.personHasTyped({ cwd, sessionId });
+        const typed = typedTurnGear.isPersonTurn({ origin, relay }) || typedTurnGear.personHasTyped({ cwd, sessionId, epicId: epicIdForChat(cwd, sessionId) });
         const snapshot = typed ? typedTurnGear.typedTurnSnapshot(plan.persona.snapshot, { cwd }) : plan.persona.snapshot;
         const gear = gearChatArgs({ snapshot, cwd: plan.execCwd || cwd, projectRoot: cwd });
         gearArgs = gear.args;
@@ -1348,13 +1361,13 @@ function executeRun({ tabId, sessionId, prompt, cwd, resume, silent, onSilentRes
                 promptId,
               }).catch((err) => {
                 console.error('[chatRunner] recordExchange failed:', err?.message ?? err);
-              });
+              }).then(() => pokeState(cwd, sessionId));
             } else {
               emitTerminal('chat:run:complete', { tabId, sessionId, finalMessage: text });
               // Record durable exchange off the hot path — UI must not wait on Haiku
               recordExchange({ sessionId, cwd, prompt, result: text, promptId }).catch((err) => {
                 console.error('[chatRunner] recordExchange failed:', err?.message ?? err);
-              });
+              }).then(() => pokeState(cwd, sessionId));
             }
             if (shouldFollowUp(origin)) {
               try {

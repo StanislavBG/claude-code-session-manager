@@ -245,6 +245,8 @@ test('restart after round 2: round 3 resumes the session on the commit of round 
   expect(makers[3].cwd).toBe(makers[0].cwd);
   expect(makers[3].head).toBe(before.rounds[1].sha);
   expect(makers[3].prompt).toContain('Rounds left: 4 of 6');
+  // Every round reviews from the first fork, not from the last round or the moved main.
+  for (const { prompt } of makers) expect(prompt).toContain(`git diff ${env.base} plus untracked files`);
   expect(row.status).toBe('completed');
   expect(row.missionProgress).toMatchObject({ status: 'passed', round: 3, bestRound: 3, rounds: [{ total: 5 }, { total: 6 }, { total: 9 }] });
   expect(record().forkSha).toBe(env.base);
@@ -275,6 +277,7 @@ test('a lost session: one new session with the PRD, the scores and the saved not
   expect(prompt.split(MAKER_MARK)).toHaveLength(2);
   expect(prompt.split('The sky wants more red.')).toHaveLength(2);
   expect(prompt).toContain('Round 1 (total 5)');
+  expect(prompt).toContain(`git diff ${env.base} plus untracked files`);
   expect(row.status).toBe('completed');
   expect(row.missionProgress).toMatchObject({ status: 'passed', bestRound: 2 });
   expect(record().sessionId).toBe(sessionOf(makers[3]));

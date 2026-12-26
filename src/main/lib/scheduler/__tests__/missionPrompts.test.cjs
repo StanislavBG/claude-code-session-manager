@@ -89,6 +89,14 @@ describe('missionPrompts', () => {
     ].join('\n'));
   });
 
+  it('next round: the review scope stands before the last instruction, and only when given', () => {
+    const a = { brief, rounds: [scored(1, 5, 6)], best: null, evidenceDir: ev };
+    const t = buildNextRoundPrompt({ ...a, reviewScope: 'Review only my changes.' });
+    assert.match(t, /`evidence\/m1`\.\n\nReview only my changes\.\n\nMake the fixes/);
+    for (const reviewScope of [undefined, null, '']) assert.equal(buildNextRoundPrompt({ ...a, reviewScope }), buildNextRoundPrompt(a));
+    assert.doesNotMatch(buildNextRoundPrompt(a), /undefined|null/);
+  });
+
   it('no scored round omits best and fixes', () => {
     const t = buildNextRoundPrompt({ brief, rounds: [{ round: 1, scores: null }], best: null, evidenceDir: ev });
     assert.match(t, /not scored/);

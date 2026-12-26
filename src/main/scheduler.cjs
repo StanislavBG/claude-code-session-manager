@@ -484,7 +484,38 @@ It covers every test, typecheck, lint and build command, while you build and whi
 `;
 }
 
-const FINISH_REVIEW_STEPS_IN_RUN = `1. CODE REVIEW — run \`/code-review medium --fix\` on your changes.
+/** Both review skills compare with origin/HEAD by default, which holds other jobs' commits; so name the base. */
+function reviewDiffFor(reviewBase) {
+  const known = typeof reviewBase === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(reviewBase);
+  const diff = `git diff ${known ? reviewBase : 'HEAD'}`;
+  return {
+    target: `${diff} plus untracked files`,
+    changes: known
+      ? `The changes of this job start at commit ${reviewBase}: \`${diff}\` plus untracked files.`
+      : `The changes of this job are your uncommitted changes: \`${diff}\` plus untracked files.`,
+  };
+}
+
+const REVIEW_NO_FOREIGN_EDITS = `Do not edit a file only because the review found something in code this job did not change.
+   Name such a finding in your final report instead.`;
+
+/** What a later mission round is told, so its reviews keep the job's base and not the last round's commit. */
+function missionReviewScope(reviewBase) {
+  const { target, changes } = reviewDiffFor(reviewBase);
+  return `The review steps of the finish protocol cover all rounds of this job. ${changes}
+   Run \`/code-review medium --fix ${target}\`, and review the same changes for security.
+   Do not compare with origin or the upstream branch.
+   ${REVIEW_NO_FOREIGN_EDITS}`.replace(/\n {3}/g, '\n');
+}
+
+function finishReviewStepsInRun(reviewBase) {
+  const { target, changes } = reviewDiffFor(reviewBase);
+  return `1. CODE REVIEW — run \`/code-review medium --fix ${target}\`.
+   ${changes}
+   Review only those. If you start review agents, give them this same scope.
+   Do not compare with origin or the upstream branch, even if the skill says so.
+   Why: that range also holds commits of other jobs.
+   ${REVIEW_NO_FOREIGN_EDITS}
    Always pass the level word medium.
    Never call /code-review with no level, or at xhigh, max or ultra, in this run.
    Why: with no level the skill uses this run's effort, and at max it starts 10 or
@@ -493,12 +524,17 @@ const FINISH_REVIEW_STEPS_IN_RUN = `1. CODE REVIEW — run \`/code-review medium
    Apply the fixes it finds, correctness first. If you think a finding is wrong, say why in your final report.
    Do not skip a finding silently. If \`/code-review\` is not available here,
    review your own diff with the same care.
-2. SECURITY REVIEW — run \`/security-review\` and fix every finding, or explain
-   why it is safe. If it is not available, check your diff yourself for
+2. SECURITY REVIEW — run \`/security-review\` and fix every finding in your changes, or explain
+   why it is safe.
+   ${changes}
+   Do not compare with origin or the upstream branch: the skill prints that diff by itself.
+   Ignore it and review only the changes named here. The same rule as in step 1 holds for code this job did not change.
+   If it is not available, check your diff yourself for
    injection, secrets, path traversal and unsafe input handling.
    A review command may tell you its report must be your final reply. In this run it is not.
    Carry its findings into your final report and go on to the next step.
 `;
+}
 
 const FINISH_REVIEW_STEP_DEFERRED = `1. REVIEW — skip it in this run. The plan's trailing validator job reviews code and security once, for the whole plan. Do NOT run /code-review or /security-review here.
 `;
@@ -760,14 +796,16 @@ in your final report.`;
  * false FAIL. Omitted/false leaves the text unchanged.
  * `isReportHandler: true` drops the review step whatever `reviewInRun` says (the
  * job changes no code) and says the structured object is the deliverable.
+ * `reviewBase` = the full commit this job's changes start at; without one the
+ * review steps cover the uncommitted changes. Only the in-run steps use it.
  */
-function buildFinishProtocol({ reviewInRun = true, isFixPlan = false, isArtifactOnly = false, isValidator = false, isPlanReviewer = false, isReportHandler = false } = {}) {
+function buildFinishProtocol({ reviewInRun = true, isFixPlan = false, isArtifactOnly = false, isValidator = false, isPlanReviewer = false, isReportHandler = false, reviewBase = null } = {}) {
   if (isReportHandler) {
     return buildFinishHead(1)
       + buildFinishTail({ verifyStepNum: 1, commitStepNum: 2, verdictStepNum: 3, isFixPlan, isArtifactOnly, isReportHandler });
   }
   if (reviewInRun) {
-    return buildFinishHead(3) + FINISH_REVIEW_STEPS_IN_RUN
+    return buildFinishHead(3) + finishReviewStepsInRun(reviewBase)
       + buildFinishTail({ verifyStepNum: 3, commitStepNum: 4, verdictStepNum: 5, isFixPlan, isArtifactOnly, isValidator, isPlanReviewer });
   }
   return buildFinishHead(2) + FINISH_REVIEW_STEP_DEFERRED
@@ -8210,8 +8248,10 @@ function loadMissionCraft(brief, projectCwd, log) {
  *   { missionRestart: true, missionRound: n, prompt } round n is a fresh session; `prompt`
  *                                                     (buildRestartPrompt's text) follows the full first-run prompt
  * Both first move the earlier round's log and meta aside (rotateMissionRoundFiles).
+ *
+ * `reviewBase` = the commit this job's changes start at; without one, HEAD now.
  */
-async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget = null, foreignWip = null, launchEnv = null, onPhase = null, reviewInRun = true, worktreeSetup = null, worktreeTop = execCwd) {
+async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget = null, foreignWip = null, launchEnv = null, onPhase = null, reviewInRun = true, worktreeSetup = null, worktreeTop = execCwd, reviewBase = null) {
   // First statement — stamps the 'exec-entered' dispatch-phase breadcrumb
   // before openLog below, so a hang inside openLog/spawn itself still shows
   // execution reached this function (see spawnJob's dispatchPhase comment).
@@ -8491,7 +8531,8 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     job.validatorCriteriaExpected = expected;
     if (section) prompt = `${prompt}\n\n${section}`;
   }
-  prompt = composeExecutorPrompt({ prdBody: prompt, digestText, finishProtocol: buildFinishProtocol({ reviewInRun, isFixPlan: resolveIsFixPlan(job.slug, job.isFixPlan), ...finishProtocolFlagsFor(job, isArtifactOnly) }) });
+  const base = reviewInRun ? reviewBase || await gitTreeGuard.gitHead(checkoutTop) : null;
+  prompt = composeExecutorPrompt({ prdBody: prompt, digestText, finishProtocol: buildFinishProtocol({ reviewInRun, reviewBase: base, isFixPlan: resolveIsFixPlan(job.slug, job.isFixPlan), ...finishProtocolFlagsFor(job, isArtifactOnly) }) });
 
   // Foreign-WIP manifest (starry-night-ships PRD 148 postmortem): the
   // scheduler already knows, at spawn time, which dirty paths this job did
@@ -11726,7 +11767,7 @@ function isTransientMakerKill(run) {
  *   best round is on the base branch already, as this commit; `waiting` = it split
  *   and goes on once its children have ended.
  */
-async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carriedPaths = [], launchRun, signal = null }) {
+async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carriedPaths = [], launchRun, signal = null, reviewInRun = true }) {
   const { slug, epicId } = job;
   const log = (m) => console.log(`[scheduler] ${slug}: mission: ${m}`);
   const git = missionGit({ worktree, projectCwd, carriedPaths });
@@ -11885,6 +11926,8 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
         if (!rounds.length) return launch(n, null);
         const before = lead + (splitNote ? buildSplitRefusedSection(splitNote) : '');
         lead = '';
+        // Never HEAD here: that is the last round's commit.
+        const reviewBase = worktree.forkSha || state.forkSha || null;
         const parts = {
           brief: normalized.value,
           rounds: rounds.map((r) => ({ ...r, round: r.n, scores: r.status === 'scored' ? r.scores : null })),
@@ -11894,13 +11937,13 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
         };
         const sessionId = lastRun?.sessionId ?? state.sessionId;
         if (sessionId) {
-          const run = await launch(n, { missionRound: n, sessionId, prompt: before + buildNextRoundPrompt(parts) });
+          const run = await launch(n, { missionRound: n, sessionId, prompt: before + buildNextRoundPrompt({ ...parts, reviewScope: reviewInRun ? missionReviewScope(reviewBase) : '' }) });
           if (!isLostSession(run, path.join(runDir, `${slug}.log`)) || await isCancelled()) return run;
           log(`session ${sessionId} is gone; round ${n} starts a new one`);
           rotateMissionRoundFiles(runDir, slug, `${n}-lost-session`);
         }
         const notes = missionStore.readNotes({ cwd: projectCwd, epicId, slug });
-        return launch(n, { missionRestart: true, missionRound: n, prompt: before + buildRestartPrompt({ ...parts, notes, craft: loadMissionCraft(normalized.value, projectCwd, log) }) });
+        return launch(n, { missionRestart: true, missionRound: n, reviewBase, prompt: before + buildRestartPrompt({ ...parts, notes, craft: loadMissionCraft(normalized.value, projectCwd, log) }) });
       };
 
       result = await runMissionLoop({
@@ -12462,12 +12505,12 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             s.jobs[idx].dispatchPhaseAt = new Date().toISOString();
           }
         });
-      }, reviewInRun, worktree.ok ? worktree.setup : { ran: false, ok: false, reason: 'in-place', waitedMs: 0, ms: 0, commands: [] }, worktree.ok ? worktree.dir : undefined);
+      }, reviewInRun, worktree.ok ? worktree.setup : { ran: false, ok: false, reason: 'in-place', waitedMs: 0, ms: 0, commands: [] }, worktree.ok ? worktree.dir : undefined, target?.reviewBase || worktree.forkSha || null);
       if (job.mission) {
         const stop = new AbortController();
         missionsInFlight.set(job.slug, stop);
         try {
-          ({ res, land: missionLand, halted: missionHalted, landedAs: missionLandedAs = null, waiting: missionWaiting = false } = await runMissionRounds({ job, runId, runDir, projectCwd: guardCwd, worktree, carriedPaths, launchRun, signal: stop.signal }));
+          ({ res, land: missionLand, halted: missionHalted, landedAs: missionLandedAs = null, waiting: missionWaiting = false } = await runMissionRounds({ job, runId, runDir, projectCwd: guardCwd, worktree, carriedPaths, launchRun, signal: stop.signal, reviewInRun }));
         } finally {
           missionsInFlight.delete(job.slug);
           missionsReset.delete(job.slug);

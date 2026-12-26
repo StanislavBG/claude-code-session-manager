@@ -137,10 +137,11 @@ function scoredText(last, best, qualities, from) {
 }
 
 /**
- * @param {{ brief: any, rounds: any[], best: {total:number, round:number}|null, evidenceDir: string, roundLimit?: number }} a
+ * `reviewScope` = which changes this round's reviews cover; the caller words it.
+ * @param {{ brief: any, rounds: any[], best: {total:number, round:number}|null, evidenceDir: string, roundLimit?: number, reviewScope?: string|null }} a
  * @returns {string}
  */
-function buildNextRoundPrompt({ brief, rounds, best, evidenceDir, roundLimit }) {
+function buildNextRoundPrompt({ brief, rounds, best, evidenceDir, roundLimit, reviewScope }) {
   const b = briefParts(brief);
   const total = roundLimit ?? b.maxRounds;
   const left = Math.max(0, total - (rounds || []).length);
@@ -152,6 +153,7 @@ function buildNextRoundPrompt({ brief, rounds, best, evidenceDir, roundLimit }) 
     `Rounds left: ${left} of ${total}.`,
     `Evidence folder: \`${evidenceDir}\`.`,
     '',
+    ...(reviewScope ? [reviewScope, ''] : []),
     'Make the fixes that move the scores, then commit your work and end with the scheduler\'s verdict line:',
     VERDICT_LINE,
   ].join('\n');

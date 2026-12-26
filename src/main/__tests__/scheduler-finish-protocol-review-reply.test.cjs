@@ -56,3 +56,46 @@ describe('finish protocol: COMMIT step asks for Follow-up trailers', () => {
     });
   }
 });
+
+// Both review skills compare with origin/HEAD unless told otherwise; main is often
+// many commits ahead of it, so a job reviewed (and edited) other jobs' work.
+describe('finish protocol: the review covers only this job\'s own changes', () => {
+  const FORK = 'a1b2c3d4'.repeat(5);
+  const steps = (text) => {
+    const [one, two, three] = ['1. CODE REVIEW', '2. SECURITY REVIEW', '3. VERIFY'].map((m) => text.indexOf(m));
+    return [text.slice(one, two), text.slice(two, three)];
+  };
+  const flat = (s) => s.replace(/\s+/g, ' ');
+
+  it('a known base: both steps name the full commit, and /code-review gets it as its target', () => {
+    const [code, security] = steps(buildFinishProtocol({ reviewBase: FORK })).map(flat);
+    expect(code).toContain(`/code-review medium --fix git diff ${FORK} plus untracked files`);
+    for (const step of [code, security]) expect(step).toContain(`\`git diff ${FORK}\` plus untracked files`);
+  });
+
+  it.each([[FORK], [undefined]])('base %s: no origin or upstream, no edits in code the job did not change', (reviewBase) => {
+    const [code, security] = steps(buildFinishProtocol({ reviewBase })).map(flat);
+    for (const step of [code, security]) expect(step).toMatch(/Do not compare with origin or the upstream branch/);
+    expect(code).toMatch(/Do not edit a file only because the review found something in code this job did not change/);
+    expect(code).toMatch(/Name such a finding in your final report instead/);
+    expect(security).toMatch(/same rule/i);
+  });
+
+  it.each([undefined, null, '', 'not-a-commit', 'abc'])('no usable base (%s): the uncommitted changes, never undefined or null', (reviewBase) => {
+    const text = buildFinishProtocol({ reviewBase });
+    const [code, security] = steps(text).map(flat);
+    expect(code).toContain('/code-review medium --fix git diff HEAD plus untracked files');
+    for (const step of [code, security]) expect(step).toContain('your uncommitted changes: `git diff HEAD` plus untracked files');
+    expect(text).not.toMatch(/undefined|null/);
+    expect(text).toBe(buildFinishProtocol());
+  });
+
+  it('the deferred and report-handler variants do not change with a base', () => {
+    for (const flags of [{ reviewInRun: false }, { reviewInRun: true, isReportHandler: true }, { reviewInRun: false, isReportHandler: true }]) {
+      const text = buildFinishProtocol({ ...flags, reviewBase: FORK });
+      expect(text).toBe(buildFinishProtocol(flags));
+      expect(text).not.toMatch(/origin|upstream|git diff/);
+    }
+    expect(buildFinishProtocol({ reviewInRun: false })).toContain("1. REVIEW — skip it in this run. The plan's trailing validator job reviews code and security once, for the whole plan. Do NOT run /code-review or /security-review here.\n2. VERIFY");
+  });
+});

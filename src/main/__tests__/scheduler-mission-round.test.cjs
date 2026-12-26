@@ -91,9 +91,9 @@ afterEach(() => {
   fs.rmSync(env.runDir, { recursive: true, force: true });
 });
 
-async function run({ mission = BRIEF, target = null } = {}) {
+async function run({ mission = BRIEF, target = null, reviewBase } = {}) {
   const job = { slug: env.slug, cwd: env.main, epicId: EPIC, ...(mission ? { mission } : {}) };
-  const result = await scheduler.executeJob(job, env.runDir, env.main, () => Promise.resolve(), env.launch, target, null, null, null, true, null, env.top);
+  const result = await scheduler.executeJob(job, env.runDir, env.main, () => Promise.resolve(), env.launch, target, null, null, null, true, null, env.top, reviewBase);
   expect(result.exitCode).toBe(0);
   const calls = fs.readFileSync(env.seen, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   return { result, call: calls.at(-1) };
@@ -204,6 +204,18 @@ test('a restart round: a new session with the full first-run prompt, then the re
   expect(call.cwd).toBe(env.launch);
   expect(resultEvents(`${env.slug}.log`)).toBe(1);
   expect(resultEvents(`${env.slug}.round-1.log`)).toBe(1);
+});
+
+test('the review base: the given commit in round 1 and in a restart round, else HEAD at the start', async () => {
+  const start = git(['rev-parse', 'HEAD'], env.top).trim();
+  git(['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'round 1'], env.top);
+  const head = git(['rev-parse', 'HEAD'], env.top).trim();
+  const target = { missionRestart: true, missionRound: 2, prompt: 'go on' };
+  for (const [opts, base] of [[{ reviewBase: start }, start], [{ reviewBase: start, target }, start], [{ mission: null }, head]]) {
+    const { call } = await run(opts);
+    expect(call.prompt).toContain(`/code-review medium --fix git diff ${base} plus untracked files`);
+    if (base === start) expect(call.prompt).not.toContain(head);
+  }
 });
 
 test('rotateMissionRoundFiles: renames both files, skips missing ones, never overwrites a kept round', () => {

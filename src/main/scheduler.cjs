@@ -3785,6 +3785,8 @@ const consecutiveRapidRateLimitsBySlug = new Map();
 let mainWindow = null;
 let resumeTimer = null;
 let pollLoopTimer = null;
+// Set by stop(), cleared by init(): no poll starts or is armed while true.
+let pollLoopStopped = false;
 let rescheduleInterval = null;
 let heartbeatInterval = null;
 let dispatchLoopHandle = null;
@@ -16153,7 +16155,16 @@ function pollRecoveryClearSource(pauseReason, hasCachedReset) {
   return null;
 }
 
+/** Arms the next usage poll, replacing any armed one, so at most one chain runs. */
+function armPollLoop(delayMs) {
+  if (pollLoopTimer) { clearTimeout(pollLoopTimer); pollLoopTimer = null; }
+  if (pollLoopStopped) return;
+  pollLoopTimer = setTimeout(() => { pollLoop().catch(() => {}); }, delayMs);
+  if (pollLoopTimer.unref) pollLoopTimer.unref();
+}
+
 async function pollLoop() {
+  if (pollLoopStopped) return;
   try {
     await reapDeadRunningJobs().catch(() => {});
 
@@ -16361,9 +16372,7 @@ async function pollLoop() {
       await broadcast();
     } catch { /* best-effort — the poll loop must still re-arm below */ }
   } finally {
-    const delay = backoffMs || POLL_INTERVAL_MS;
-    pollLoopTimer = setTimeout(() => { pollLoop().catch(() => {}); }, delay);
-    if (pollLoopTimer.unref) pollLoopTimer.unref();
+    armPollLoop(backoffMs || POLL_INTERVAL_MS);
   }
 }
 
@@ -18055,6 +18064,10 @@ function stopDispatchLoop() {
 function stop() {
   stopDispatchLoop();
   cancelMemoryBackfill();
+  pollLoopStopped = true; // a poll in flight ends without arming the next one
+  if (pollLoopTimer) { clearTimeout(pollLoopTimer); pollLoopTimer = null; }
+  if (rescheduleInterval) { clearInterval(rescheduleInterval); rescheduleInterval = null; }
+  if (heartbeatInterval) { clearInterval(heartbeatInterval); heartbeatInterval = null; }
 }
 
 // Body of the 10-minute maintenance interval (self-heal, escalations, restores).
@@ -18292,6 +18305,7 @@ function startSupervisorAtBoot(sup = supervisor) {
 }
 
 async function init() {
+  pollLoopStopped = false;
   ensureDirs();
   // Held scheduler turns (heldSchedulerTurns.cjs) consult the same auto-dispatch
   // hold tickBody applies — registered before boot reconcile can finish a job.
@@ -18534,10 +18548,8 @@ async function init() {
 
   // Self-rescheduling poll loop with exponential backoff. Replaces the
   // old fixed-interval pollTimer + initialPollTimeout.
-  if (pollLoopTimer) clearTimeout(pollLoopTimer);
   // First tick fires after the standard warmup delay so billing is ready.
-  pollLoopTimer = setTimeout(() => { pollLoop().catch(() => {}); }, USAGE_REFRESH_INTERVAL_MS);
-  if (pollLoopTimer.unref) pollLoopTimer.unref();
+  armPollLoop(USAGE_REFRESH_INTERVAL_MS);
 
   // Supervisor: probe running jobs for wedged poll-loops. Supervisor calls
   // its injected readQueue() synchronously from supervisorTick and applyAction,

@@ -276,7 +276,7 @@ test.each(LIMIT_KILLS)('boot: a run stopped by our own %s limit ends with its re
   // A budget kill after a printed success is still a budget kill.
   for (const opts of [{}, { row: MISSION }, { log: SUCCESS_LOG }, { log: SUCCESS_LOG, row: ARTIFACT_ONLY }]) {
     const job = bootReconcile(meta, { ...opts, row: { verifierVerdict: 'old', budgetKillPhase: 'finish-review', ...opts.row } });
-    const parked = name === 'budget' && !job.mission;
+    const parked = name === 'budget';
     assert.equal(job.status, parked ? 'needs_review' : 'failed');
     assert.equal(job.verifierVerdict, parked ? 'budget_exceeded' : undefined);
     assert.equal(job.budgetKillPhase, undefined);

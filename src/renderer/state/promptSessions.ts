@@ -176,10 +176,10 @@ export interface PromptSession {
      *  (omitted) whenever status moves off `needs_merge_resolution`. */
     conflictReason?: string
     /** Base-tree WIP paths carried into this worktree at creation time
-     *  (gitWorktree.cjs's createWorktree, PRD 1094) — threaded back into
-     *  mergeToMain so integrateEpicBranch can skip a doomed merge attempt
-     *  when the branch's only committed changes are exactly this carried
-     *  WIP. Absent when the base tree was clean when this worktree was
+     *  (gitWorktree.cjs's createWorktree, PRD 1094), so the Changes view
+     *  can leave the owner's unchanged edits out of the Epic's own work.
+     *  mergeToMain receives them too, but integrateEpicBranch ignores
+     *  them. Absent when the base tree was clean when this worktree was
      *  created. */
     carriedPaths?: string[]
   }

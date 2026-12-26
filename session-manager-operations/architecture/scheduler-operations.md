@@ -357,7 +357,7 @@ when the replayed range holds one the replayed tip's tree must equal the tree `g
 writes, or the replay refuses with `branch_has_merges` rather than drop that merge's content.
 
 **In-checkout — `integrateBranch`, when `cwd`'s HEAD is on the base branch.** Callers: the scheduler job first-pass
-integrate (`finalizeJobWorktree` → `integrateJobBranch`), the Epic `markCompleted` merge (`epicWorktreeMerge.cjs` →
+integrate (`finalizeJobWorktree` → `integrateJobBranch`), the Epic merge (`markCompleted` or the `epic.merge` op, `epicWorktreeMerge.cjs` →
 `integrateEpicBranch`), mechanical recovery (§4 rung 1) while HEAD is on the base, and `branchSweep.cjs`'s stranded-branch sweep.
 
 1. `git merge --ff-only` → `fastForward: true`.

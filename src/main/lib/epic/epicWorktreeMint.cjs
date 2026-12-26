@@ -140,11 +140,9 @@ async function mintEpicWorktree(cwd, epicId) {
     return null;
   }
   // carriedPaths (base-tree WIP carried into this worktree — PRD 1094) MUST
-  // survive onto the persisted record: it's the only way integrateEpicBranch
-  // (via epicWorktreeMerge.cjs) can later apply the carried-wip-only skip
-  // instead of attempting a doomed merge against the base tree's still-dirty
-  // paths. Dropping it here silently (as this used to) meant that skip never
-  // fired for Epics, only for scheduler jobs.
+  // survive onto the persisted record: the Changes view (epicChanges.cjs)
+  // needs it to leave the owner's unchanged edits out of the Epic's own work.
+  // The merge does not use it (integrateEpicBranch ignores it).
   return {
     dir: result.dir,
     branch: result.branch,

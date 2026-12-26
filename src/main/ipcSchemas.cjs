@@ -317,9 +317,9 @@ const promptSessionsMergeToMain = z.object({
   branch: z.string().regex(/^sm-epic\/[A-Za-z0-9_-]{1,64}$/),
   dir: z.string().min(1).max(4096),
   // Base-tree WIP paths carried into this worktree at creation time
-  // (gitWorktree.cjs's createWorktree, PRD 1094) — threaded through so
-  // integrateEpicBranch can apply the same carried-wip-only skip the job
-  // path already gets. Absent on a worktree created before this field
+  // (gitWorktree.cjs's createWorktree, PRD 1094). integrateEpicBranch ignores
+  // them on purpose: an Epic that committed exactly the carried WIP lands that
+  // commit, unlike the job path's skip. Absent on a worktree created before this field
   // existed, or one whose base tree was clean at creation.
   // The renderer sends the Epic's full carried diff (`git diff HEAD --name-only`),
   // which is uncapped; 3,306 paths were seen on 2026-10-26. A tight cap rejects

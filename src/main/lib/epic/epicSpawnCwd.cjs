@@ -31,7 +31,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { readActiveIndex } = require('./epicMint.cjs');
-const { EPIC_REVIEW_REF_PREFIX } = require('../git/gitExec.cjs');
+const { EPIC_REVIEW_REF_PREFIX, UNCOMMITTED_REF_PREFIX } = require('../git/gitExec.cjs');
 
 /**
  * True when `dir` is a directory that exists RIGHT NOW.
@@ -90,11 +90,44 @@ function worktreeSpawnDir(worktree, statSync = fs.statSync) {
 }
 
 /**
+ * Is everything in base..head already on HEAD under other commits? `git cherry` answers per commit
+ * but skips merge commits, so a range that holds one is judged by content: merging it into HEAD
+ * must change nothing. A conflict, or a git without `merge-tree --write-tree`, means not landed.
+ */
+function contentLanded(git, base, head) {
+  if (git(['rev-list', '--merges', '--max-count=1', head, `^${base || 'HEAD'}`])) {
+    try {
+      return git(['merge-tree', '--write-tree', 'HEAD', head]) === git(['rev-parse', 'HEAD^{tree}']);
+    } catch { return false; }
+  }
+  return !git(['cherry', 'HEAD', head, ...(base ? [base] : [])]).split('\n').some((l) => l.startsWith('+'));
+}
+
+/**
+ * Put a snapshot's edits into `dir`, a checkout this restore has just made, as unstaged changes. If
+ * they do not apply, the checkout goes back to its branch tip and the log names the ref that still
+ * holds them. Never throws.
+ */
+function applySnapshot({ dir, snapshot }) {
+  const run = (args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore', timeout: 15_000 });
+  try {
+    run(['cherry-pick', '--no-commit', snapshot.sha]);
+    run(['reset', '-q']);
+  } catch {
+    try { run(['reset', '-q', '--hard']); } catch { /* best-effort */ }
+    console.log(`[epicSpawnCwd] uncommitted edits did not apply to the restored worktree (${dir}); they are kept at ${snapshot.ref}`);
+  }
+}
+
+/**
  * Make sure refs/heads/<branch> exists, rebuilding a deleted one from the Epic's newest review pin
  * (gitWorktree.cjs's pinEpicReviewRange leaves one at every merge). The branch starts at the
  * project's HEAD when the pinned work is already there, else at the pinned head so nothing that did
- * not land is lost. An existing branch is never moved. Sync + bounded; never throws.
- * @returns {'exists'|'created'|null} null = no branch: no pin, or git gave no clear answer.
+ * not land is lost. When the pinned head is a snapshot of uncommitted edits, the pinned work is its
+ * parent and the snapshot is handed back for the caller to apply: as a commit on the branch, the
+ * next merge would land it. An existing branch is never moved. Sync + bounded; never throws.
+ * @returns {{ state: 'exists'|'created', snapshot: { sha: string, ref: string }|null }|null}
+ *   null = no branch: no pin, or git gave no clear answer.
  */
 function ensureEpicBranch({ branch, baseCwd }) {
   const git = (args) => execFileSync('git', args, { cwd: baseCwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).trim();
@@ -108,23 +141,27 @@ function ensureEpicBranch({ branch, baseCwd }) {
   let created = false;
   try {
     const ref = `refs/heads/${branch}`;
-    if (ask(['rev-parse', '--verify', '--quiet', ref])) return 'exists';
+    if (ask(['rev-parse', '--verify', '--quiet', ref])) return { state: 'exists', snapshot: null };
     const prefix = `${EPIC_REVIEW_REF_PREFIX}${branch.slice('sm-epic/'.length)}/`;
     const pins = git(['for-each-ref', '--sort=-committerdate', '--format=%(refname) %(objectname)', prefix])
       .split('\n').filter(Boolean).map((l) => l.split(' '));
     const newest = pins.find(([name]) => name.endsWith('/head'));
     if (!newest) return null;
-    const [headRef, head] = newest;
+    const [headRef, pinned] = newest;
     const base = pins.find(([name]) => name === headRef.replace(/head$/, 'base'))?.[1];
-    const landed = ask(['merge-base', '--is-ancestor', head, 'HEAD'])
-      || !git(['cherry', 'HEAD', head, ...(base ? [base] : [])]).split('\n').some((l) => l.startsWith('+'));
+    const snapshotRef = git(['for-each-ref', '--points-at', pinned, '--format=%(refname)', UNCOMMITTED_REF_PREFIX]).split('\n')[0];
+    const snapshot = snapshotRef ? { sha: pinned, ref: snapshotRef } : null;
+    const head = snapshot ? git(['rev-parse', '--verify', `${pinned}^`]) : pinned;
+    const landed = head === base // only uncommitted edits, no commits
+      || ask(['merge-base', '--is-ancestor', head, 'HEAD'])
+      || contentLanded(git, base, head);
     const start = landed ? git(['rev-parse', '--verify', 'HEAD^{commit}']) : (base || head);
     git(['branch', branch, start]);
     created = true;
     // resolveForkSha (gitWorktree.cjs) reads a branch's oldest reflog entry as its fork point, so
     // unlanded work is created at its base and then advanced; else it would look already forked-from.
     if (!landed && start !== head) git(['update-ref', '-m', 'restored from Epic review pin', ref, head, start]);
-    return 'created';
+    return { state: 'created', snapshot };
   } catch {
     if (created) { try { git(['branch', '-D', branch]); } catch { /* best-effort */ } }
     return null;
@@ -148,15 +185,16 @@ function restoreEpicWorktree({ dir, branch, baseCwd }) {
     // A locked admin entry survives prune even when its dir is gone and blocks `worktree add`.
     try { run(['worktree', 'unlock', dir]); } catch { /* not locked / no entry */ }
     run(['worktree', 'prune']); // now the unlocked stale entry goes too
-    const branchState = ensureEpicBranch({ branch, baseCwd });
-    if (!branchState) return false;
+    const ensured = ensureEpicBranch({ branch, baseCwd });
+    if (!ensured) return false;
     try {
       run(['worktree', 'add', dir, branch]);
     } catch {
       // Remove only a branch this call made. (`-D` refuses one a checkout already holds.)
-      if (branchState === 'created') run(['branch', '-D', branch]);
+      if (ensured.state === 'created') run(['branch', '-D', branch]);
       return false;
     }
+    if (ensured.snapshot) applySnapshot({ dir, snapshot: ensured.snapshot });
     require('../claude/claudeJsonApproval.cjs').copyExternalIncludeApprovalSync({ fromPath: baseCwd, toPath: dir });
     try { run(['worktree', 'lock', '--reason', 'Session Manager Epic is live; Session Manager unlocks it on merge/teardown', dir]); } catch { /* best-effort */ }
     return isUsableDir(dir, fs.statSync);

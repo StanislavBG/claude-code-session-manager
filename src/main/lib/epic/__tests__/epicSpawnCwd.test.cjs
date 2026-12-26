@@ -445,6 +445,119 @@ test('worktree add fails: the branch this call created is removed, an existing o
   expect(branchSha()).toBe(base);
 }));
 
+// ─── pinned head is a snapshot of uncommitted work, or the range holds a merge commit ───
+
+/** Pins base..head for Epic p1, the way pinEpicReviewRange does. */
+function pinRange(git, base, head) {
+  git(['update-ref', `refs/sm-epic-review/p1/${head}/base`, base]);
+  git(['update-ref', `refs/sm-epic-review/p1/${head}/head`, head]);
+}
+
+/** A snapshot commit on `parent` (tracked edit of init.txt + new.txt), pinned as snapshotUncommittedWork leaves it. */
+function pinSnapshot({ git, repo, base, fsx }, parent) {
+  git(['checkout', '-q', '--detach', parent]);
+  fsx.writeFileSync(`${repo}/init.txt`, 'edited\n');
+  fsx.writeFileSync(`${repo}/new.txt`, 'new\n');
+  git(['add', 'init.txt', 'new.txt']);
+  git(['commit', '-q', '-m', 'sm: uncommitted work left in p1 worktree']);
+  const sha = git(['rev-parse', 'HEAD']);
+  const ref = `refs/sm-uncommitted/p1/${sha}`;
+  git(['update-ref', ref, sha]);
+  pinRange(git, base, sha);
+  git(['checkout', '-q', 'main']);
+  return { sha, ref };
+}
+
+/** Untrimmed porcelain lines: ' M' = unstaged edit, '??' = untracked. */
+const statusOf = (dir) => require('node:child_process')
+  .execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' }).split('\n').filter(Boolean);
+
+test('snapshot on landed work: branch at the project HEAD, edits come back uncommitted and unstaged', () => withPinRepo((r) => {
+  const { git, commit, pin, dir, branchSha, restore, fsx } = r;
+  const work = pin('work.txt', '2026-01-01T00:00:00Z');
+  pinSnapshot(r, work);
+  commit('other.txt');
+  git(['cherry-pick', work]);
+  const projectHead = git(['rev-parse', 'HEAD']);
+  expect(restore()).toBe(true);
+  expect(branchSha()).toBe(projectHead);
+  expect(statusOf(dir)).toEqual([' M init.txt', '?? new.txt']);
+  expect(fsx.readFileSync(`${dir}/init.txt`, 'utf8')).toBe('edited\n');
+  expect(fsx.readFileSync(`${dir}/new.txt`, 'utf8')).toBe('new\n');
+}));
+
+test('snapshot with no committed work: branch at the project HEAD, edits uncommitted', () => withPinRepo((r) => {
+  pinSnapshot(r, r.base);
+  const projectHead = r.commit('other.txt');
+  expect(r.restore()).toBe(true);
+  expect(r.branchSha()).toBe(projectHead);
+  expect(statusOf(r.dir)).toEqual([' M init.txt', '?? new.txt']);
+}));
+
+test('snapshot on unlanded work: branch at the snapshot\'s parent, edits uncommitted', () => withPinRepo((r) => {
+  const work = r.pin('work.txt', '2026-01-01T00:00:00Z');
+  pinSnapshot(r, work);
+  r.commit('other.txt');
+  expect(r.restore()).toBe(true);
+  expect(r.branchSha()).toBe(work);
+  expect(statusOf(r.dir)).toEqual([' M init.txt', '?? new.txt']);
+  expect(r.git(['reflog', 'show', '--format=%H', 'refs/heads/sm-epic/p1', '--']).split('\n').pop()).toBe(r.base);
+}));
+
+test('snapshot that conflicts with HEAD: clean checkout, still true, and the log names the ref', () => withPinRepo((r) => {
+  const { ref } = pinSnapshot(r, r.base);
+  r.fsx.writeFileSync(`${r.repo}/init.txt`, 'main moved on\n');
+  r.git(['commit', '-q', '-am', 'moved']);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    expect(r.restore()).toBe(true);
+    expect(log.mock.calls.filter(([l]) => l.includes(ref))).toHaveLength(1);
+  } finally { log.mockRestore(); }
+  expect(r.branchSha()).toBe(r.git(['rev-parse', 'main']));
+  expect(statusOf(r.dir)).toEqual([]);
+  expect(r.fsx.readFileSync(`${r.dir}/init.txt`, 'utf8')).toBe('main moved on\n');
+}));
+
+test('snapshot is not applied when the branch still existed', () => withPinRepo((r) => {
+  pinSnapshot(r, r.base);
+  r.git(['branch', 'sm-epic/p1', r.base]);
+  expect(r.restore()).toBe(true);
+  expect(statusOf(r.dir)).toEqual([]);
+}));
+
+/** Epic work + a merge of main's side commit, whose merge commit alone adds merge-only.txt. */
+function pinMerge({ git, repo, base, commit, fsx }) {
+  const side = commit('side.txt');
+  git(['checkout', '-q', '--detach', base]);
+  const work = commit('work.txt');
+  git(['merge', '-q', '--no-ff', '--no-commit', side]);
+  fsx.writeFileSync(`${repo}/merge-only.txt`, 'only here\n');
+  git(['add', 'merge-only.txt']);
+  git(['commit', '-q', '-m', 'merge']);
+  const head = git(['rev-parse', 'HEAD']);
+  pinRange(git, base, head);
+  git(['checkout', '-q', 'main']);
+  git(['cherry-pick', work]);
+  return head;
+}
+
+test('merge commit whose own content never landed: branch at the pinned head', () => withPinRepo((r) => {
+  const head = pinMerge(r);
+  expect(r.restore()).toBe(true);
+  expect(r.branchSha()).toBe(head);
+  expect(r.fsx.existsSync(`${r.dir}/merge-only.txt`)).toBe(true);
+}));
+
+test('merge commit whose content is all on HEAD: branch at the project HEAD', () => withPinRepo((r) => {
+  pinMerge(r);
+  r.fsx.writeFileSync(`${r.repo}/merge-only.txt`, 'only here\n');
+  r.git(['add', 'merge-only.txt']);
+  r.git(['commit', '-q', '-m', 'landed by hand']);
+  const projectHead = r.commit('later.txt');
+  expect(r.restore()).toBe(true);
+  expect(r.branchSha()).toBe(projectHead);
+}));
+
 // ─── project in a subfolder of its repo: launch in <dir>/<subdir> ───
 
 const WT_DIR = '/tmp/session-manager-epic-worktrees/deadbeef/epic-1';

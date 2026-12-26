@@ -292,6 +292,27 @@ test('session_unreachable: branch deleted => says so and recreates the branch fi
   expect(seen[0]).toEqual([PROJECT, 'sm-epic/e1']);
 });
 
+test('active Epic, dir gone and branch deleted by a mid-session merge, review pin left => ok, resume in the recorded worktree', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'plan-pin-')));
+  try {
+    const proj = path.join(root, 'proj');
+    const dir = path.join(root, 'session-manager-epic-worktrees', 'e1');
+    fs.mkdirSync(proj);
+    const git = (args) => require('node:child_process').execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=T', ...args], { cwd: proj, encoding: 'utf8' }).trim();
+    git(['init', '-q']);
+    git(['commit', '-q', '--allow-empty', '-m', 'init']);
+    const base = git(['rev-parse', 'HEAD']);
+    git(['commit', '-q', '--allow-empty', '-m', 'work']);
+    const head = git(['rev-parse', 'HEAD']);
+    git(['update-ref', `refs/sm-epic-review/e1/${head}/base`, base]);
+    git(['update-ref', `refs/sm-epic-review/e1/${head}/head`, head]);
+    transcriptUnder(dir);
+    const sessions = epic({ worktree: { dir, branch: 'sm-epic/e1', baseCwd: proj, status: 'active' } });
+    const plan = planEpicSpawn({ cwd: proj, claudeSessionId: SID, deps: { homeDir: home, readActiveIndex: () => ({ sessions }) } });
+    expect(plan).toMatchObject({ ok: true, useResume: true, execCwd: dir });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 // ─── project in a subfolder of its repo ───
 
 function withSubWorktree(fn) {

@@ -341,6 +341,110 @@ test('restoreEpicWorktree re-attaches a locked worktree whose dir was rm -rf\'d,
   }
 });
 
+// ─── branch deleted too: rebuilt from the refs/sm-epic-review/ pin a merge leaves ───
+
+function withPinRepo(fn) {
+  const { restoreEpicWorktree } = require('../epicSpawnCwd.cjs');
+  const fsx = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { execFileSync } = require('node:child_process');
+  const tmp = fsx.realpathSync(fsx.mkdtempSync(path.join(os.tmpdir(), 'sm-restore-pin-')));
+  try {
+    const repo = path.join(tmp, 'repo');
+    fsx.mkdirSync(repo);
+    const git = (args, env = {}) => execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=T', ...args], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ...env } }).trim();
+    const commit = (file, date) => {
+      fsx.writeFileSync(path.join(repo, file), `${file}\n`);
+      git(['add', file]);
+      git(['commit', '-q', '-m', file], date ? { GIT_COMMITTER_DATE: date } : {});
+      return git(['rev-parse', 'HEAD']);
+    };
+    git(['init', '-q', '-b', 'main']);
+    const base = commit('init.txt');
+    /** One commit on a throwaway detached HEAD, pinned the way pinEpicReviewRange does. */
+    const pin = (file, date) => {
+      git(['checkout', '-q', '--detach', base]);
+      const head = commit(file, date);
+      git(['update-ref', `refs/sm-epic-review/p1/${head}/base`, base]);
+      git(['update-ref', `refs/sm-epic-review/p1/${head}/head`, head]);
+      git(['checkout', '-q', 'main']);
+      return head;
+    };
+    const dir = path.join(tmp, 'session-manager-epic-worktrees', 'p1');
+    const branchSha = () => { try { return git(['rev-parse', '--verify', '--quiet', 'refs/heads/sm-epic/p1']); } catch { return null; } };
+    fn({ repo, git, commit, pin, dir, base, branchSha, fsx, restore: () => restoreEpicWorktree({ dir, branch: 'sm-epic/p1', baseCwd: repo }) });
+  } finally {
+    fsx.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test('branch missing, pin landed by replay: branch is rebuilt at the project HEAD, checked out and locked', () => withPinRepo(({ git, commit, pin, dir, branchSha, restore }) => {
+  const head = pin('work.txt');
+  commit('other.txt');
+  git(['cherry-pick', head]);
+  const projectHead = git(['rev-parse', 'HEAD']);
+  expect(projectHead).not.toBe(head);
+  expect(restore()).toBe(true);
+  expect(branchSha()).toBe(projectHead);
+  const block = git(['worktree', 'list', '--porcelain']).split('\n\n').find((b) => b.includes(`worktree ${dir}`));
+  expect(block).toContain('branch refs/heads/sm-epic/p1');
+  expect(block).toMatch(/^locked/m);
+}));
+
+test('branch missing, pin already an ancestor of HEAD: branch is rebuilt at the project HEAD', () => withPinRepo(({ git, commit, pin, branchSha, restore }) => {
+  git(['merge', '-q', '--ff-only', pin('work.txt')]);
+  const projectHead = commit('later.txt');
+  expect(restore()).toBe(true);
+  expect(branchSha()).toBe(projectHead);
+}));
+
+test('branch missing, pin not landed: branch is rebuilt at the pinned head', () => withPinRepo(({ git, base, commit, pin, dir, branchSha, restore, fsx }) => {
+  const head = pin('work.txt');
+  commit('other.txt');
+  expect(restore()).toBe(true);
+  expect(branchSha()).toBe(head);
+  expect(fsx.existsSync(`${dir}/work.txt`)).toBe(true);
+  // The oldest reflog entry is what gitWorktree.cjs's resolveForkSha takes as the fork point.
+  expect(git(['reflog', 'show', '--format=%H', 'refs/heads/sm-epic/p1', '--']).split('\n').pop()).toBe(base);
+}));
+
+test('branch missing, two pins: the newest by commit date is used', () => {
+  // Both creation orders, so neither ref-name nor creation order can pass by luck.
+  const dates = ['2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z'];
+  for (const order of [dates, [...dates].reverse()]) {
+    withPinRepo(({ pin, branchSha, restore }) => {
+      const heads = order.map((d, i) => pin(`work${i}.txt`, d));
+      expect(restore()).toBe(true);
+      expect(branchSha()).toBe(heads[order.indexOf(dates[1])]);
+    });
+  }
+});
+
+test('branch missing, no pin for this Epic: false, and no branch is created', () => withPinRepo(({ git, base, branchSha, restore }) => {
+  git(['update-ref', `refs/sm-epic-review/p10/${base}/head`, base]); // another Epic's pin
+  expect(restore()).toBe(false);
+  expect(branchSha()).toBe(null);
+}));
+
+test('an existing branch is re-attached where it is, even with a pin', () => withPinRepo(({ git, pin, base, branchSha, restore }) => {
+  pin('work.txt');
+  git(['branch', 'sm-epic/p1', base]);
+  expect(restore()).toBe(true);
+  expect(branchSha()).toBe(base);
+}));
+
+test('worktree add fails: the branch this call created is removed, an existing one is kept', () => withPinRepo(({ git, pin, dir, base, branchSha, restore, fsx }) => {
+  pin('work.txt');
+  fsx.mkdirSync(dir, { recursive: true });
+  fsx.writeFileSync(`${dir}/in-the-way`, 'x'); // non-empty target → `worktree add` refuses
+  expect(restore()).toBe(false);
+  expect(branchSha()).toBe(null);
+  git(['branch', 'sm-epic/p1', base]);
+  expect(restore()).toBe(false);
+  expect(branchSha()).toBe(base);
+}));
+
 // ─── project in a subfolder of its repo: launch in <dir>/<subdir> ───
 
 const WT_DIR = '/tmp/session-manager-epic-worktrees/deadbeef/epic-1';

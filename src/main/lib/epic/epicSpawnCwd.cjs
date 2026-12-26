@@ -31,6 +31,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { readActiveIndex } = require('./epicMint.cjs');
+const { EPIC_REVIEW_REF_PREFIX } = require('../git/gitExec.cjs');
 
 /**
  * True when `dir` is a directory that exists RIGHT NOW.
@@ -89,7 +90,50 @@ function worktreeSpawnDir(worktree, statSync = fs.statSync) {
 }
 
 /**
- * Re-attach `branch` at `dir` (`git worktree add`). Sync + bounded; never throws. `dir` comes from
+ * Make sure refs/heads/<branch> exists, rebuilding a deleted one from the Epic's newest review pin
+ * (gitWorktree.cjs's pinEpicReviewRange leaves one at every merge). The branch starts at the
+ * project's HEAD when the pinned work is already there, else at the pinned head so nothing that did
+ * not land is lost. An existing branch is never moved. Sync + bounded; never throws.
+ * @returns {'exists'|'created'|null} null = no branch: no pin, or git gave no clear answer.
+ */
+function ensureEpicBranch({ branch, baseCwd }) {
+  const git = (args) => execFileSync('git', args, { cwd: baseCwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).trim();
+  /** Exit 0 → true, exit 1 → false; anything else (timeout, no repo, bad object) throws. */
+  const ask = (args) => {
+    try { git(args); return true; } catch (e) {
+      if (/** @type {any} */ (e)?.status === 1) return false;
+      throw e;
+    }
+  };
+  let created = false;
+  try {
+    const ref = `refs/heads/${branch}`;
+    if (ask(['rev-parse', '--verify', '--quiet', ref])) return 'exists';
+    const prefix = `${EPIC_REVIEW_REF_PREFIX}${branch.slice('sm-epic/'.length)}/`;
+    const pins = git(['for-each-ref', '--sort=-committerdate', '--format=%(refname) %(objectname)', prefix])
+      .split('\n').filter(Boolean).map((l) => l.split(' '));
+    const newest = pins.find(([name]) => name.endsWith('/head'));
+    if (!newest) return null;
+    const [headRef, head] = newest;
+    const base = pins.find(([name]) => name === headRef.replace(/head$/, 'base'))?.[1];
+    const landed = ask(['merge-base', '--is-ancestor', head, 'HEAD'])
+      || !git(['cherry', 'HEAD', head, ...(base ? [base] : [])]).split('\n').some((l) => l.startsWith('+'));
+    const start = landed ? git(['rev-parse', '--verify', 'HEAD^{commit}']) : (base || head);
+    git(['branch', branch, start]);
+    created = true;
+    // resolveForkSha (gitWorktree.cjs) reads a branch's oldest reflog entry as its fork point, so
+    // unlanded work is created at its base and then advanced; else it would look already forked-from.
+    if (!landed && start !== head) git(['update-ref', '-m', 'restored from Epic review pin', ref, head, start]);
+    return 'created';
+  } catch {
+    if (created) { try { git(['branch', '-D', branch]); } catch { /* best-effort */ } }
+    return null;
+  }
+}
+
+/**
+ * Re-attach `branch` at `dir` (`git worktree add`), rebuilding the branch first when it was deleted
+ * (ensureEpicBranch). Sync + bounded; never throws. `dir` comes from
  * a git-tracked file, so it is only honoured when it sits in a `session-manager-epic-worktrees`
  * segment and the branch is an `sm-epic/` one — nothing else may be materialised from that record.
  * @returns {boolean} true when `dir` now exists as a checkout.
@@ -104,7 +148,15 @@ function restoreEpicWorktree({ dir, branch, baseCwd }) {
     // A locked admin entry survives prune even when its dir is gone and blocks `worktree add`.
     try { run(['worktree', 'unlock', dir]); } catch { /* not locked / no entry */ }
     run(['worktree', 'prune']); // now the unlocked stale entry goes too
-    run(['worktree', 'add', dir, branch]);
+    const branchState = ensureEpicBranch({ branch, baseCwd });
+    if (!branchState) return false;
+    try {
+      run(['worktree', 'add', dir, branch]);
+    } catch {
+      // Remove only a branch this call made. (`-D` refuses one a checkout already holds.)
+      if (branchState === 'created') run(['branch', '-D', branch]);
+      return false;
+    }
     require('../claude/claudeJsonApproval.cjs').copyExternalIncludeApprovalSync({ fromPath: baseCwd, toPath: dir });
     try { run(['worktree', 'lock', '--reason', 'Session Manager Epic is live; Session Manager unlocks it on merge/teardown', dir]); } catch { /* best-effort */ }
     return isUsableDir(dir, fs.statSync);
@@ -130,10 +182,10 @@ function resolveEpicSpawnCwd({ cwd, claudeSessionId, deps = {} } = {}) {
         const dir = session.worktree?.dir;
         if (!dir) return cwd;
         if (!isUsableDir(dir, statSync)) {
-          // The checkout is gone. A merged/disabled Epic's branch was deleted with it
-          // (epicWorktreeMerge.cjs cleans up with keepBranch:false), so re-attaching can
-          // never succeed — skip the two git subprocesses. Otherwise (spawn side only)
-          // re-attach the Epic's branch at the SAME recorded path so the transcript
+          // The checkout is gone. A merged/disabled Epic's checkout was removed on purpose
+          // (epicWorktreeMerge.cjs cleans up with keepBranch:false), so it is not brought
+          // back. Otherwise (spawn side only) re-attach the Epic's branch — rebuilt from
+          // its review pin if it was deleted — at the SAME recorded path so the transcript
           // encoding is unchanged. Read-side callers (no `restore`) never mutate git state.
           const st = session.worktree?.status;
           const restorable = st !== 'merged' && st !== 'disabled';

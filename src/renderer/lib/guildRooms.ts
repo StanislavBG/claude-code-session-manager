@@ -25,7 +25,11 @@ export interface GuildRoomsInput {
 
 const norm = (cwd: string): string => cwd.replace(/\/+$/, '') || cwd
 
-function holderCwd(owner: string, input: GuildRoomsInput): string | null {
+/** True when both folders are the same room (a trailing slash does not count). */
+export const sameProjectCwd = (a: string, b: string): boolean => norm(a) === norm(b)
+
+/** Project folder of a job (`scheduler:`) or chat (`chat:`) owner; null when it is not known. */
+export function holderCwd(owner: string, input: Pick<GuildRoomsInput, 'jobs' | 'epics'>): string | null {
   if (owner.startsWith('scheduler:')) {
     const slug = owner.slice('scheduler:'.length)
     return input.jobs.find((j) => j.slug === slug)?.cwd ?? null

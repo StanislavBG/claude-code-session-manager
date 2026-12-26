@@ -10,7 +10,6 @@
  */
 
 import { memo, useMemo, useEffect, useState, type ReactNode } from 'react'
-import { flushSync } from 'react-dom'
 import type { NavKey } from '../../lib/navKey'
 import { useScheduleState } from '../../state/scheduleState'
 import { usePromptSessions } from '../../state/promptSessions'
@@ -21,10 +20,9 @@ import { useOutsideNeedsYou } from '../../lib/useOutsideNeedsYou'
 import { usePanelFocus } from '../../lib/panelFocus'
 import { useDashboardRefresh } from '../../lib/useDashboardRefresh'
 import { useChatPanelStore } from '../../state/chatPanel'
-import { openProjectTab } from '../../lib/homeOpenProject'
-import { setPendingPromptSessionId } from '../../lib/promptSessionDeepLink'
+import { openProjectSession, openProjectTab } from '../../lib/homeOpenProject'
 import { useSessionSlots } from '../../lib/useSessionSlots'
-import { guildRooms } from '../../lib/guildRooms'
+import { guildRooms, holderCwd } from '../../lib/guildRooms'
 import { useSessions, groupTabsByCwd } from '../../state/sessions'
 import { useLayout } from '../../state/layout'
 import { useLive, type LiveTab } from '../../state/live'
@@ -114,13 +112,18 @@ function HomeComponent({ onNavigate, onNewSession }: HomeProps) {
   }, [focused, subKey])
 
   const openAgent = (a: BoardAgent) => {
+    const cwd = holderCwd(a.owner, {
+      jobs: useScheduleState.getState().snapshot?.jobs ?? EMPTY_JOBS,
+      epics: usePromptSessions.getState().sessions,
+    })
     if (a.owner.startsWith('chat:')) {
-      setPendingPromptSessionId(a.owner.slice('chat:'.length))
+      openProjectSession(a.owner.slice('chat:'.length), cwd)
       onNavigate?.('terminal')
     } else if (a.owner.startsWith('live:')) {
       useSessions.getState().setActive(a.owner.slice('live:'.length))
       onNavigate?.('terminal')
     } else {
+      if (cwd) openProjectTab(cwd)
       onNavigate?.('scheduler')
     }
   }
@@ -479,14 +482,7 @@ export function NeedsYouSection({
 
   const openChat = (row: NeedsYouRow) => {
     if (!row.epicId) return
-    const { cwd } = row
-    if (cwd) {
-      const { tabs, addTab, setActive } = useSessions.getState()
-      // Flushed: the previous project's workspace stays mounted behind Home and would
-      // otherwise take the deep link below and select this session under its own folder.
-      flushSync(() => openProjectTab(cwd, tabs, addTab, setActive))
-    }
-    setPendingPromptSessionId(row.epicId)
+    openProjectSession(row.epicId, row.cwd)
     onNavigate?.('terminal')
   }
 

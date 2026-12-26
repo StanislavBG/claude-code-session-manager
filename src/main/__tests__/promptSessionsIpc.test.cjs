@@ -124,9 +124,30 @@ describe('promptSessionsIpc read tier', () => {
       expect(rename).toHaveBeenCalledTimes(1);
     });
 
-    it('is what the registered channel answers with', () => {
-      const src = fs.readFileSync(path.join(__dirname, '..', 'promptSessionsIpc.cjs'), 'utf8');
-      expect(src).toMatch(/'promptSessions:load-active-index', v\([^\n]*loadActiveIndexRenamed\(cwd\)/);
+    it('is what the registered channel answers with', async () => {
+      const handlers = new Map();
+      const electronPath = require.resolve('electron');
+      const realElectron = require.cache[electronPath];
+      require.cache[electronPath] = { id: electronPath, filename: electronPath, loaded: true, exports: { ipcMain: { handle: (c, fn) => handlers.set(c, fn) } } };
+      const knownCwds = vi.spyOn(require('../lib/activeSessions.cjs'), 'allProjectCwds').mockReturnValue([root]);
+      const rename = vi.spyOn(require('../lib/epic/epicAgentRefresh.cjs'), 'renameRetiredAgents').mockImplementation(async () => {
+        seed({ agentType: 'sm' });
+        return { ok: true, renamed: ['w'] };
+      });
+      ipc.__resetRegisteredRootsCacheForTests();
+      try {
+        seed();
+        ipc.registerPromptSessionsReadHandlers();
+        const answer = await handlers.get('promptSessions:load-active-index')({}, { cwd: root });
+        expect(rename).toHaveBeenCalledWith(root);
+        expect(answer.data.sessions.w.agentType).toBe('sm');
+      } finally {
+        rename.mockRestore();
+        knownCwds.mockRestore();
+        ipc.__resetRegisteredRootsCacheForTests();
+        if (realElectron) require.cache[electronPath] = realElectron;
+        else delete require.cache[electronPath];
+      }
     });
   });
 });

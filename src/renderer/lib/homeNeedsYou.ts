@@ -78,6 +78,8 @@ export interface NeedsYouRow {
   detail: string
   meta: string
   project: string | null
+  /** Full project folder for 'proposed-epic' / 'needs-input' rows — Open session activates its tab. */
+  cwd?: string
   /** Epic id for 'proposed-epic' / 'needs-input' rows (drives Approve/Open actions). */
   epicId: string | null
   /** Job slug for 'job-failed' / 'job-quarantined' rows (drives Retry / Adopt). */
@@ -166,6 +168,7 @@ export function buildNeedsYouRows(
       detail: s.goalText,
       meta: s.tag ? `tag: ${s.tag}` : 'Filed for you to decide on. Nothing has run.',
       project: projectNameFromCwd(s.cwd),
+      cwd: s.cwd,
       epicId: id,
       jobSlug: null,
     })
@@ -182,6 +185,7 @@ export function buildNeedsYouRows(
       detail: last.text,
       meta: 'Stopped mid-run, waiting on your reply.',
       project: projectNameFromCwd(last.cwd),
+      cwd: last.cwd,
       epicId,
       jobSlug: null,
     })

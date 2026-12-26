@@ -1,5 +1,5 @@
 // Activate-or-open the SessionTab for a known project cwd. Its one caller is
-// Home's ProjectsCard row click (Home.tsx); it owns the "does a tab for this
+// Home's Needs you "Open session" click (Home.tsx); it owns the "does a tab for this
 // cwd already exist?" join against useSessions.
 import type { useSessions } from '../state/sessions'
 

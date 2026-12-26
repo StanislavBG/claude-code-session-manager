@@ -220,6 +220,27 @@ describe.skipIf(!cloneReady)('coverage on the real v0.3.0 clone', () => {
     expect(session).toContain('ConfirmPolicy::Stdio =>');
   });
 
+  test('0013-supervised-stop accepts Session Manager as the stop of a supervised run', () => {
+    expect(Object.keys(RULES.PATCHES).at(-1)).toBe('0013-supervised-stop.patch');
+    const out = path.join(tmp, 'real-supervised-stop');
+    const r = runScript(['--out', out, CLONE, 'v0.3.0']);
+    expect(r.code, r.out).toBe(0);
+    const relay = fs.readFileSync(path.join(out, 'clients/core/src/sm_confirm.rs'), 'utf8');
+    expect(relay).toContain('pub fn supervisor_gone() -> bool');
+    expect(relay).toContain('ended.store(true, Ordering::SeqCst);');
+    const monitor = fs.readFileSync(path.join(out, 'clients/linux/src/monitor.rs'), 'utf8');
+    expect(monitor).toContain('pub fn supervised_by(mut self, gone: fn() -> bool) -> ChannelMonitor');
+    const lib = fs.readFileSync(path.join(out, 'clients/linux/src/lib.rs'), 'utf8');
+    expect(lib).toContain('None if supervisor.is_some() || mode.posts_nothing() => ChannelMonitor::idle()');
+    // Only a supervised run starts the stdin reader, and before the backends.
+    const run = lib.slice(lib.indexOf('pub fn run_real('), lib.indexOf('pub fn user_monitor('));
+    expect(run).toMatch(/if a\.supervised \{\s*sm_confirm::stdin_lines\(\);\s*Some\(sm_confirm::supervisor_gone\)/);
+    expect(run.indexOf('stdin_lines()')).toBeLessThan(run.indexOf('real_backends('));
+    expect(lib.match(/stdin_lines\(\)/g)).toHaveLength(1);
+    // Unsupervised runs are still refused with the same words.
+    expect(lib).toContain('mode needs a way to stop the agent (Esc twice on X11, a bound stop shortcut on Wayland), and none is available');
+  });
+
   test('0009-uinput-drive-input falls back to ScreenCast + /dev/uinput without RemoteDesktop', () => {
     const out = path.join(tmp, 'real-uinput');
     const r = runScript(['--out', out, CLONE, 'v0.3.0']);

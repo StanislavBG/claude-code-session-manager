@@ -1,7 +1,7 @@
 {
   "portal-dialog-unanswered": "The screen-share dialog was not answered, so desktop control did not start. Choose a screen in the dialog and ask again.",
   "_unknown": "Desktop control could not finish that. Try again.",
-  "not-installed": "Desktop control is not installed yet. Press Install first.",
+  "not-installed": "Desktop control is not installed yet. Open App Settings > Voice, then press Install.",
   "mac-embedded-kernel-pending": "Desktop control on Mac is not available yet: it is being rebuilt to run inside Session Manager. This is not a setting you can change.",
   "mac-intel-unsupported": "Desktop control needs a Mac with Apple Silicon (M1 or later). It is not available on Intel Macs.",
   "mac-os-too-old": "Desktop control needs macOS 14 or later. Update macOS and try again.",

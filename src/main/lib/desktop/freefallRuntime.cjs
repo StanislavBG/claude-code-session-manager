@@ -618,7 +618,7 @@ function createFreefallRuntime(opts = {}) {
             if (pw) { reason = 'capture-backend-missing'; detail = pw[0].trim().slice(0, 200); }
             else if (fmt) { reason = 'capture-format-unsupported'; detail = fmt[0].trim().slice(0, 200); }
             else if (rd) { reason = 'remote-input-unavailable'; detail = rd[0].trim().slice(0, 200); }
-            else detail = (lastLine(err) || lastLine(out)).slice(0, 200);
+            else detail = (lastLine(err) || lastLine(out)).slice(0, 400);
             logExit(code, reason, detail);
             if (reason === 'kernel-failed') return resolve(withMessage({ ok: false, outcome: 'error', reason, detail, output: capTail(err) }));
             return resolve(withMessage({ ok: false, outcome: 'error', reason, detail }));

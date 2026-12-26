@@ -542,10 +542,10 @@ test('onConfirmAbandon: owner answer and timer expiry never call it', async () =
   test('generic failure: kernel-failed with suffix, capped, home as ~, empty gives none', async () => {
     const g = (await run('', 'segfault in thing\n')).r;
     expect(g.message).toBe('The desktop control kernel stopped with an error: segfault in thing.');
-    const long = (await run('', 'y'.repeat(300))).r;
-    expect(long.detail).toHaveLength(200);
+    const long = (await run('', 'y'.repeat(500))).r;
+    expect(long.detail).toHaveLength(400);
     const suffix = long.message.slice('The desktop control kernel stopped with an error: '.length, -1);
-    expect(suffix.length).toBeLessThanOrEqual(120);
+    expect(suffix.length).toBeLessThanOrEqual(240);
     const home = require('os').homedir();
     const hp = (await run('', `cannot open ${home}/x/y\n`)).r;
     expect(hp.message).toBe('The desktop control kernel stopped with an error: cannot open ~/x/y.');

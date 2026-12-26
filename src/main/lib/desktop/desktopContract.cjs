@@ -92,13 +92,14 @@ const UNKNOWN_TEXT = require('./desktopRefusals.json')._unknown;
 function refusalText(code, detail) {
   const known = typeof code === 'string' && Object.prototype.hasOwnProperty.call(REFUSAL_TEXT, code);
   if (!known) return UNKNOWN_TEXT;
-  // kernel-failed speaks the kernel's last line: home -> '~', one line, <=120 chars.
+  // kernel-failed speaks the kernel's last line: home -> '~', one line, <=240 chars, a cut marked with '…'.
   if (code === 'kernel-failed' && typeof detail === 'string') {
     const home = require('os').homedir();
     let d = detail;
     if (home) d = d.split(home).join('~');
-    d = d.replace(/\s+/g, ' ').trim().slice(0, 120).trim();
-    if (d) return `${REFUSAL_TEXT[code].replace(/\.$/, '')}: ${d}.`;
+    d = d.replace(/\s+/g, ' ').trim();
+    if (d.length > 240) d = `${d.slice(0, 239).trim()}…`;
+    if (d) return `${REFUSAL_TEXT[code].replace(/\.$/, '')}: ${d}${/[.…]$/.test(d) ? '' : '.'}`;
   }
   return REFUSAL_TEXT[code];
 }

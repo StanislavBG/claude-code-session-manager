@@ -131,7 +131,10 @@ test('refusalText kernel-failed detail suffix; remote-input-unavailable plain', 
   expect(refusalText('kernel-failed', ' \n ')).toBe(`${base}.`);
   expect(refusalText('kernel-failed')).toBe(`${base}.`);
   const long = refusalText('kernel-failed', 'z'.repeat(300));
-  expect(long.slice(base.length + 2, -1).length).toBeLessThanOrEqual(120);
+  expect(long.slice(base.length + 2).length).toBeLessThanOrEqual(240);
+  expect(long.endsWith("…")).toBe(true);
+  const real = "error: drive mode needs a way to stop the agent (Esc twice on X11, a bound stop shortcut on Wayland), and none is available";
+  expect(refusalText("kernel-failed", real)).toBe(`${base}: ${real}.`);
   const home = require('os').homedir();
   expect(refusalText('kernel-failed', `bad ${home}/f`)).toBe(`${base}: bad ~/f.`);
   const plain = refusalText('remote-input-unavailable');

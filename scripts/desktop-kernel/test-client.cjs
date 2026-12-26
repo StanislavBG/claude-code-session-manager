@@ -2,7 +2,7 @@
 'use strict';
 /**
  * test-client.cjs — apply every patch for <tag> (default v0.3.0) into a temp
- * copy and run the client-core lib tests there (offline, locked).
+ * copy and run the client-core and Linux client lib tests there (offline, locked).
  * Usage: node scripts/desktop-kernel/test-client.cjs [<tag>]
  * Exits with cargo's exit code (apply-patches' code if applying fails).
  * --lib only: the session_fake integration test is red at base (rename patches).
@@ -36,7 +36,7 @@ function main(argv) {
       return typeof e.status === 'number' ? e.status : 1;
     }
     try {
-      execFileSync(cargo, ['test', '--offline', '--locked', '-p', 'freefall-client-core', '--lib'], {
+      execFileSync(cargo, ['test', '--offline', '--locked', '-p', 'freefall-client-core', '-p', 'freefall-linux', '--lib'], {
         cwd: path.join(out, 'clients'),
         stdio: 'inherit',
       });

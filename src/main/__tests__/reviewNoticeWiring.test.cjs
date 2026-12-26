@@ -584,6 +584,84 @@ test('the later 24 hour skip sends its own message after the failed one was sent
   expect(appendResponseEvent.mock.calls[1][2]).toContain('gave up and skipped the job');
 });
 
+// Parked and told its session, requeued by the ladder (which keeps the sent
+// notice), then failed for good at `failedAt`. Only the first message went out.
+function failedAfterSentNotice(failedAt, { sentAt, ...overrides } = {}) {
+  const before = (n) => minutesAgo(n, Date.parse(failedAt));
+  return failedForGoodRow(failedAt, {
+    statusHistory: [
+      { from: 'running', to: 'needs_review', at: before(300) },
+      { from: 'needs_review', to: 'pending', at: before(40) },
+      { from: 'pending', to: 'running', at: before(30) },
+      { from: 'running', to: 'failed', at: failedAt },
+    ],
+    reviewNotice: {
+      ...parkedJob().reviewNotice, firstParkedAt: before(300), sentAt: sentAt === undefined ? before(60) : sentAt,
+    },
+    ...overrides,
+  });
+}
+
+test('a job that failed for good after an earlier message gets one new message, then the 24 hour skip its own', async () => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  const job = failedAfterSentNotice(minutesAgo(0));
+  const oldNotice = structuredClone(job.reviewNotice);
+  mockQueueStore([job, waitingBehind('wait-b', 'failed-a')]);
+  const appendResponseEvent = vi.fn().mockResolvedValue(true);
+  const passAt = async (minutes) => {
+    const now = NOW + minutes * MIN_MS;
+    await scheduler.recordMissingReviewNotices({ now });
+    await scheduler.flushDueReviewNotices({ appendResponseEvent, now });
+  };
+
+  await passAt(4);
+  expect(job.reviewNotice).toEqual(oldNotice);
+
+  await passAt(10);
+  expect(job.reviewNotice).toMatchObject({
+    cause: 'failed_retries_used_up', epicId: 'epic-1', firstParkedAt: minutesAgo(0), sentAt: null,
+  });
+  await passAt(19);
+  expect(appendResponseEvent).not.toHaveBeenCalled();
+
+  await passAt(21);
+  expect(appendResponseEvent).toHaveBeenCalledTimes(1);
+  expect(appendResponseEvent.mock.calls[0][2]).toContain('wait-b');
+
+  await passAt(31);
+  await passAt(600);
+  expect(appendResponseEvent).toHaveBeenCalledTimes(1);
+
+  expect(scheduler.applyStuckFailedAutoSkip(job, 24 * 60 * MIN_MS)).toBe('skipped');
+  await passAt(24 * 60);
+  await passAt(24 * 60 + 10);
+  expect(appendResponseEvent).toHaveBeenCalledTimes(2);
+  expect(appendResponseEvent.mock.calls[1][2]).toContain('gave up and skipped the job');
+});
+
+test.each([
+  ['a failed row whose notice was sent after its last failure', () => failedAfterSentNotice(minutesAgo(250), { sentAt: minutesAgo(200) })],
+  ['a failed row whose notice is unsent', () => failedAfterSentNotice(minutesAgo(250), { sentAt: null })],
+  ['a failed row whose sent time cannot be read', () => failedAfterSentNotice(minutesAgo(250), { sentAt: 'not a time' })],
+  ['a failed row with no known failure time', () => failedAfterSentNotice(minutesAgo(250), { statusHistory: [] })],
+  ['a failed row with resets left', () => failedAfterSentNotice(minutesAgo(250), { failedAutoResetAttempts: FAILED_AUTORESET_CAP - 1 })],
+  ['a cancelled failed row', () => failedAfterSentNotice(minutesAgo(250), { cancelledAt: minutesAgo(250) })],
+  ['a failed report handler', () => failedAfterSentNotice(minutesAgo(250), { agentType: 'report-handler' })],
+  ['a needs_review row parked again after its notice was sent', () => reapedBudgetRow(minutesAgo(250), {
+    reviewNotice: { ...parkedJob().reviewNotice, sentAt: minutesAgo(400) },
+  })],
+])('%s keeps the notice it has', async (_name, makeRow) => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  const job = makeRow();
+  const before = structuredClone(job);
+  const { writeSplit } = mockQueueStore([job]);
+
+  await scheduler.recordMissingReviewNotices({ now: NOW });
+
+  expect(job).toEqual(before);
+  expect(writeSplit).not.toHaveBeenCalled();
+});
+
 // --- rescheduleIntervalTick: the hold-expiry gap ---
 //
 // Before this fix, flushDueReviewNotices only ran from inside the ladder's
@@ -673,6 +751,27 @@ test('one interval pass sends the recorded notice of a job that failed for good'
   try {
     scheduler.rescheduleIntervalTick();
     await vi.waitFor(() => expect(job.reviewNotice.sentAt).toBeTruthy());
+    expect(job.status).toBe('failed');
+  } finally {
+    scheduler._setPeriodicReverifyEnabledForTests(true);
+  }
+});
+
+test.each([
+  ['records a new notice, not yet due,', 10, false],
+  ['records and sends a due notice', 25, true],
+])('one interval pass %s for a job that failed for good after an earlier message', async (_name, minutes, sent) => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  const failedAt = minutesAgo(minutes, Date.now());
+  const job = failedAfterSentNotice(failedAt);
+  mockQueueStore([job, waitingBehind('wait-b', 'failed-a')]);
+  scheduler._setPeriodicReverifyEnabledForTests(false);
+  try {
+    scheduler.rescheduleIntervalTick();
+    await vi.waitFor(() => {
+      expect(job.reviewNotice.firstParkedAt).toBe(failedAt);
+      expect(Boolean(job.reviewNotice.sentAt)).toBe(sent);
+    });
     expect(job.status).toBe('failed');
   } finally {
     scheduler._setPeriodicReverifyEnabledForTests(true);

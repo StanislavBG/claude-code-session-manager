@@ -531,7 +531,9 @@ a fair chance first; two rows on the 20 minute wait go out together at once.
 ends (20 to 30 minutes for a standstill). That pass first runs
 `recordMissingReviewNotices`, which records a notice for a `needs_review` row,
 or a `failed` row with no retry left, that has none after 5 minutes, dated from when it stopped, so parks made
-while recovering from a restart are reported too. `scheduler.cjs`'s
+while recovering from a restart are reported too. A `failed` row with no retry left whose
+notice was sent before its last failure (parked, reported, requeued by the ladder, then failed)
+gets a new one the same way, so that failure is reported too. `scheduler.cjs`'s
 `flushDueReviewNotices` is the sole sender; it
 groups every row sharing the same cause into one plain-language message that carries, per PRD,
 its title, goal line, the reason it stopped and an `Answer needed:` line (so the Epic can answer

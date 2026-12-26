@@ -6829,9 +6829,24 @@ function parkedAtMs(job) {
   return null;
 }
 
-/** A stopped row nobody recorded a notice for. An unknown park time counts as old enough. */
+/**
+ * The notice on a row that failed for good was sent before that failure: the row
+ * was parked, reported and requeued by the ladder (which keeps the notice), then
+ * failed. An unknown failure or sent time is never stale, so no pass can repeat.
+ */
+function isNoticeFromBeforeFailure(job) {
+  if (!job.reviewNotice?.sentAt || !reviewLadder.isFailedForGood(job)) return false;
+  const failedMs = parkedAtMs(job);
+  return failedMs !== null && Date.parse(job.reviewNotice.sentAt) < failedMs;
+}
+
+/**
+ * A stopped row with no notice for this stop: none at all, or one sent before the
+ * row failed for good. With no notice, an unknown park time counts as old enough.
+ */
 function lacksReviewNotice(job, now) {
-  if (!job || job.reviewNotice || !isStoppedForNotice(job)) return false;
+  if (!job || !isStoppedForNotice(job)) return false;
+  if (job.reviewNotice && !isNoticeFromBeforeFailure(job)) return false;
   if (job.agentType === 'report-handler' || isCancelledRow(job)) return false;
   const parkedMs = parkedAtMs(job);
   return parkedMs === null || now - parkedMs >= MISSING_NOTICE_MIN_AGE_MS;
@@ -6842,7 +6857,7 @@ function lacksReviewNotice(job, now) {
  *
  * flushDueReviewNotices only sees rows that carry a reviewNotice, and some
  * ways of stopping a job (reapDeadRunningJobs, applyOrphanOutcome, a failure
- * with its automatic resets used up) write none.
+ * with its automatic resets used up) write none, or leave an older, sent one.
  * This is the one place that catches every such row, so a new way of parking
  * needs no notice code of its own. The hold clock starts when the row parked,
  * not now. Epics are resolved outside the mutate because that reads PRD files.

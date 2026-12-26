@@ -12,7 +12,7 @@ import { EpicAppPreview } from './EpicAppPreview'
 import { EpicSessionActions } from './EpicSessionActions'
 import { useCompleteSession } from './useCompleteSession'
 import { EpicChangesView } from './EpicChangesView'
-import { epicDisplayStatus, epicPrds, epicStats, splitTitleAndGoal, type ContextUse, type EpicSnapshots, type EpicPrd } from '../../lib/epicDerive'
+import { epicDisplayStatus, epicPrds, epicStats, openRefutations, splitTitleAndGoal, type ContextUse, type EpicSnapshots, type EpicPrd } from '../../lib/epicDerive'
 import { CONTEXT_TONE, epicKindLabel, EpicAgentCliChip, EpicStartedByTag, EpicWorktreeChip, WORKTREE_TONE, InboundProposalCard } from './epic-primitives'
 import { agentCliLabel } from '../../lib/agentCliCatalog'
 import { useEffectiveModelInfo } from '../../lib/effectiveModelInfo'
@@ -923,6 +923,32 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
     // while a turn is still in flight, not just once it lands in `turns`).
   }, [epicId, view, timeline.length, running, chat?.stream.length])
 
+  // Which open refutations main counts as repaired. Keyed on primitives; the
+  // newest event id is needed because a repair's own VERIFIED event changes
+  // neither the open slugs nor the queue rows.
+  const openRefuted = openRefutations(sessionEvents)
+  const openRefutedKey = openRefuted.length > 0 ? JSON.stringify(openRefuted) : ''
+  const newestEventId = sessionEvents[sessionEvents.length - 1]?.id ?? ''
+  const jobStatusKey = scheduleJobs
+    .filter((j) => j.sourcePromptId === epicId)
+    .map((j) => `${j.slug}:${j.status}`)
+    .join('|')
+  const [repairedAnswer, setRepairedAnswer] = useState<{ epicId: string; slugs: string[] } | null>(null)
+  useEffect(() => {
+    if (!openRefutedKey) {
+      setRepairedAnswer(null)
+      return
+    }
+    let stale = false
+    // No answer (failed call, or a bridge without the method) keeps the refuted label.
+    const settle = (slugs: string[] | undefined) => {
+      if (!stale) setRepairedAnswer(slugs ? { epicId, slugs } : null)
+    }
+    Promise.resolve(window.api?.promptSessions?.repairedRefutations?.({ cwd, epicId }))
+      .then((r) => settle(r?.repaired), () => settle(undefined))
+    return () => { stale = true }
+  }, [cwd, epicId, openRefutedKey, newestEventId, jobStatusKey])
+
   // Narrow chats snapshot: the derive helpers only index this Epic's own
   // entry, and subscribing to the whole `chats` record would re-render this
   // component on every streaming token of ANY chat (PRD 833 I6).
@@ -932,6 +958,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
     jobs: scheduleJobs,
     prds,
     events: { [epicId]: sessionEvents },
+    repaired: repairedAnswer?.epicId === epicId ? { [epicId]: repairedAnswer.slugs } : undefined,
     usage: epicUsage ? { [epicId]: epicUsage } : undefined,
   }
   // Background-build Epic = launched by a macro with `job` set (Demo Video,

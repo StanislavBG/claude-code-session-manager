@@ -1,5 +1,5 @@
 import type { PromptSession } from '../state/promptSessions'
-import { epicPrds, type EpicSnapshots } from './epicDerive'
+import { epicPrds, openRefutations, type EpicSnapshots } from './epicDerive'
 
 /** The built-in macro whose presses are listed as review runs. */
 export const REVIEW_MD_NETWORK_MACRO_ID = 'builtin-review-md-network'
@@ -23,11 +23,14 @@ export function reviewRuns(sessions: Record<string, PromptSession>, cwd: string 
 }
 
 /**
- * One review run's status, highest first: `proposed` (not started) → `refuted` (a response event
- * whose validation is 'refuted') → `validated` (validation record files exist) → `completed`
+ * One review run's status, highest first: `proposed` (not started) → `refuted` (an open
+ * refutation, see openRefutations) → `validated` (validation record files exist) → `completed`
  * (archived Epic) → `PRDs queued n/m done` (the run queued follow-up PRDs; n = completed) →
  * `reporting` (chat running, no PRDs) → `reported` (idle, no PRDs). `validationPaths` are this
  * Epic's validation record paths from the mdReview read.
+ *
+ * ToolsPane passes no `repaired` map, so there a refuted run clears only when the same PRD is
+ * verified later, not when another PRD repaired it. This is accepted.
  */
 export function reviewRunStatus(
   epicId: string,
@@ -37,7 +40,7 @@ export function reviewRunStatus(
   const session = snapshots.sessions[epicId]
   if (session?.status === 'proposed') return 'proposed'
   const events = snapshots.events?.[epicId] ?? []
-  if (events.some((e) => e.kind === 'response' && e.validation === 'refuted')) return 'refuted'
+  if (openRefutations(events, snapshots.repaired?.[epicId]).length > 0) return 'refuted'
   if ((validationPaths?.length ?? 0) > 0) return 'validated'
   if (session?.status === 'completed') return 'completed'
   const prds = epicPrds(epicId, snapshots)

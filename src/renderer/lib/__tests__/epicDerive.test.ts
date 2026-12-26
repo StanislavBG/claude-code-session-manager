@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { epicContextUse, epicDisplayStatus, epicPrds, epicQueuedDetail, epicStats, type EpicSnapshots } from '../epicDerive'
+import { epicContextUse, epicDisplayStatus, epicPrds, epicQueuedDetail, epicStats, openRefutations, type EpicSnapshots } from '../epicDerive'
 import type { PromptSession, PromptSessionEvent } from '../../state/promptSessions'
 import type { TabChat } from '../../state/chat'
 import type { ScheduleJob, PrdListItem } from '../../../preload/api'
@@ -71,6 +71,27 @@ function makeResponseEvent(overrides: Partial<PromptSessionEvent> = {}): PromptS
     ...overrides,
   }
 }
+
+describe('epicDerive.openRefutations', () => {
+  const ev = (prdSlug: string | undefined, validation: PromptSessionEvent['validation']) =>
+    makeResponseEvent({ prdSlug, validation })
+
+  it('returns the bare slugs whose newest verdict is refuted, minus repaired ones', () => {
+    const events = [ev('1-a', 'refuted'), ev('2-b', 'refuted'), ev('3-c', 'verified'), ev('b', 'verified'), ev('c', 'refuted')]
+    expect(openRefutations(events)).toEqual(['a', 'c'])
+    expect(openRefutations(events, ['c'])).toEqual(['a'])
+    expect(openRefutations([])).toEqual([])
+  })
+
+  it('ignores an unvalidated check-in after a verdict and non-response events', () => {
+    expect(openRefutations([ev('1-a', 'refuted'), ev('1-a', 'unvalidated')])).toEqual(['a'])
+    expect(openRefutations([{ ...ev('1-a', 'refuted'), kind: 'prompt' }])).toEqual([])
+  })
+
+  it('a refuted event with no slug stays open, whatever comes later', () => {
+    expect(openRefutations([ev(undefined, 'refuted'), ev(undefined, 'verified')], [''])).toEqual([''])
+  })
+})
 
 describe('epicDerive.epicDisplayStatus', () => {
   it('returns completed when the session is archived, even if a stray job/chat says otherwise', () => {
@@ -183,6 +204,28 @@ describe('epicDerive.epicDisplayStatus', () => {
       events: { 'epic-1': [makeResponseEvent({ prdSlug: '972-claimed', outcome: 'completed', validation: 'unvalidated' })] },
     })
     expect(epicDisplayStatus('epic-1', snapshots)).toBe('active')
+  })
+
+  it('refuted then verified is no longer refuted; a later refuted opens it again', () => {
+    const refuted = makeResponseEvent({ prdSlug: '972-claimed', validation: 'refuted' })
+    const verified = makeResponseEvent({ prdSlug: 'claimed', validation: 'verified' })
+    const status = (events: PromptSessionEvent[]) =>
+      epicDisplayStatus('epic-1', makeSnapshots({ sessions: { 'epic-1': makeSession() }, events: { 'epic-1': events } }))
+    expect(status([refuted])).toBe('refuted')
+    expect(status([refuted, verified])).toBe('active')
+    expect(status([refuted, verified, refuted])).toBe('refuted')
+  })
+
+  it('refuted and repaired is no longer refuted, for this Epic and this PRD only', () => {
+    const status = (repaired: Record<string, string[]>) =>
+      epicDisplayStatus('epic-1', makeSnapshots({
+        sessions: { 'epic-1': makeSession() },
+        events: { 'epic-1': [makeResponseEvent({ prdSlug: '972-claimed', validation: 'refuted' })] },
+        repaired,
+      }))
+    expect(status({ 'epic-1': ['claimed'] })).toBe('active')
+    expect(status({ 'epic-1': ['other'] })).toBe('refuted')
+    expect(status({ 'epic-2': ['claimed'] })).toBe('refuted')
   })
 
   it('prefers failed over a concurrently running job (a broken PRD outranks an in-flight one)', () => {

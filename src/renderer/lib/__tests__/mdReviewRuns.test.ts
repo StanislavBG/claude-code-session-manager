@@ -79,6 +79,14 @@ describe('reviewRunStatus', () => {
     expect(reviewRunStatus('e1', snap({ events: { e1: [{ kind: 'prompt', validation: 'refuted' } as PromptSessionEvent] } }), [])).toBe('reported')
   })
 
+  it('refuted clears once the same PRD is verified later, or is repaired', () => {
+    const ev = (validation: 'refuted' | 'verified') => ({ kind: 'response', prdSlug: '7-fix-links', validation }) as PromptSessionEvent
+    const refutedOnly = { e1: [ev('refuted')] }
+    expect(reviewRunStatus('e1', snap({ events: refutedOnly }), ['v.md'])).toBe('refuted')
+    expect(reviewRunStatus('e1', snap({ events: { e1: [ev('refuted'), ev('verified')] } }), ['v.md'])).toBe('validated')
+    expect(reviewRunStatus('e1', snap({ events: refutedOnly, repaired: { e1: ['fix-links'] } }), ['v.md'])).toBe('validated')
+  })
+
   it('completed when archived with no validation', () => {
     expect(reviewRunStatus('e1', snap({ sessions: { e1: epic('e1', { status: 'completed' }) } }), [])).toBe('completed')
   })

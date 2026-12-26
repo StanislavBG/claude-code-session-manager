@@ -2212,4 +2212,87 @@ describe('EpicDetail (PRD 827)', () => {
       expect(rows.some((t) => t!.includes('Bash'))).toBe(true)
     })
   })
+  describe('the "a check failed" label and repaired refutations', () => {
+    const append = (id: string, e: any) => {
+      const prev = usePromptSessions.getState().events[id].slice(-1)[0]
+      usePromptSessions.getState().appendPromptSessionEvent(id, { causedByEventId: prev.id, kind: 'response', text: 'verdict', ...e })
+    }
+    const refuted = (el: HTMLElement) => el.querySelector('[data-testid="chat-status-pill-problem"]') !== null
+
+    async function setup(answer: ReturnType<typeof vi.fn>, slugs = ['7-a']) {
+      const { api } = installWindowApiMock()
+      Object.assign(api.promptSessions, { repairedRefutations: answer })
+      const proposed = await usePromptSessions.getState().createPromptSession('/tmp/proj', 'Ship it', 'feature')
+      const session = usePromptSessions.getState().approveProposed(proposed.id)!
+      for (const prdSlug of slugs) append(session.id, { prdSlug, validation: 'refuted' })
+      return session
+    }
+
+    it('clears after a repaired answer', async () => {
+      const answer = vi.fn().mockResolvedValue({ repaired: ['a'] })
+      const session = await setup(answer)
+      const el = mount(createElement(EpicDetail, { promptSession: session }))
+      expect(refuted(el)).toBe(true)
+      await flushAsync()
+      expect(answer).toHaveBeenCalledTimes(1)
+      expect(answer).toHaveBeenCalledWith({ cwd: '/tmp/proj', epicId: session.id })
+      expect(refuted(el)).toBe(false)
+    })
+
+    it('stays after a failed call, also when an earlier answer had cleared it', async () => {
+      const answer = vi.fn().mockRejectedValueOnce(new Error('IPC down')).mockResolvedValueOnce({ repaired: ['a'] }).mockRejectedValue(new Error('IPC down'))
+      const session = await setup(answer)
+      const el = mount(createElement(EpicDetail, { promptSession: session }))
+      await flushAsync()
+      expect(answer).toHaveBeenCalledTimes(1)
+      expect(refuted(el)).toBe(true)
+      const setJob = async (status: string) => {
+        act(() => useScheduleState.setState({ snapshot: { jobs: [{ slug: '8-b', status, sourcePromptId: session.id } as any] } as any, loaded: true }))
+        await flushAsync()
+      }
+      await setJob('running')
+      expect(answer).toHaveBeenCalledTimes(2)
+      expect(refuted(el)).toBe(false)
+      await setJob('completed')
+      expect(answer).toHaveBeenCalledTimes(3)
+      expect(refuted(el)).toBe(true)
+    })
+
+    it('a new verdict for another slug asks again, and that answer clears the label', async () => {
+      const answer = vi.fn().mockResolvedValueOnce({ repaired: [] }).mockResolvedValue({ repaired: ['a'] })
+      const session = await setup(answer)
+      const el = mount(createElement(EpicDetail, { promptSession: session }))
+      await flushAsync()
+      expect(refuted(el)).toBe(true)
+      act(() => append(session.id, { prdSlug: '8-fix-a', validation: 'verified' }))
+      await flushAsync()
+      expect(answer).toHaveBeenCalledTimes(2)
+      expect(refuted(el)).toBe(false)
+    })
+
+    it('never asks without an open refutation', async () => {
+      const answer = vi.fn().mockResolvedValue({ repaired: [] })
+      const session = await setup(answer)
+      append(session.id, { prdSlug: 'a', validation: 'verified' })
+      const el = mount(createElement(EpicDetail, { promptSession: session }))
+      await flushAsync()
+      expect(answer).not.toHaveBeenCalled()
+      expect(refuted(el)).toBe(false)
+    })
+
+    it('ignores a stale answer after switching Epics', async () => {
+      let resolveFirst!: (v: { repaired: string[] }) => void
+      const answer = vi.fn()
+        .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r }))
+        .mockResolvedValue({ repaired: [] })
+      const first = await setup(answer)
+      const second = await setup(answer)
+      const el = mount(createElement(EpicDetail, { promptSession: first }))
+      act(() => root!.render(createElement(EpicDetail, { promptSession: second })))
+      resolveFirst({ repaired: ['a'] })
+      await flushAsync()
+      expect(answer).toHaveBeenCalledTimes(2)
+      expect(refuted(el)).toBe(true)
+    })
+  })
 })

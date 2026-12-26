@@ -3,6 +3,7 @@ import type { TabChat, ChatTurn } from '../state/chat'
 import type { ScheduleJob, PrdListItem } from '../../preload/api'
 import type { EpicUsage } from '../state/epicUsage'
 import { formatCompactCount } from './formatCompactCount'
+import { bareSlug } from './depSlugResolve'
 import { epicHasOpenQuestion, parkedJobLine } from './needsHuman'
 
 /**
@@ -26,6 +27,28 @@ export interface EpicSnapshots {
    *  surface 'refuted' — epicDisplayStatus falls back to 'failed'/'attention'
    *  from job status alone, its pre-987 behavior. */
   events?: Record<string, PromptSessionEvent[]>
+  /** Keyed by Epic id — bare slugs of refuted PRDs the main process reports as
+   *  repaired (`promptSessions.repairedRefutations`). Optional: without it a
+   *  refutation clears only when the same PRD is verified later. */
+  repaired?: Record<string, string[]>
+}
+
+/**
+ * Bare slugs whose newest verified/refuted event is refuted and that are not
+ * in `repaired`. Events are read in array order: the chain is append-only, so
+ * a later entry is newer. A refuted event with no prdSlug can be matched to no
+ * later verdict or repair, so it always stays open, as ''. Builds a fresh
+ * array: call it in render, never in a zustand selector.
+ */
+export function openRefutations(events: readonly PromptSessionEvent[], repaired: readonly string[] = []): string[] {
+  const open = new Set<string>()
+  for (const e of events) {
+    if (e.kind !== 'response') continue
+    const slug = bareSlug(e.prdSlug ?? '')
+    if (e.validation === 'refuted') open.add(slug)
+    else if (e.validation === 'verified' && slug) open.delete(slug)
+  }
+  return [...open].filter((slug) => slug === '' || !repaired.includes(slug))
 }
 
 export type EpicDisplayStatus =
@@ -54,8 +77,9 @@ export function splitTitleAndGoal(goalText: string): { title: string; goal: stri
  * Derived Epic-level status per the design spec's status vocabulary.
  *
  * Precedence, highest first: `completed` → `proposed` → `needs` (chat
- * needs-input) → `refuted` (a PRD claimed success and this Epic's own
- * validation pass caught it not delivering) → `failed` (any job with status
+ * needs-input) → `refuted` (a PRD claimed success, its newest verdict from this
+ * Epic's own validation pass is refuted, and no checked repair of it exists —
+ * see openRefutations) → `failed` (any job with status
  * 'failed') → `attention` (any job with status 'needs_review' — a park the
  * scheduler is self-healing, never a question) → `running` →
  * `queued` → `active`.
@@ -84,8 +108,7 @@ export function epicDisplayStatus(epicId: string, snapshots: EpicSnapshots): Epi
   if (epicHasOpenQuestion(epicId, snapshots.chats)) return 'needs'
 
   const epicEvents = snapshots.events?.[epicId] ?? []
-  const hasRefutedPrd = epicEvents.some((e) => e.kind === 'response' && e.validation === 'refuted')
-  if (hasRefutedPrd) return 'refuted'
+  if (openRefutations(epicEvents, snapshots.repaired?.[epicId]).length > 0) return 'refuted'
 
   const epicJobs = snapshots.jobs.filter((j) => j.sourcePromptId === epicId)
   // A cancelled row (main's cancelled: true) was a human's decision — never a failure or a park.

@@ -87,11 +87,11 @@ Both are entries in `scripts/desktop-kernel/rename-rules.cjs`, shipped in `deskt
 | `0011-mac-supervised-run.patch` | the supervised contract of 0008: `connect --supervised` allows `drive` and relays each risky step over stdout/stdin (no answer = deny); proves `FREEFALL_OWNER_TOKEN` to the brain without sending it; `--exit-on-task-end` exits with its task; `--once` bounds a run |
 | `0012-mac-permissions.patch` | `doctor --json` prints the permissions as one JSON line and prompts for nothing; `permissions --request` makes macOS ask for the missing ones (never the microphone) |
 
+How SM calls them, and what CI tests on a Mac: [desktop-control.md § macOS](desktop-control.md#macos).
+
 ## Linux patches
 
-`0013-supervised-stop.patch` makes a supervised Linux client stoppable without Esc or a portal shortcut (stop on SIGTERM and on stdin close). It is not in sd4 (pinned) or sd5 and is first carried by the release built after sd5.
-
-How SM calls them, and what CI tests on a Mac: [desktop-control.md § macOS](desktop-control.md#macos).
+`0013-supervised-stop.patch` lets a supervised Linux client start without an OS stop (Esc twice or a portal shortcut) and makes it stop when its stdin closes. SIGTERM already ended the client before this patch. It is not in sd4 (pinned) or sd5 and is first carried by the release built after sd5.
 
 ## License
 

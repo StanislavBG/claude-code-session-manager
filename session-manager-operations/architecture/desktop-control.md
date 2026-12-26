@@ -71,7 +71,7 @@ The SM kernel runs with SM's own env (`smKernelEnv` in `freefallRuntime.cjs`; a 
   `unknown` or throws counts as absent and drive is refused (`ownerPresentFrom`).
 - Drive needs a pinned SM kernel release built with 0008 (0011 on a Mac) **and** `smSupervisedDrive: true` in
   `freefall.lock.json`; an SM pin without the flag answers `kernel-needs-update`.
-- **Stopping a supervised Linux run**: the desktop's stop shortcut when the desktop lets the client bind one (Wayland GlobalShortcuts portal; Pop!_OS COSMIC has none), SIGTERM from Session Manager (`desktop_stop`, Stop), and the client's own stop when its stdin closes. The `--desktop-stop` launch flag (`desktopStopCommand.cjs`), beside `--voice-toggle`, is what an OS custom shortcut runs to stop it.
+- **Stopping a supervised Linux run**: the desktop's stop shortcut when the desktop lets the client bind one (Wayland GlobalShortcuts portal; Pop!_OS COSMIC has none), SIGTERM from Session Manager (`desktop_stop`, Stop), and the client's own stop when its stdin closes, which needs a kernel built with `0013-supervised-stop.patch` ([which releases carry it](desktop-control-embedded.md#linux-patches)). The `--desktop-stop` launch flag (`desktopStopCommand.cjs`), beside `--voice-toggle`, is what an OS custom shortcut runs to stop it.
 - `start` and `run-task` **never download**: with nothing installed they answer `not-installed`
   until the owner presses Install.
 - The same runtime backs renderer IPC (`desktopIpc.cjs`), the admin routes

@@ -124,29 +124,60 @@ describe('promptSessionsIpc read tier', () => {
       expect(rename).toHaveBeenCalledTimes(1);
     });
 
-    it('is what the registered channel answers with', async () => {
-      const handlers = new Map();
+    /**
+     * Every channel registerPromptSessionsReadHandlers registers, by name.
+     * The `ipcMain` stub only lives for the register call.
+     */
+    function registeredHandlers() {
       const electronPath = require.resolve('electron');
-      const realElectron = require.cache[electronPath];
-      require.cache[electronPath] = { id: electronPath, filename: electronPath, loaded: true, exports: { ipcMain: { handle: (c, fn) => handlers.set(c, fn) } } };
-      const knownCwds = vi.spyOn(require('../lib/activeSessions.cjs'), 'allProjectCwds').mockReturnValue([root]);
-      const rename = vi.spyOn(require('../lib/epic/epicAgentRefresh.cjs'), 'renameRetiredAgents').mockImplementation(async () => {
-        seed({ agentType: 'sm' });
-        return { ok: true, renamed: ['w'] };
-      });
-      ipc.__resetRegisteredRootsCacheForTests();
+      const prior = require.cache[electronPath];
+      const handlers = new Map();
+      require.cache[electronPath] = {
+        id: electronPath,
+        filename: electronPath,
+        loaded: true,
+        exports: { ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) } },
+      };
       try {
-        seed();
         ipc.registerPromptSessionsReadHandlers();
-        const answer = await handlers.get('promptSessions:load-active-index')({}, { cwd: root });
-        expect(rename).toHaveBeenCalledWith(root);
-        expect(answer.data.sessions.w.agentType).toBe('sm');
       } finally {
-        rename.mockRestore();
-        knownCwds.mockRestore();
-        ipc.__resetRegisteredRootsCacheForTests();
-        if (realElectron) require.cache[electronPath] = realElectron;
+        if (prior) require.cache[electronPath] = prior;
         else delete require.cache[electronPath];
+      }
+      return handlers;
+    }
+
+    it('is what the registered channel answers with', async () => {
+      const config = require('../config.cjs');
+      const priorHome = process.env.HOME;
+      const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'psipc-home-')));
+      try {
+        // The handler takes no deps: its project list and agent folder are the real defaults, under HOME.
+        const agentsDir = path.join(home, '.claude', 'agents');
+        const appDir = path.join(home, '.claude', 'session-manager');
+        fs.mkdirSync(agentsDir, { recursive: true });
+        fs.mkdirSync(appDir, { recursive: true });
+        fs.writeFileSync(path.join(agentsDir, 'sm.md'), '---\nname: sm\ndescription: test\nmodel: opus\neffort: medium\n---\nBODY\n');
+        fs.writeFileSync(path.join(appDir, 'tabs.json'), JSON.stringify({ tabs: [{ cwd: root }] }));
+        process.env.HOME = home;
+        expect(os.homedir()).toBe(home);
+        config.addAllowedRoot(home);
+        config.addAllowedRoot(root);
+        ipc.__resetRegisteredRootsCacheForTests();
+        seed();
+
+        const answer = await registeredHandlers().get('promptSessions:load-active-index')(null, { cwd: root });
+
+        expect(answer.exists).toBe(true);
+        expect(answer.data.sessions.w).toMatchObject({ agentType: 'sm', status: 'proposed' });
+        expect(answer.data.sessions.w.agentSnapshotId).toMatch(/^[0-9a-f]{64}$/);
+      } finally {
+        if (priorHome === undefined) delete process.env.HOME;
+        else process.env.HOME = priorHome;
+        ipc.__resetRegisteredRootsCacheForTests();
+        config.removeAllowedRoot(home);
+        config.removeAllowedRoot(root);
+        fs.rmSync(home, { recursive: true, force: true });
       }
     });
   });

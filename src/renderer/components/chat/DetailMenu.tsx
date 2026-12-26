@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   CHAT_VERBOSITY_DEFAULT,
   CHAT_VERBOSITY_DISPLAY_ORDER,
@@ -8,6 +8,10 @@ import {
 import { Z } from '../../lib/zLayers'
 import { CHEVRON_OPEN } from './FoldLine'
 
+/** Space kept under the open menu, and the least height it shrinks to; past that it scrolls. */
+const MENU_GAP = 8
+const MENU_MIN_H = 160
+
 /**
  * DetailMenu — the chat's single detail control: the current level and ⌄ (FoldLine's thin open chevron, text-fg-faint). Replaces the
  * 5-button verbosity strip. Keys 1–5 (useDetailLevelKeys) pick the same levels.
@@ -15,6 +19,23 @@ import { CHEVRON_OPEN } from './FoldLine'
 export function DetailMenu({ value, onChange }: { value: ChatVerbosity; onChange: (level: ChatVerbosity) => void }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  // A tall approval bar can leave the session pane shorter than the menu: cap the menu at the pane's
+  // bottom edge. Measured, because the header above the menu wraps to a varying height.
+  useLayoutEffect(() => {
+    if (!open) return
+    const fit = () => {
+      const menu = menuRef.current
+      const pane = menu?.closest('section')
+      if (!menu || !pane) return
+      const room = pane.getBoundingClientRect().bottom - menu.getBoundingClientRect().top - MENU_GAP
+      menu.style.maxHeight = `${Math.max(MENU_MIN_H, room)}px`
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -52,9 +73,10 @@ export function DetailMenu({ value, onChange }: { value: ChatVerbosity; onChange
       </button>
       {open && (
         <div
+          ref={menuRef}
           role="menu"
           aria-label="Chat detail level"
-          className={`absolute right-0 top-full ${Z.dialog} mt-1 w-[min(340px,calc(100cqw-3rem))] rounded-xl border border-line bg-bg p-1.5 shadow-lg`}
+          className={`absolute right-0 top-full ${Z.dialog} mt-1 w-[min(340px,calc(100cqw-3rem))] overflow-y-auto rounded-xl border border-line bg-bg p-1.5 shadow-lg`}
         >
           {CHAT_VERBOSITY_DISPLAY_ORDER.map((level) => {
             const checked = level === value

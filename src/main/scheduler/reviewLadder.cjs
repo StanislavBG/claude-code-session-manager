@@ -50,6 +50,30 @@ function isSandboxWidenPark(job) {
   return job?.environmentLimit?.kind === 'sandbox-widen';
 }
 
+// Verdicts that say the run could not finish. With an environmentLimit stamp,
+// the next run hits the same wall. A verdict added later is not in this list,
+// so it keeps the ladder's requeues.
+const RUN_CUT_SHORT_VERDICTS = new Set([
+  'sentinel_fail', 'silent_no_op', 'pass_no_commit', 'no_verdict_sentinel', 'transcript_errors',
+]);
+
+/** Pure: the job sandbox stopped this run (stamped, and its verdict is unset or in the set above). */
+function isRunCutShortBySandbox(job) {
+  return !!job?.environmentLimit
+    && (job.verifierVerdict == null || RUN_CUT_SHORT_VERDICTS.has(job.verifierVerdict));
+}
+
+// Auto-fix refuses these for a reason of their own (a budget kill is never
+// re-run on its own, foreign work leaves nothing to fix), so an
+// environmentLimit stamp opens no second door for them.
+const STAMP_OPENS_NO_DOOR_VERDICTS = new Set(['budget_exceeded', 'blocked_by_foreign_wip_streak']);
+
+/** Pure: a park auto-fix refuses because of its environmentLimit stamp. */
+function isEnvironmentLimitPark(job) {
+  return job?.status === 'needs_review' && !!job.environmentLimit
+    && !isSandboxWidenPark(job) && !STAMP_OPENS_NO_DOOR_VERDICTS.has(job.verifierVerdict);
+}
+
 function selectResumeRecoveryTarget(job) {
   if (process.env.SM_RESUME_RECOVERY_DISABLE === '1') return null;
   if (isSandboxWidenPark(job)) return null;
@@ -507,7 +531,8 @@ function isFixPlanParkWithoutAutoFix(job) {
  * because its auto-fix investigation ran but was stranded before
  * recording any outcome (isStrandedAutoFixPark), or because it is a fix plan
  * that auto-fix never admits (isFixPlanParkWithoutAutoFix), or a mission
- * (isUnfinishedMission). All classes share ONE
+ * (isUnfinishedMission), or a row the job sandbox refused
+ * (isEnvironmentLimitPark). All classes share ONE
  * ladder (applyNeedsReviewAutoResolve) rather than a duplicated one — the
  * ladder itself doesn't care which door a row came through, only whether it
  * now carries completion evidence (job.looksDone). `jobsInProject` is only
@@ -519,8 +544,10 @@ function isEligibleForNeedsReviewAutoResolve(job, jobsInProject = []) {
   if (isRefireCapped(job)) return false;
   // A refused sandbox-widen park is released only by an architect reset.
   if (isSandboxWidenPark(job)) return false;
-  // Auto-fix never takes a mission, so this ladder is its only way out of a park.
+  // Auto-fix takes neither a mission nor a row stamped environmentLimit, so
+  // this ladder is their only way out of a park.
   return isUnfinishedMission(job)
+    || isEnvironmentLimitPark(job)
     || isExhaustedAutoFix(job)
     || isGuardParkedWithoutAutoFix(job)
     || isStrandedAutoFixPark(job, jobsInProject)
@@ -925,7 +952,8 @@ function needsReviewAutoResolveDisabled() {
  * Pure selector — no IO. Selects `needs_review` rows eligible for the
  * bounded auto-resolve ladder (isEligibleForNeedsReviewAutoResolve — auto-fix
  * genuinely spent, parked by a GUARD verdict that never entered auto-fix at
- * all, or a stranded auto-fix park with no outcome ever recorded), whose
+ * all, a stranded auto-fix park with no outcome ever recorded, or a row
+ * stamped environmentLimit), whose
  * newest statusHistory entry with `to === 'needs_review'` is older than
  * `thresholdMs`, and whose exhaustedResolveAttempts counter has not yet
  * spent its cap.
@@ -1157,6 +1185,8 @@ module.exports = {
   isRefireCapped,
   selectResumeRecoveryTarget,
   isSandboxWidenPark,
+  RUN_CUT_SHORT_VERDICTS,
+  isRunCutShortBySandbox,
   MECHANICALLY_RESOLVABLE_VERDICTS,
   isMechanicalRecoveryFutile,
   isHeadSensitiveFailureKind,

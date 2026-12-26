@@ -4636,6 +4636,9 @@ function resetJobFields(job, errorMsg, opts = {}) {
   job.error = errorMsg ?? null;
   delete job.runtime;
   delete job.verifierVerdict;
+  // A run settled by the reaper never passes finalize, which rewrites the
+  // stamp, so an old one would decide that run.
+  delete job.environmentLimit;
   // A reset starts the consecutive-downgrade count over (the refire path in
   // spawnJob re-sets it right after this call).
   delete job.verifyRefireCount;
@@ -16318,13 +16321,16 @@ function selectHistoryJobs(jobs, limit, historyEntries = []) {
 /**
  * Applies the needs_review auto-resolve decision to a single job (mutates in
  * place; calls transitionJob + appendAuditEvent). Extracted from the
- * interval body so the three branches are unit-testable without going
+ * interval body so the branches are unit-testable without going
  * through mutate()/queue.json IO. Order of decision:
  *   1. job.looksDone (the annotation reverifyNeedsReview writes when a
  *      later commit touches the PRD's declared paths) -> 'completed'.
- *   2. otherwise, one more bounded requeue -> 'pending', incrementing
- *      exhaustedResolveAttempts.
- *   3. once NEEDS_REVIEW_RESOLVE_CAP requeue attempts are spent -> 'skipped',
+ *   2. the job sandbox stopped the run (isRunCutShortBySandbox) -> 'skipped'
+ *      on the first pass, same marker as 4: another run hits the same wall.
+ *   3. otherwise, one more bounded requeue -> 'pending', incrementing
+ *      exhaustedResolveAttempts and dropping the environmentLimit stamp, so
+ *      the next run is judged only on what it shows.
+ *   4. once NEEDS_REVIEW_RESOLVE_CAP requeue attempts are spent -> 'skipped',
  *      with job.error naming the exhausted path so the Queue UI still shows
  *      why, and a marker (needsReviewAutoResolvedSkip) that findBlockingDep
  *      reads to stop treating this SPECIFIC skip as a permanent dependsOn
@@ -16335,8 +16341,8 @@ function selectHistoryJobs(jobs, limit, historyEntries = []) {
  * mutate() pass can never double-apply. Returns the outcome, or null if the
  * race guard rejected it.
  *
- * A row can reach here through either door (isEligibleForNeedsReviewAutoResolve):
- * auto-fix genuinely exhausted, or parked directly by a GUARD_VERDICT_EVIDENCE_
+ * A row can reach here through several doors (isEligibleForNeedsReviewAutoResolve),
+ * e.g. auto-fix genuinely exhausted, or parked directly by a GUARD_VERDICT_EVIDENCE_
  * ELIGIBLE verdict with no auto-fix history at all. `originIsGuardParked` picks
  * which door this particular row came through, purely to make the requeue/skip
  * reason text (and the Queue UI's job.error) name the RIGHT evidence — a
@@ -16360,9 +16366,12 @@ function applyNeedsReviewAutoResolve(j, jobsInProject = []) {
   }
 
   const attemptsSoFar = j.exhaustedResolveAttempts ?? 0;
-  if (attemptsSoFar < reviewLadder.NEEDS_REVIEW_RESOLVE_CAP) {
+  // Another run would hit the same sandbox wall, so such a row is never requeued.
+  const cutShortBySandbox = reviewLadder.isRunCutShortBySandbox(j);
+  if (!cutShortBySandbox && attemptsSoFar < reviewLadder.NEEDS_REVIEW_RESOLVE_CAP) {
     const attempt = attemptsSoFar + 1;
     j.exhaustedResolveAttempts = attempt;
+    delete j.environmentLimit;
     const reason = originIsGuardParked
       ? `needs_review auto-resolve: guard verdict '${j.verifierVerdict}' with no completion evidence yet — `
         + `requeued for one more run (attempt ${attempt}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP})`
@@ -16375,14 +16384,18 @@ function applyNeedsReviewAutoResolve(j, jobsInProject = []) {
   }
 
   j.needsReviewAutoResolvedSkip = true;
-  j.error = originIsGuardParked
+  j.error = cutShortBySandbox
+    ? `${environmentLimitMessage(j.environmentLimit.kind, j.environmentLimit.evidence)} — auto-skipped to unblock downstream dependsOn rows`
+    : originIsGuardParked
     ? `needs_review auto-resolve: guard verdict '${j.verifierVerdict}' with no completion evidence after `
       + `${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP} requeue attempt(s) — auto-skipped to unblock downstream dependsOn rows`
     : `needs_review auto-resolve: exhausted auto-fix path (autoFixOutcome=${j.autoFixOutcome ?? 'none'}, `
       + `autoFixRetries=${j.autoFixRetries ?? 0}) with no completion evidence after ${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP} `
       + `requeue attempt(s) — auto-skipped to unblock downstream dependsOn rows`;
   transitionJob(j, 'skipped', {
-    reason: `needs_review auto-resolve: cap exhausted (${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP} requeue attempts) — auto-skipped`,
+    reason: cutShortBySandbox
+      ? `needs_review auto-resolve: the job sandbox stopped this run (${j.environmentLimit.kind}), another run hits the same wall — auto-skipped`
+      : `needs_review auto-resolve: cap exhausted (${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP}/${reviewLadder.NEEDS_REVIEW_RESOLVE_CAP} requeue attempts) — auto-skipped`,
     source: 'needsReviewAutoResolve',
   });
   appendAuditEvent('needs_review_auto_resolved', { slug: j.slug, cwd: j.cwd ?? null, outcome: 'skipped', attempt: attemptsSoFar });

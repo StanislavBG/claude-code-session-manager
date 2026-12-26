@@ -37,6 +37,7 @@ fs.mkdirSync(PROJECT_CWD, { recursive: true });
 const { applyNeedsReviewAutoResolve, resetJobFields } = require('../scheduler.cjs');
 const { selectExhaustedNeedsReviewTargets, NEEDS_REVIEW_RESOLVE_CAP, needsReviewAutoResolveDisabled } = require('../scheduler/reviewLadder.cjs');
 
+const { environmentLimitMessage } = require('../lib/scheduler/sandboxEnvironmentLimit.cjs');
 const { pickForProject } = require('../lib/scheduler/schedulerBatch.cjs');
 
 const MIN_MS = 60_000;
@@ -193,6 +194,114 @@ test('reset after a looksDone park must not let rung 6 complete the next run', (
   assert.notEqual(outcome, 'completed');
   assert.notEqual(job.status, 'completed');
   assert.equal(outcome, 'requeued');
+});
+
+// --- a row stamped environmentLimit (the job sandbox refused the run) ---
+
+const LIMIT = { kind: 'network-allowlist', evidence: 'deny network-outbound example.com:443' };
+
+// An ordinary job: auto-fix refuses it because of the stamp, so none of the
+// other doors into this ladder ever opens for it.
+function stampedJob(overrides = {}) {
+  return exhaustedJob({
+    slug: 'stamped-row',
+    autoFixAttempted: undefined,
+    autoFixOutcome: undefined,
+    autoFixRetries: undefined,
+    verifierVerdict: 'sentinel_fail',
+    environmentLimit: { ...LIMIT },
+    ...overrides,
+  });
+}
+
+function assertSandboxSkip(job, attempts) {
+  assert.equal(job.status, 'skipped');
+  assert.equal(job.needsReviewAutoResolvedSkip, true);
+  assert.equal(job.exhaustedResolveAttempts, attempts);
+  assert.equal(
+    job.error,
+    `${environmentLimitMessage(LIMIT.kind, LIMIT.evidence)} — auto-skipped to unblock downstream dependsOn rows`,
+  );
+  const { reason } = job.statusHistory[job.statusHistory.length - 1];
+  assert.match(reason, /sandbox/);
+  assert.match(reason, /network-allowlist/);
+  assert.doesNotMatch(reason, /requeue|exhausted/);
+}
+
+test.each([undefined, 'sentinel_fail', 'silent_no_op', 'pass_no_commit', 'no_verdict_sentinel', 'transcript_errors'])(
+  'a stamped ordinary row with verdict %s is picked and skipped on the first pass',
+  (verifierVerdict) => {
+    const job = stampedJob({ verifierVerdict });
+    assert.equal(selectExhaustedNeedsReviewTargets([job], Date.now(), THRESHOLD_MS).length, 1);
+    assert.equal(applyNeedsReviewAutoResolve(job), 'skipped');
+    assertSandboxSkip(job, undefined);
+  },
+);
+
+test('a stamped fix plan, and a stamped row with spent auto-fix and one requeue, are skipped too', () => {
+  const fixPlan = stampedJob({ slug: '3641-fix-x', isFixPlan: true });
+  assert.equal(applyNeedsReviewAutoResolve(fixPlan), 'skipped');
+  assertSandboxSkip(fixPlan, undefined);
+  const spent = exhaustedJob({ environmentLimit: { ...LIMIT }, exhaustedResolveAttempts: 1 });
+  assert.equal(applyNeedsReviewAutoResolve(spent), 'skipped');
+  assertSandboxSkip(spent, 1);
+});
+
+test('a stamped row whose work landed completes; a stamped FAIL with looksDone is skipped', () => {
+  const looksDone = { commits: ['abc1234'], paths: ['src/x.cjs'], detectedAt: new Date().toISOString(), rule: 'landedCommit' };
+  const landed = stampedJob({ verifierVerdict: 'no_verdict_sentinel', looksDone });
+  assert.equal(applyNeedsReviewAutoResolve(landed), 'completed');
+  const failed = stampedJob({ looksDone });
+  assert.equal(applyNeedsReviewAutoResolve(failed), 'skipped');
+  assertSandboxSkip(failed, undefined);
+});
+
+test.each(['worktree_integration_failed', 'uncommitted_changes', 'run_commit_not_landed'])(
+  'a stamped row parked on %s is requeued twice, without its stamp, then skipped with the usual texts',
+  (verifierVerdict) => {
+    const job = stampedJob({ verifierVerdict });
+    assert.equal(selectExhaustedNeedsReviewTargets([job], Date.now(), THRESHOLD_MS).length, 1);
+    for (const attempt of [1, 2]) {
+      job.status = 'needs_review';
+      job.environmentLimit = { ...LIMIT };
+      assert.equal(applyNeedsReviewAutoResolve(job), 'requeued');
+      assert.equal(job.status, 'pending');
+      assert.equal(job.exhaustedResolveAttempts, attempt);
+      assert.equal(job.environmentLimit, undefined);
+      assert.equal(
+        job.statusHistory[job.statusHistory.length - 1].reason,
+        `needs_review auto-resolve: exhausted auto-fix, no completion evidence — requeued for one more run (attempt ${attempt}/2)`,
+      );
+    }
+    job.status = 'needs_review';
+    job.environmentLimit = { ...LIMIT };
+    assert.equal(applyNeedsReviewAutoResolve(job), 'skipped');
+    assert.match(job.error, /exhausted auto-fix path .* after 2 requeue attempt\(s\)/);
+  },
+);
+
+test('a stamped ordinary budget_exceeded row is not picked', () => {
+  const job = stampedJob({ verifierVerdict: 'budget_exceeded' });
+  assert.equal(selectExhaustedNeedsReviewTargets([job], Date.now(), THRESHOLD_MS).length, 0);
+  assert.equal(applyNeedsReviewAutoResolve(job), null);
+  assert.equal(job.status, 'needs_review');
+});
+
+test('a reset drops the stamp, so a later park without a new one is requeued, not skipped', () => {
+  const job = stampedJob({ isFixPlan: true });
+  assert.equal(resetJobFields(job, 'reset after a sandbox refusal'), true);
+  assert.equal(job.environmentLimit, undefined);
+  job.status = 'needs_review';
+  job.verifierVerdict = 'sentinel_fail';
+  assert.equal(applyNeedsReviewAutoResolve(job), 'requeued');
+});
+
+test('a reset releases a sandbox-widen park', () => {
+  const job = stampedJob({ isFixPlan: true, environmentLimit: { kind: 'sandbox-widen' } });
+  assert.equal(applyNeedsReviewAutoResolve(job), null);
+  assert.equal(resetJobFields(job, 'architect reset'), true);
+  assert.equal(job.status, 'pending');
+  assert.equal(job.environmentLimit, undefined);
 });
 
 // --- chain drain: the actual point of this PRD ---

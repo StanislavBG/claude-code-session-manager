@@ -34,7 +34,7 @@ const { readJsonOrSync } = require('../util/atomicFs.cjs');
 const { parseValidatorVerdict } = require('../scheduler/validatorVerdictSchema.cjs');
 const { bareSlug } = require('../prd/depSlugResolve.cjs');
 const { readPlanReviewFiles } = require('../scheduler/planReviewStore.cjs');
-const { splitFrontmatter, parseFixes } = require('../prd/prdFrontmatter.cjs');
+const { splitFrontmatter, parseFixes, parseInlineList } = require('../prd/prdFrontmatter.cjs');
 const { planReviewStats } = require('../scheduler/planReviewStats.cjs');
 
 const DEFAULT_LIMIT = 50;
@@ -231,11 +231,11 @@ function prdNN(name) {
   const m = /^(\d+)/.exec(name);
   return m ? Number(m[1]) : -1;
 }
-/** abs path -> { mtimeMs, size, fixes } — a repeat read re-parses only files whose stat changed. */
+/** abs path -> { mtimeMs, size, fixes, dependsOn } — a repeat read re-parses only files whose stat changed. */
 const fixesCache = new Map();
 
-/** fixes[] ({ prd, missKind }) from this Epic's PRD files (prds/ and prds-archived/); [] on any failure. At most MAX_FIX_FILES files per call (the newest by name are kept). */
-function readEpicFixes(cwd, epicId) {
+/** { slug, fixes: [{ prd, missKind }], dependsOn } per PRD file of this Epic (prds/ and prds-archived/); [] on any failure. The arrays are the cached ones: callers copy. At most MAX_FIX_FILES files per call (the newest by name are kept). */
+function readPrdLinkEntries(cwd, epicId) {
   const out = [];
   try {
     if (!isSafeEpicId(epicId)) return out;
@@ -257,7 +257,12 @@ function readEpicFixes(cwd, epicId) {
         if (!hit || hit.mtimeMs !== st.mtimeMs || hit.size !== st.size) {
           const { fm } = splitFrontmatter(fs.readFileSync(file, 'utf8'));
           const list = typeof fm.fixes === 'string' ? parseFixes(fm.fixes) : null;
-          hit = { mtimeMs: st.mtimeMs, size: st.size, fixes: (list || []).map((f) => ({ prd: f.prd, missKind: f.missKind })) };
+          hit = {
+            mtimeMs: st.mtimeMs,
+            size: st.size,
+            fixes: (list || []).map((f) => ({ prd: f.prd, missKind: f.missKind })),
+            dependsOn: (typeof fm.dependsOn === 'string' ? parseInlineList(fm.dependsOn) : null) || [],
+          };
           fixesCache.set(file, hit);
         } else {
           // LRU: a hit moves the entry to the back so eviction drops the least recently used.
@@ -265,7 +270,7 @@ function readEpicFixes(cwd, epicId) {
           fixesCache.set(file, hit);
         }
         while (fixesCache.size > MAX_FIX_CACHE) fixesCache.delete(fixesCache.keys().next().value);
-        for (const f of hit.fixes) out.push({ prd: f.prd, missKind: f.missKind });
+        out.push({ slug: path.basename(file, '.md'), fixes: hit.fixes, dependsOn: hit.dependsOn });
       } catch { fixesCache.delete(file); /* skip unreadable or deleted PRD */ }
     }
     // Drop deleted/out-of-scope files of this Epic from the cache.
@@ -273,6 +278,16 @@ function readEpicFixes(cwd, epicId) {
     for (const k of fixesCache.keys()) if (k.startsWith(prefix) && !seen.has(k)) fixesCache.delete(k);
   } catch { /* none */ }
   return out;
+}
+
+/** Flat fixes[] ({ prd, missKind }) from this Epic's PRD files; [] on any failure. */
+function readEpicFixes(cwd, epicId) {
+  return readPrdLinkEntries(cwd, epicId).flatMap((e) => e.fixes.map((f) => ({ prd: f.prd, missKind: f.missKind })));
+}
+
+/** { slug, fixes: string[], dependsOn: string[] } per PRD file of this Epic: which PRD repairs or waits on which. [] on any failure. */
+function readEpicPrdLinks(cwd, epicId) {
+  return readPrdLinkEntries(cwd, epicId).map((e) => ({ slug: e.slug, fixes: e.fixes.map((f) => f.prd), dependsOn: [...e.dependsOn] }));
 }
 
 function buildRecord(cwd, epicId, session, events, jobs, needsInput, chatBusy) {
@@ -501,4 +516,4 @@ async function listOpenEpicRecords(cwd, opts = {}) {
   }
 }
 
-module.exports = { readEpicFixes, _setFixesCapsForTests, _fixesCacheSizeForTests: () => fixesCache.size, get MAX_FIX_FILES() { return MAX_FIX_FILES; }, get MAX_FIX_CACHE() { return MAX_FIX_CACHE; }, readVerdictFiles, listOpenEpicRecords, getEpicRecord, findEpicProject };
+module.exports = { readEpicFixes, readEpicPrdLinks, _setFixesCapsForTests, _fixesCacheSizeForTests: () => fixesCache.size, get MAX_FIX_FILES() { return MAX_FIX_FILES; }, get MAX_FIX_CACHE() { return MAX_FIX_CACHE; }, readVerdictFiles, listOpenEpicRecords, getEpicRecord, findEpicProject };

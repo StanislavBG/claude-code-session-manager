@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { listOpenEpicRecords, getEpicRecord, findEpicProject, readEpicFixes, _setFixesCapsForTests, _fixesCacheSizeForTests } = require('../epicOutsideRead.cjs');
+const { listOpenEpicRecords, getEpicRecord, findEpicProject, readEpicFixes, readEpicPrdLinks, _setFixesCapsForTests, _fixesCacheSizeForTests } = require('../epicOutsideRead.cjs');
 const { recordExternalRef } = require('../externalRefIndex.cjs');
 
 const tmpDirs = [];
@@ -658,6 +658,63 @@ test('readEpicFixes: a cache hit refreshes position so eviction is least-recentl
   } finally {
     spy.mockRestore();
     _setFixesCapsForTests();
+  }
+});
+
+test('readEpicPrdLinks: one entry per PRD file in prds/ and prds-archived/, NN-sorted', async () => {
+  const cwd = await mkTmp('sm-outside-read-cwd-');
+  const base = path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', 'e-links');
+  fs.mkdirSync(path.join(base, 'prds'), { recursive: true });
+  fs.mkdirSync(path.join(base, 'prds-archived'), { recursive: true });
+  const fixes = JSON.stringify([
+    { prd: '1-a', missKind: 'spec-gap', reason: 'g' },
+    { prd: '2-b', missKind: 'spec-gap', reason: 'g' },
+  ]);
+  fs.writeFileSync(path.join(base, 'prds-archived', '1-a.md'), '---\ntitle: A\n---\n');
+  fs.writeFileSync(path.join(base, 'prds', '3-fix.md'), `---\ndependsOn: [1-a, 2-b]\nfixes: ${fixes}\n---\n`);
+  fs.writeFileSync(path.join(base, 'prds', 'notes.txt'), 'x');
+  expect(readEpicPrdLinks(cwd, 'e-links')).toEqual([
+    { slug: '1-a', fixes: [], dependsOn: [] },
+    { slug: '3-fix', fixes: ['1-a', '2-b'], dependsOn: ['1-a', '2-b'] },
+  ]);
+});
+
+test('readEpicPrdLinks: malformed values give empty arrays; unsafe id or missing folder gives []', async () => {
+  const cwd = await mkTmp('sm-outside-read-cwd-');
+  const prds = path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', 'e-bad', 'prds');
+  fs.mkdirSync(prds, { recursive: true });
+  fs.writeFileSync(path.join(prds, '1-json.md'), '---\nfixes: [{oops\ndependsOn: [9-z]\n---\n');
+  fs.writeFileSync(path.join(prds, '2-shape.md'), '---\nfixes: [{"prd":1}]\ndependsOn: 9-z\n---\n');
+  fs.writeFileSync(path.join(prds, '3-plain.md'), '# no frontmatter\n');
+  expect(readEpicPrdLinks(cwd, 'e-bad')).toEqual([
+    { slug: '1-json', fixes: [], dependsOn: ['9-z'] },
+    { slug: '2-shape', fixes: [], dependsOn: [] },
+    { slug: '3-plain', fixes: [], dependsOn: [] },
+  ]);
+  expect(readEpicPrdLinks(cwd, '../e-bad')).toEqual([]);
+  expect(readEpicPrdLinks(cwd, 'e-none')).toEqual([]);
+});
+
+test('readEpicPrdLinks: shares the cached parse with readEpicFixes, and callers cannot change it', async () => {
+  const cwd = await mkTmp('sm-outside-read-cwd-');
+  const prds = path.join(cwd, 'session-manager-operations', 'scheduler', 'epics', 'e-share', 'prds');
+  fs.mkdirSync(prds, { recursive: true });
+  const fixes = JSON.stringify([{ prd: '1-a', missKind: 'spec-gap', reason: 'g' }]);
+  fs.writeFileSync(path.join(prds, '2-fix.md'), `---\ndependsOn: [1-a]\nfixes: ${fixes}\n---\n`);
+  const want = [{ slug: '2-fix', fixes: ['1-a'], dependsOn: ['1-a'] }];
+  const spy = vi.spyOn(fs, 'readFileSync');
+  try {
+    const prdReads = () => spy.mock.calls.filter((c) => String(c[0]).startsWith(prds)).length;
+    expect(readEpicFixes(cwd, 'e-share')).toEqual([{ prd: '1-a', missKind: 'spec-gap' }]);
+    expect(prdReads()).toBe(1);
+    const first = readEpicPrdLinks(cwd, 'e-share');
+    expect(first).toEqual(want);
+    first[0].dependsOn.push('x');
+    first[0].fixes.push('x');
+    expect(readEpicPrdLinks(cwd, 'e-share')).toEqual(want);
+    expect(prdReads()).toBe(1);
+  } finally {
+    spy.mockRestore();
   }
 });
 

@@ -842,3 +842,95 @@ test('app start after a kill in the sandbox: the placeholders are not kept as un
   expect(refs('refs/sm-uncommitted/')).toEqual([]);
   await expectRound2();
 }, 60_000);
+
+const SAVED = '## Saved work';
+const HALF = { commit: false, exit: 1, text: 'crashed', dirty: true };
+
+/** The first prompt of a round-1 maker: the whole PRD and brief, then the saved work. */
+function expectFirstPromptNames({ prompt, head, files }, places) {
+  expect(prompt).toContain(MAKER_MARK);
+  expect(prompt.split('\n## Mission\n')).toHaveLength(2);
+  expect(prompt.split(SAVED)).toHaveLength(2);
+  expect(prompt.indexOf(SAVED)).toBeGreaterThan(prompt.indexOf('\n## Mission\n'));
+  for (const place of places) expect(prompt).toContain(place);
+  expect(head).toBe(env.base);
+  expect(files).not.toContain('half-done.txt');
+}
+
+test('a stopped first maker left a file, then an automatic reset: the next first prompt names it, later ones do not', async () => {
+  await start({ makers: [HALF], judges: [5, 9] });
+  const { salvagePatch, uncommittedSnapshot } = await readRow();
+  expect(fs.existsSync(salvagePatch)).toBe(true);
+  expect(git(env.cwd, 'show', `${uncommittedSnapshot.ref}:half-done.txt`)).toBe('half');
+
+  const row = await resetAndRunAgain('autoResetFailed');
+  const makers = calls('maker');
+  expect(makers).toHaveLength(3);
+  expect(makers[0].prompt).not.toContain(SAVED);
+  expectFirstPromptNames(makers[1], [`git show ${uncommittedSnapshot.ref}`, `git apply ${salvagePatch}`]);
+  expect(resumed(makers[1])).toBe(null);
+  expect(sessionOf(makers[1])).not.toBe(sessionOf(makers[0]));
+  expect(makers[2].prompt).not.toContain(SAVED);
+  expect(row.status).toBe('completed');
+}, 60_000);
+
+test('a stopped first maker left a file and a commit, then a reset by a person: the next first prompt names both', async () => {
+  await start({ makers: [{ ...HALF, commit: true }], judges: [9] });
+  const { salvagePatch, uncommittedSnapshot } = await readRow();
+  expect(pins()).toEqual([`refs/sm-mission/${env.slug}/head`]);
+  expect((await scheduler.remote.resetJob(env.slug, { cwd: env.cwd })).ok).toBe(true);
+  expect(pins()).toEqual([]);
+  const [moved] = refs(`refs/sm-mission/${env.slug}-reset-*/head`);
+
+  expect((await again()).status).toBe('completed');
+  expectFirstPromptNames(calls('maker')[1], [`git show ${uncommittedSnapshot.ref}`, `git apply ${salvagePatch}`, `git log -p ${env.base}..${moved}`]);
+}, 60_000);
+
+test('a rate limit stopped the first maker with a file left: the row keeps it and the next first prompt names it', async () => {
+  await start({ makers: [{ ...LIMIT, dirty: true }, LIMIT], judges: [9] });
+  const { status, salvagePatch, uncommittedSnapshot } = await readRow();
+  expect(status).toBe('pending');
+  expect(salvagePatch).toBe(path.join(env.runDir, `${env.slug}.uncommitted.patch`));
+  expect(uncommittedSnapshot.ref).toMatch(/^refs\/sm-uncommitted\//);
+
+  // The second maker is limited too and leaves nothing: the first one's file is still the saved work.
+  expect((await again()).status).toBe('pending');
+  expect((await again()).status).toBe('completed');
+  for (const maker of calls('maker').slice(1)) expectFirstPromptNames(maker, [`git show ${uncommittedSnapshot.ref}`, `git apply ${salvagePatch}`]);
+}, 60_000);
+
+test('saved work goes into the first prompt after an unscored round too, and only that one', async () => {
+  await start({ makers: [{ evidence: false }, { ...HALF, commit: true }], judges: [5, 9] });
+  const { uncommittedSnapshot } = await readRow();
+  const [first] = record().rounds;
+  expect(first.status).toBe('no-evidence');
+  await resetAndRunAgain('autoResetFailed');
+  const makers = calls('maker');
+  expect(makers).toHaveLength(4);
+  expect(makers[2].prompt).toContain(`git show ${uncommittedSnapshot.ref}`);
+  expect(makers[2].prompt).toContain(`git log -p ${first.sha}..refs/sm-mission/${env.slug}/head`);
+  expect(makers[2].prompt).toContain('Round 1 was not scored');
+  expect(makers[3].prompt).not.toContain(SAVED);
+}, 60_000);
+
+test('a round scored since then: a rate limit does not bring the old saved work back', async () => {
+  await start({ makers: [HALF, {}, LIMIT], judges: [5, 9] });
+  const row = await resetAndRunAgain('autoResetFailed');
+  expect(row.status).toBe('pending');
+  expect(row.salvagePatch).toBe(undefined);
+  expect(row.uncommittedSnapshot).toBe(undefined);
+  await again();
+  expect(calls('maker')[3].prompt).not.toContain(SAVED);
+}, 60_000);
+
+test('saved places that are gone are not named: the prompt is as if nothing was saved', async () => {
+  await start({ makers: [HALF], judges: [9] });
+  const { salvagePatch, uncommittedSnapshot } = await readRow();
+  fs.rmSync(salvagePatch);
+  git(env.cwd, 'update-ref', '-d', uncommittedSnapshot.ref);
+  const { sha } = uncommittedSnapshot;
+  fs.rmSync(path.join(env.cwd, '.git', 'objects', sha.slice(0, 2), sha.slice(2)), { force: true });
+  await resetAndRunAgain('autoResetFailed');
+  const [before, after] = calls('maker').map((c) => c.prompt);
+  expect(after).toBe(before);
+}, 60_000);

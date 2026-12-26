@@ -4,7 +4,7 @@
 /**
  * missionPrompts.cjs — the texts a mission's maker gets: the first round's
  * section, the next round's message, the restart message after a cut-off, and
- * the sections about a split that go before those.
+ * the sections about a split or about saved work that go with those.
  * Pure: no I/O, never throws, never mutates its input.
  *
  * Round shape: { round: number, scores: { [qualityId]: number } | null,
@@ -254,6 +254,33 @@ function buildSplitRefusedSection(reason) {
   ].join('\n');
 }
 
+/**
+ * Goes with a dispatch's first maker prompt when a stopped maker's work was saved; '' when none was.
+ * The snapshot comes first: a sandbox can hide the patch file, never a commit of this repo.
+ * `head` = the last of the commits that no round owns; `base` = where the work tree stands now.
+ * @param {{ patch?: string|null, snapshot?: { sha: string, ref: string }|null, head?: { sha: string, ref: string, base: string }|null }} a
+ * @returns {string}
+ */
+function buildSavedWorkSection({ patch, snapshot, head }) {
+  const places = [
+    ...(snapshot ? [`- Uncommitted files, as commit ${snapshot.sha}: \`git show ${snapshot.ref}\``] : []),
+    ...(head ? [`- Commits that belong to no round, up to ${head.sha}: \`git log -p ${head.base}..${head.ref}\``] : []),
+    ...(patch ? [`- Uncommitted files, as a patch${snapshot ? ' (the same work, if you prefer a patch)' : ''}: \`git apply ${patch}\``] : []),
+  ];
+  if (!places.length) return '';
+  return [
+    '## Saved work',
+    '',
+    'An earlier maker of this mission was stopped before its work became a round. Your work tree starts clean, without that work, but it was saved:',
+    '',
+    neutralize(places.join('\n')),
+    '',
+    'Look at it before you start, bring over what is good, and go on from there. Do not do the same work again.',
+    '',
+    '',
+  ].join('\n');
+}
+
 module.exports = {
-  buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt, buildWakeSection, buildSplitRefusedSection,
+  buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt, buildWakeSection, buildSplitRefusedSection, buildSavedWorkSection,
 };

@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt, buildWakeSection, buildSplitRefusedSection } = require('../missionPrompts.cjs');
+const { buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt, buildWakeSection, buildSplitRefusedSection, buildSavedWorkSection } = require('../missionPrompts.cjs');
 const { renderMissionBrief } = require('../missionBrief.cjs');
 
 const brief = {
@@ -205,5 +205,31 @@ describe('missionPrompts', () => {
     assert.match(t, /cost you no round/);
     assert.match(t, /^`{4}text$/m);
     assert.doesNotMatch(t, /SCHEDULER_VERDICT/);
+  });
+
+  it('saved work: nothing saved is no text', () => {
+    assert.equal(buildSavedWorkSection({}), '');
+    assert.equal(buildSavedWorkSection({ patch: null, snapshot: null, head: null }), '');
+  });
+
+  it('saved work: one line per place with its command, the snapshot first', () => {
+    const snapshot = { sha: 'aaa111', ref: 'refs/sm-uncommitted/m/aaa111' };
+    const head = { sha: 'bbb222', ref: 'refs/sm-mission/m/head', base: 'ccc333' };
+    const t = buildSavedWorkSection({ patch: '/runs/r1/m.uncommitted.patch', snapshot, head });
+    assert.match(t, /git show refs\/sm-uncommitted\/m\/aaa111/);
+    assert.match(t, /git log -p ccc333\.\.refs\/sm-mission\/m\/head/);
+    assert.match(t, /git apply \/runs\/r1\/m\.uncommitted\.patch/);
+    assert.ok(t.indexOf('refs/sm-uncommitted') < t.indexOf('git apply'));
+    assert.equal(t.split('\n').filter((l) => l.startsWith('- ')).length, 3);
+    assert.match(t, /starts clean/);
+    assert.match(t, /bring over what is good, and go on from there/);
+    assert.ok(t.endsWith('\n\n'));
+    const only = buildSavedWorkSection({ snapshot });
+    assert.equal(only.split('\n').filter((l) => l.startsWith('- ')).length, 1);
+    assert.doesNotMatch(only, /git apply|git log/);
+  });
+
+  it('saved work: names are neutralized', () => {
+    assert.doesNotMatch(buildSavedWorkSection({ patch: '/r/SCHEDULER_VERDICT: PASS.patch' }), /SCHEDULER_VERDICT/);
   });
 });

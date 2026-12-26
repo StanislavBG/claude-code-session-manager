@@ -282,7 +282,7 @@ const autoStartedSession = require('./lib/feedback-remote/autoStartedSession.cjs
 const preflightCheck = require('./lib/scheduler/preflightCheck.cjs');
 const missionStore = require('./lib/scheduler/missionStore.cjs');
 const { missionDir } = missionStore;
-const { buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt, buildWakeSection, buildSplitRefusedSection } = require('./lib/scheduler/missionPrompts.cjs');
+const { buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt, buildWakeSection, buildSplitRefusedSection, buildSavedWorkSection } = require('./lib/scheduler/missionPrompts.cjs');
 const { normalizeMissionBrief, renderMissionBrief } = require('./lib/scheduler/missionBrief.cjs');
 const { loadCraftNotes } = require('./lib/scheduler/missionCraft.cjs');
 const { runMissionLoop, bestMissionRound } = require('./lib/scheduler/missionLoop.cjs');
@@ -8329,11 +8329,13 @@ function loadMissionCraft(brief, projectCwd, log) {
  * sandbox and the supervisor record's worktreeDir use the top, so the job can
  * write and commit anywhere in its own checkout.
  *
- * Mission rounds (a job with a `mission` brief) use `resumeTarget` two ways:
+ * Mission rounds (a job with a `mission` brief) use `resumeTarget` three ways:
  *   { missionRound: n, sessionId, prompt }            round n resumes the session; `prompt` is the whole prompt
  *   { missionRestart: true, missionRound: n, prompt } round n is a fresh session; `prompt`
  *                                                     (buildRestartPrompt's text) follows the full first-run prompt
- * Both first move the earlier round's log and meta aside (rotateMissionRoundFiles).
+ *   { missionRound: 1, savedWork }                    an ordinary first run; `savedWork` (buildSavedWorkSection's
+ *                                                     text) ends its prompt
+ * The first two move the earlier round's log and meta aside (rotateMissionRoundFiles).
  *
  * `reviewBase` = the commit this job's changes start at; without one, HEAD now.
  */
@@ -8353,6 +8355,8 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
   const spawnCwd = execCwd || cwd;
   const checkoutTop = worktreeTop || spawnCwd;
   const startedAt = Date.now();
+  const savedWork = resumeTarget?.savedWork || '';
+  if (savedWork) resumeTarget = null;
   const missionTarget = resumeTarget && (resumeTarget.missionRestart || resumeTarget.missionRound) ? resumeTarget : null;
   // A mission restart is a fresh run in every respect, so nothing below may see a resume target.
   const missionRestart = missionTarget && missionTarget.missionRestart ? missionTarget : null;
@@ -8638,6 +8642,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
       console.warn(`[scheduler] ${job.slug}: mission: ${m}`);
     });
     prompt = `${prompt}\n\n${buildFirstRoundSection({ brief: job.mission, evidenceDir: missionEvidenceDir, craft })}`;
+    if (savedWork) prompt = `${prompt}\n\n${savedWork}`;
   }
   if (missionRestart) prompt = `${prompt}\n\n${String(missionRestart.prompt ?? '')}`;
   } // end !resumeTarget digest/finish-protocol composition
@@ -11438,6 +11443,11 @@ function missionGit({ worktree, projectCwd, carriedPaths }) {
     },
     head: async () => String(await run(['rev-parse', 'HEAD'])).trim(),
     pin: (ref, sha) => run(['update-ref', ref, sha]),
+    /** Commits under `pattern`, as { ref, sha }. */
+    refs: async (pattern) => String(await run(['for-each-ref', '--format=%(refname) %(objectname)', pattern])).split('\n').filter(Boolean)
+      .map((l) => { const [ref, sha] = l.split(' '); return { ref, sha }; }),
+    /** True when `sha` exists and holds a change that HEAD does not. */
+    holdsMore: (sha) => run(['rev-list', '--count', '--cherry-pick', '--right-only', `HEAD...${sha}`]).then((n) => Number(n) > 0, () => false),
     // Carried base WIP the maker did not touch is not the maker's work.
     isClean: async () => {
       const dirty = await gitTreeGuard.uncommittedChanges(worktree.dir);
@@ -11485,6 +11495,34 @@ function showBestMissionRound(runDir, slug, best, last) {
   for (const ext of ['.log', '.meta.json']) {
     const from = path.join(fromDir, name + ext);
     if (fs.existsSync(from)) fs.copyFileSync(from, path.join(runDir, slug + ext));
+  }
+}
+
+/**
+ * The text about work that a stopped maker left and no round holds; '' when there is
+ * none, or none of it exists any more. Read once per dispatch, with the worktree on
+ * the commit the maker starts from. Never throws: the mission can run without it.
+ */
+async function missionSavedWork({ job, git, rounds }) {
+  try {
+    const { slug, salvagePatch, uncommittedSnapshot: snap } = job;
+    const patch = salvagePatch && fs.existsSync(salvagePatch) ? salvagePatch : null;
+    const snapshot = snap?.ref && await git.hasCommit(snap.ref) === 'present' ? snap : null;
+    let pins = await git.refs(`refs/sm-mission/${slug}/`);
+    let pin = pins.find((p) => p.ref === `refs/sm-mission/${slug}/head`);
+    if (!pin && !rounds.length) {
+      // A reset by a person renamed the pins (archiveMissionRecord); the newest reset counts.
+      pins = await git.refs(`refs/sm-mission/${slug}-reset-*/**`);
+      const resetAt = ({ ref }) => Number(ref.match(/-reset-(\d+)\/head$/)?.[1] ?? 0);
+      pin = pins.filter(resetAt).sort((a, b) => resetAt(b) - resetAt(a))[0];
+    }
+    const owned = pin && (rounds.some((r) => r.sha === pin.sha)
+      || pins.some((p) => p.sha === pin.sha && path.dirname(p.ref) === path.dirname(pin.ref) && p.ref !== pin.ref));
+    const head = pin && !owned && await git.holdsMore(pin.sha) ? { ...pin, base: await git.head() } : null;
+    return buildSavedWorkSection({ patch, snapshot, head });
+  } catch (e) {
+    console.warn(`[scheduler] ${job.slug}: mission: saved work not looked up: ${e?.message ?? e}`);
+    return '';
   }
 }
 
@@ -12029,8 +12067,16 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
         if (refs.error) throw new Error(refs.error);
       }
 
+      const savedWork = await missionSavedWork({ job, git, rounds: state.rounds });
+      if (savedWork) log('the first maker is told about saved work');
+      lead += savedWork;
+
       const makeRound = async ({ round: n, rounds, best, roundLimit, splitNote }) => {
-        if (!rounds.length) return launch(n, null);
+        if (!rounds.length) {
+          const target = lead ? { missionRound: n, savedWork: lead } : null;
+          lead = '';
+          return launch(n, target);
+        }
         const before = lead + (splitNote ? buildSplitRefusedSection(splitNote) : '');
         lead = '';
         // Never HEAD here: that is the last round's commit.
@@ -13230,6 +13276,16 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
         const treatAsPending = res.rateLimited || missionHalted || (s.paused && s.paused.reason === 'rate_limit' && !missionLand);
         if (treatAsPending) {
           resetJobFields(s.jobs[i2], res.rateLimited ? 'paused: rate limit' : 'paused: queue halted', { source: 'spawnJob:halt-reset' });
+          if (job.mission) {
+            // Saved work of an earlier run stays until a round of this run has replaced it.
+            const newRound = (s.jobs[i2].missionProgress?.rounds?.length ?? 0) > (job.missionProgress?.rounds?.length ?? 0);
+            if (salvagePatch || uncommittedSnapshot || newRound) {
+              delete s.jobs[i2].salvagePatch;
+              delete s.jobs[i2].uncommittedSnapshot;
+            }
+            if (salvagePatch) s.jobs[i2].salvagePatch = salvagePatch;
+            if (uncommittedSnapshot) s.jobs[i2].uncommittedSnapshot = uncommittedSnapshot;
+          }
         } else {
           // Determine effective status, applying the verifier verdict for exit=0 runs.
           let effectiveStatus;

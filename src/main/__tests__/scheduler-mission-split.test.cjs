@@ -424,6 +424,22 @@ test('failed, cancelled and vanished children: the parent goes on without them a
   expect(row.status).toBe('completed');
 }, 60_000);
 
+test('children parked as over budget or without a result have ended for the parent; another park has not', async () => {
+  await start({ makers: [{ split: askFor('tree', 'rock') }], judges: [5] }, { maxRounds: 8 });
+  const [a, b] = (await kids()).map((k) => k.slug);
+  const statusHistory = [{ from: 'running', to: 'needs_review', reason: 'parked', source: 'test', at: new Date().toISOString() }];
+  const park = (verifierVerdict) => ({ status: 'needs_review', score: 0, row: { verifierVerdict, statusHistory } });
+  await endChild(a, park('budget_exceeded'));
+  await endChild(b, park('sentinel_fail'));
+  await settle();
+  expect((await holds()).has(env.slug)).toBe(true);
+
+  await edit(b, (j) => { j.verifierVerdict = 'mission_no_result'; });
+  await settle();
+  expect(wait().state).toBe('done');
+  expect(wait().outcomes).toMatchObject([a, b].map((slug) => ({ slug, status: 'needs_review' })));
+}, 60_000);
+
 test('a completed child whose row and PRD were archived counts as completed', async () => {
   await start({ makers: [{ split: askFor('tree') }], judges: [5, 9] });
   const [tree] = await kids();
@@ -566,17 +582,18 @@ test('a child with a share of 4 that loses 3 rounds and starts over runs one mor
   expect(row).toMatchObject({ status: 'completed', missionProgress: { stopReason: 'max-rounds' } });
 }, 60_000);
 
-test('a child whose lost rounds used up its share fails and says so, and no maker runs', async () => {
+test('a child whose lost rounds used up its share is parked and says so, and no maker runs', async () => {
   await start({ judges: [4, 'limit'] }, { maxRounds: 2, ...AS_CHILD });
   expect(record().rounds).toMatchObject([{ status: 'scored' }, { status: 'judge-pending' }]);
   loseCommits();
   let row = await again();
-  expect(row.status).toBe('failed');
+  expect(row).toMatchObject({ status: 'needs_review', verifierVerdict: 'mission_no_result' });
   expect(row.error).toMatch(/share of 2 rounds is used up/);
-  // The same answer when the ladder sends the row back.
-  await scheduler.writeQueue({ jobs: [{ ...row, status: 'pending', runId: null }], config: {}, paused: PAUSED });
+  // The same answer when the row is sent back with its record kept.
+  // Through the queue's own lock: the park's follow-up writes may still be running.
+  await edit(env.slug, (j) => { scheduler.resetJobFields(j, null, { source: 'test' }); });
   row = await again();
-  expect(row.status).toBe('failed');
+  expect(row).toMatchObject({ status: 'needs_review', verifierVerdict: 'mission_no_result' });
   expect(row.error).toMatch(/share of 2 rounds is used up/);
   expect(calls('maker')).toHaveLength(2);
   expect(mainHead()).toBe(env.base);

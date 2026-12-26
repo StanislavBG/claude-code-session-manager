@@ -303,11 +303,12 @@ test('a queue halted by another job: the mission lands nothing and waits', async
   expect(record().status).toBe('passed');
 }, 60_000);
 
-test('no scored round: the job fails with the reason, and the branch sweep leaves its branch alone', async () => {
+test('no scored round: the job is parked with the reason, and the branch sweep leaves its branch alone', async () => {
   await start({ judges: ['broken', 'broken'] });
   const row = await readRow();
   expect(row.missionProgress).toMatchObject({ status: 'failed', stopReason: 'judge-failed', bestRound: null });
-  expect(row.statusHistory.some((h) => h.to === 'failed' || h.status === 'failed')).toBe(true);
+  expect(row).toMatchObject({ status: 'needs_review', verifierVerdict: 'mission_no_result' });
+  expect(row.statusHistory.some((h) => h.to === 'failed')).toBe(false);
   expect(row.error).toContain('judge run failed');
   await scheduler.runBranchSweep([{ ...row, status: 'failed' }], { cwds: [env.cwd] });
   await scheduler.runBranchSweep([], { cwds: [env.cwd] });

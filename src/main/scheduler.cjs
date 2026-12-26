@@ -11831,8 +11831,9 @@ async function cancelMissionChildren(parents) {
  * Else its exit code, watchdog kill or refusal says nothing about the round that is kept.
  * `missionInterrupted`: an outage, an outside kill or a silent git paused it, so the ordinary
  * transient retry (classifyFailureOutcome) sends the row back to the queue.
+ * `missionNoResult`: the record has ended with nothing to land, so the row is parked, not retried.
  */
-function missionRunResult(result, lastRun, { cancelled, halted }) {
+function missionRunResult(result, lastRun, { cancelled, halted, noResult = false }) {
   const run = lastRun || {};
   const base = {
     exitCode: 1, durationMs: run.durationMs ?? 0, sessionId: run.sessionId, resultStats: run.resultStats ?? null,
@@ -11846,6 +11847,7 @@ function missionRunResult(result, lastRun, { cancelled, halted }) {
     return { ...base, exitCode: interrupted.exitCode ?? 1, networkError: interrupted.networkError, gitUnknown: interrupted.gitUnknown === true, sandboxLimit: null, error: result.error, missionInterrupted: true };
   }
   const error = result.error || 'mission loop failed';
+  if (noResult) return { ...base, sandboxLimit: null, error, missionNoResult: true };
   return makerStopped ? { ...base, ...makerStopped, exitCode: makerStopped.exitCode || 1, error } : { ...base, error };
 }
 
@@ -12119,7 +12121,11 @@ async function runMissionRounds({ job, runId, runDir, projectCwd, worktree, carr
   // The cancel may have come while the children were being written.
   const row = queue?.jobs.find((x) => x.slug === slug);
   if (cancelled && isCancelledRow(row)) await cancelMissionChildren([row]).catch((e) => log(`children not cancelled: ${e?.message ?? e}`));
-  return { waiting, res: missionRunResult(result, lastRun, { cancelled, halted }), land, halted, landedAs: land ? landedAs : null };
+  // Read back from disk: only an end that was stored meets the next dispatch. A failed end
+  // that kept a round is not one, because the next dispatch lands that round.
+  const stored = result.status === 'failed' && !result.bestRound ? missionStore.readMission(projectCwd, epicId, slug) : null;
+  const noResult = stored?.status === 'failed' && stored.bestRound == null;
+  return { waiting, res: missionRunResult(result, lastRun, { cancelled, halted, noResult }), land, halted, landedAs: land ? landedAs : null };
 }
 
 async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = null, siblingJobs = null) {
@@ -13259,6 +13265,10 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             s.jobs[i2].verifierVerdict = 'budget_exceeded';
             if (budgetKillContext && budgetKillContext.inFinishReview) s.jobs[i2].budgetKillPhase = 'finish-review';
             if (budgetKill.landedCommit) jobLandedCommitThisRun = budgetKill.landedCommit;
+          } else if (res.missionNoResult) {
+            effectiveStatus = 'needs_review';
+            sigtermOverrideReason = res.error;
+            s.jobs[i2].verifierVerdict = 'mission_no_result';
           } else if (sigtermOverride) {
             effectiveStatus = sigtermOverride.status;
             sigtermOverrideReason = sigtermOverride.reason;
@@ -13396,14 +13406,14 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             s.jobs[i2].landedCommit = jobLandedCommitThisRun;
           }
           // Persist the verifier's verdict string so the renderer can show it.
-          // 'blocked_by_foreign_wip_streak'/'budget_exceeded' are set above
+          // 'blocked_by_foreign_wip_streak'/'budget_exceeded'/'mission_no_result' are set above
           // from the sigterm/exit-code path, never from verifyResult (which
           // stays null on a non-zero exit) — never clobber either here.
           if (capParkVerdict) {
             s.jobs[i2].verifierVerdict = capParkVerdict;
           } else if (verifyResult?.verdict && verifyResult.verdict !== 'clean') {
             s.jobs[i2].verifierVerdict = verifyResult.verdict;
-          } else if (!['blocked_by_foreign_wip_streak', 'budget_exceeded'].includes(s.jobs[i2].verifierVerdict)) {
+          } else if (!res.missionNoResult && !['blocked_by_foreign_wip_streak', 'budget_exceeded'].includes(s.jobs[i2].verifierVerdict)) {
             delete s.jobs[i2].verifierVerdict;
           }
           // Only a downgrade-to-pending (which returned above) keeps the count;

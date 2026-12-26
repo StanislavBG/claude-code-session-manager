@@ -35,7 +35,10 @@ const PROJECT_CWD = path.join(tmpHome, 'project');
 fs.mkdirSync(PROJECT_CWD, { recursive: true });
 
 const { applyNeedsReviewAutoResolve, resetJobFields } = require('../scheduler.cjs');
-const { selectExhaustedNeedsReviewTargets, NEEDS_REVIEW_RESOLVE_CAP, needsReviewAutoResolveDisabled } = require('../scheduler/reviewLadder.cjs');
+const {
+  selectExhaustedNeedsReviewTargets, NEEDS_REVIEW_RESOLVE_CAP, needsReviewAutoResolveDisabled,
+  isEligibleForNeedsReviewAutoResolve, selectAutoFixTargets, isRescanCandidate,
+} = require('../scheduler/reviewLadder.cjs');
 
 const { environmentLimitMessage } = require('../lib/scheduler/sandboxEnvironmentLimit.cjs');
 const { pickForProject } = require('../lib/scheduler/schedulerBatch.cjs');
@@ -308,6 +311,29 @@ test('a mission keeps its own requeue text, and its skip says auto-fix does not 
   job.exhaustedResolveAttempts = NEEDS_REVIEW_RESOLVE_CAP;
   assert.equal(applyNeedsReviewAutoResolve(job), 'skipped');
   assert.equal(job.error, notTakenSkip('sentinel_fail'));
+});
+
+test.each(['budget_exceeded', 'mission_no_result'])('a mission parked on %s is left alone by the ladder, auto-fix and the heal pass', (verifierVerdict) => {
+  // Every other door is open too: the verdict alone decides.
+  const rows = [{}, { environmentLimit: { ...LIMIT } }, { isFixPlan: true }, { autoFixAttempted: true, autoFixOutcome: 'no-plan', autoFixRetries: 1 }]
+    .map((extra) => stampedJob({ mission: { rounds: 3 }, environmentLimit: undefined, runId: 'r', verifierVerdict, ...extra }));
+  for (const job of rows) {
+    assert.equal(isEligibleForNeedsReviewAutoResolve(job, [job]), false);
+    assert.equal(selectExhaustedNeedsReviewTargets([job], Date.now(), THRESHOLD_MS).length, 0);
+    assert.equal(applyNeedsReviewAutoResolve(job), null);
+    assert.equal(job.status, 'needs_review');
+    assert.deepEqual(selectAutoFixTargets([job], { fixSlugExists: () => false }), []);
+    assert.equal(isRescanCandidate(job), false);
+  }
+});
+
+test.each(['sentinel_fail', undefined])('a mission parked on %s stays eligible', (verifierVerdict) => {
+  const job = stampedJob({ mission: { rounds: 3 }, environmentLimit: undefined, verifierVerdict });
+  assert.equal(isEligibleForNeedsReviewAutoResolve(job, [job]), true);
+});
+
+test('an ordinary budget_exceeded row with a spent auto-fix stays eligible', () => {
+  assert.equal(isEligibleForNeedsReviewAutoResolve(exhaustedJob({ verifierVerdict: 'budget_exceeded' })), true);
 });
 
 test('a row whose auto-fix really ran keeps the exhausted texts word for word', () => {

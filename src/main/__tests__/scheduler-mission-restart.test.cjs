@@ -129,6 +129,8 @@ function writeStub(dir) {
   ` });
 }
 
+const selectFailedAutoResetTargets = (...args) => require('../scheduler/reviewLadder.cjs').selectFailedAutoResetTargets(...args);
+
 beforeEach(async () => {
   seq += 1;
   const cwd = path.join(tmpHome, `repo-${seq}`);
@@ -486,18 +488,35 @@ test.each([
   expect(mainHead()).toBe(head);
 }, 60_000);
 
-test('an ended record with no result fails the job again without a maker', async () => {
+test('an ended record with no result parks the job again without a maker', async () => {
   await start({ judges: ['broken', 'broken'] });
   expect(record()).toMatchObject({ status: 'failed', stopReason: 'judge-failed' });
   expect(pins()).toHaveLength(1);
-  const failed = await readRow();
-  await scheduler.writeQueue({ jobs: [{ ...failed, status: 'pending', runId: null }], config: {}, paused: null });
-  const row = await again();
+  const row = await resetAndRunAgain('test');
   expect(calls('maker')).toHaveLength(1);
-  expect(row.status).toBe('failed');
-  expect(row.error).toContain('judge run failed');
+  expect(row).toMatchObject({ status: 'needs_review', verifierVerdict: 'mission_no_result' });
+  expect(row.error).toMatch(/no result to land \(judge-failed\).*judge run failed/);
   expect(pins()).toHaveLength(1);
   expect(mainHead()).toBe(env.base);
+}, 60_000);
+
+test('two rounds without evidence: the row is parked with the loop\'s reason', async () => {
+  await start({ makers: [{ commit: false }, { commit: false }] });
+  expect(record()).toMatchObject({ status: 'failed', stopReason: 'no-evidence', bestRound: null });
+  expect(await readRow()).toMatchObject({
+    status: 'needs_review', verifierVerdict: 'mission_no_result',
+    error: expect.stringContaining('two rounds in a row left no commit or no evidence'),
+  });
+}, 60_000);
+
+test('a loop that throws while its record is open: the row fails and keeps its automatic resets', async () => {
+  const spy = vi.spyOn(missionStore, 'copyReferences').mockImplementation(() => { throw new Error('disk gone'); });
+  try { await start({}); } finally { spy.mockRestore(); }
+  const row = await readRow();
+  expect(record().status).toBe('running');
+  expect(row).toMatchObject({ status: 'failed', error: expect.stringContaining('disk gone') });
+  expect(row.verifierVerdict).toBe(undefined);
+  expect(selectFailedAutoResetTargets([row], Number.MAX_SAFE_INTEGER, 0)).toHaveLength(1);
 }, 60_000);
 
 test('a reset by a person archives the record with its pins and starts at round 1', async () => {
@@ -625,7 +644,6 @@ test('the retry cap ends the job, and a later automatic reset goes on from the s
   expect(row.error).toMatch(/exhausted retry cap/);
   expect(record()).toMatchObject({ status: 'running', rounds: [{ n: 1, total: 5 }] });
   // The 10-minute pass picks this row: it did not end as 'fail-dirty'.
-  const { selectFailedAutoResetTargets } = require('../scheduler/reviewLadder.cjs');
   expect(selectFailedAutoResetTargets([row], Date.now() + 1000, 0)).toHaveLength(1);
   await scheduler.writeQueue({ jobs: [row], config: {}, paused: { reason: 'manual', since: new Date().toISOString() } });
   await scheduler._mutateForTests((s) => { scheduler.resetJobFields(own(s), null, { source: 'autoResetFailed' }); });
@@ -744,7 +762,10 @@ async function withBudgetStop(nth, fn) {
 
 test('a first maker that fails: an automatic reset starts a second one, and its round lands', async () => {
   await start({ makers: [{ exit: 1, text: 'crashed' }], judges: [9] });
-  expect(await readRow()).toMatchObject({ status: 'failed', missionProgress: { status: 'failed', stopReason: 'maker-failed' } });
+  const failed = await readRow();
+  expect(failed).toMatchObject({ status: 'failed', missionProgress: { status: 'failed', stopReason: 'maker-failed' } });
+  expect(failed.verifierVerdict).toBe(undefined);
+  expect(selectFailedAutoResetTargets([failed], Number.MAX_SAFE_INTEGER, 0)).toHaveLength(1);
   expect(record()).toMatchObject({ status: 'running', stopReason: 'maker-failed', rounds: [] });
   expect(mainHead()).toBe(env.base);
 

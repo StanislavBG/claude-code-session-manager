@@ -225,7 +225,12 @@ const RESCAN_EXCLUDED_VERDICTS = new Set([
   // Carve-out (isFinishReviewKillHealEligible): a kill inside the finish-protocol review AFTER the commit
   // integrated left only the review + verdict undone, so a green re-run of the PRD's own gate is the proof.
   'budget_exceeded',
+  // The mission's record has ended with no scored round: it landed nothing, so no transcript or commit can show a result.
+  'mission_no_result',
 ]);
+
+// Parks of a mission that another run by itself cannot get past: it meets the same limit, or the same ended record.
+const MISSION_FINAL_PARK_VERDICTS = new Set(['budget_exceeded', 'mission_no_result']);
 
 /**
  * Finish-review budget-kill heal (one attempt). The ONLY budget_exceeded rows
@@ -532,7 +537,9 @@ function isFixPlanParkWithoutAutoFix(job) {
  * recording any outcome (isStrandedAutoFixPark), or because it is a fix plan
  * that auto-fix never admits (isFixPlanParkWithoutAutoFix), or a mission
  * (isUnfinishedMission), or a row the job sandbox refused
- * (isEnvironmentLimitPark). All classes share ONE
+ * (isEnvironmentLimitPark). A mission parked on its time limit or with no
+ * result (MISSION_FINAL_PARK_VERDICTS) is never eligible: another run by
+ * itself meets the same end. All classes share ONE
  * ladder (applyNeedsReviewAutoResolve) rather than a duplicated one — the
  * ladder itself doesn't care which door a row came through, only whether it
  * now carries completion evidence (job.looksDone). `jobsInProject` is only
@@ -544,6 +551,7 @@ function isEligibleForNeedsReviewAutoResolve(job, jobsInProject = []) {
   if (isRefireCapped(job)) return false;
   // A refused sandbox-widen park is released only by an architect reset.
   if (isSandboxWidenPark(job)) return false;
+  if (isUnfinishedMission(job) && MISSION_FINAL_PARK_VERDICTS.has(job.verifierVerdict)) return false;
   // Auto-fix takes neither a mission nor a row stamped environmentLimit, so
   // this ladder is their only way out of a park.
   return isUnfinishedMission(job)

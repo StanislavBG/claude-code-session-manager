@@ -52,7 +52,7 @@ test('a needs_review row with no runId and no verdict is still a candidate', () 
 
 test('only the named exclusions are refused, each verdict in the set', () => {
   for (const v of RESCAN_EXCLUDED_VERDICTS) assert.equal(isRescanCandidate(row({ verifierVerdict: v })), false, v);
-  assert.deepEqual([...RESCAN_EXCLUDED_VERDICTS].sort(), ['budget_exceeded', 'uncommitted_changes', 'worktree_integration_failed']);
+  assert.deepEqual([...RESCAN_EXCLUDED_VERDICTS].sort(), ['budget_exceeded', 'mission_no_result', 'uncommitted_changes', 'worktree_integration_failed']);
 });
 
 test('rescannable verdict keeps the transcript rung as a hint', () => {

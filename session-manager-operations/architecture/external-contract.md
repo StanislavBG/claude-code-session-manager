@@ -352,7 +352,7 @@ record), `src/main/lib/epic/epicOutsideState.cjs` (the state). Reads write no fi
 | `blocked` | object or null | Set only when `state` is `blocked`: `{ kind, prds: [{ slug, reason }], since }`. See [`blocked.since`](#blockedsince). |
 | `prds` | object | Counts of the Epic's scheduler jobs: `total`, `pending`, `running`, `completed`, `failed`, `needsReview`, `quarantined`, `skipped`, `cancelled`. `cancelled` counts PRDs a human cancelled (their row reads `failed` or `needs_review`); a cancelled PRD never counts as `failed` or `needsReview` and never blocks the Epic. See [Cancelled rows](#cancelled-rows). |
 | `verified` | string[] | PRD slugs whose newest validator verdict is VERIFIED. |
-| `refuted` | `{ slug, reason }[]` | PRD slugs whose newest verdict is REFUTED. `reason` is at most 300 characters. |
+| `refuted` | `{ slug, reason, repairedBy? }[]` | PRD slugs whose newest verdict is REFUTED. `reason` is at most 300 characters. `repairedBy` (string[], sorted slugs) is set only when later repairs cleared the PRD: it stays in this list but no longer blocks. See [the refuted rule](#blocked-kinds). |
 | `unvalidated` | string[] | Completed work PRDs with no verdict newer than their finish. |
 | `externalRef` | string or null | Your id, if the Epic was made with one. |
 | `source` | object | `{ producer, fromCwd, fromEpicId, macroId }`, each a string or null. |
@@ -414,7 +414,7 @@ Checked in this order; the first that fits wins.
 | `needs_input` | The agent asked a question and the chat is idle, waiting for a human. |
 | `blocked` | Something stopped the work; see `blocked.kind`. |
 | `working` | The chat is busy, or a PRD job is pending or running. |
-| `verified` | Work PRDs completed and every one has a VERIFIED verdict newer than its finish. Finished PRDs are known from the Epic's check-in events as well as from the queue, so this holds after the queue rows are gone. |
+| `verified` | Work PRDs completed and every one has a VERIFIED verdict newer than its finish, or was repaired (see [the refuted rule](#blocked-kinds)). Finished PRDs are known from the Epic's check-in events as well as from the queue, so this holds after the queue rows are gone. |
 | `in_review` | Some completed work PRDs still wait for a validator verdict. Finished PRDs are known from the Epic's check-in events as well as from the queue. |
 | `open` | Active, with nothing running and nothing to review. |
 
@@ -424,14 +424,31 @@ Checked in this order.
 
 | `blocked.kind` | Meaning |
 | --- | --- |
-| `refuted` | A validator REFUTED a PRD. |
+| `refuted` | A validator REFUTED a PRD, and it is not cleared yet. |
 | `failed` | A PRD job failed (cancelled rows do not count). |
 | `needs_review` | A PRD job is parked for review. |
 | `quarantined` | A PRD job is quarantined. |
 
 The refuted rule: verdicts are read over the Epic's whole history, keyed by PRD slug, and the **newest**
-wins. A refuted PRD keeps the Epic `blocked` until a validator later **verifies that same PRD**. A
-verdict on a different PRD (for example a fix PRD) does not clear it.
+wins. A refuted PRD keeps the Epic `blocked` until one of these happens:
+
+1. A validator later **verifies that same PRD**.
+2. **Every later repair of it passed.** A repair is a PRD whose `fixes` names the refuted one. It counts
+   when it finished after the REFUTED verdict, or is still in the queue. At least one must exist. A repair
+   passes when a validator verifies it at or after its finish, or when it was refuted and its own repairs passed.
+
+A repair that failed, is still pending or running, or has no verdict since its finish does not clear the
+PRD. A cancelled or skipped repair that never finished is not counted. A verdict on a PRD that is not linked
+by `fixes` clears nothing.
+
+Two more links count as naming the refuted PRD:
+
+- **A refuted validator** (a `validate-` slug): a repair may name any one PRD in the validator's `dependsOn`.
+- **A made-up label** (a slug that matches no known PRD): a repair may name the validator that gave the verdict.
+
+A finished PRD whose queue row is gone is known from its check-in. If it ended `failed` or `needs_review`,
+it stops blocking once it is verified after that stop, or repaired as in 2, counting from the stop. It then
+counts as `completed` in `prds`. While its queue row is still there, it blocks.
 
 ### The receipt (opt-in)
 

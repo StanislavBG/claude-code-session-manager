@@ -355,7 +355,8 @@ Rules:
       one entry per PRD it repairs, including a PRD a validator `VERIFIED` whose bug was found later
       (an escape). Why: escapes are counted from `fixes`. The new validate PRD has one criterion per fix
       PRD and one per PRD the earlier validator marked `REFUTED`, each cited by slug. Why: a
-      refuted PRD keeps its Epic blocked until a validator verifies that same PRD. A PRD marked
+      refuted PRD blocks its Epic until it is verified itself or every later repair of it is
+      verified; `fixes` is what links a repair to it. A PRD marked
       `REFUTED` again after its fix wave, on the same criterion, gets no third fix wave: put it
       under Needs you (rule 6) with the validator's reason and what was tried. Why: a second miss on the same criterion means the plan is wrong, and another
       wave would repeat it. A Not validated list means validate exactly those PRDs here. All

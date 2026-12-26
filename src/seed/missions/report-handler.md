@@ -34,7 +34,7 @@ Return it too when the recent turns show the chat promised such a step, even if 
    A PRD refuted twice on the same criterion → `needs-chat`. Why: a second miss means the plan is wrong.
 3. Give every finding and every `REFUTED` PRD one outcome: a fix PRD, or a one-line close reason in `summary` when there is nothing to fix. A `REFUTED` PRD closed that way still goes in step 4's validate PRD.
    Every fix PRD sets `fixes: [{ prd, missKind, reason }]`, one entry per PRD it repairs; `reason` is one line of at most 200 characters. `missKind` is the record's value, or one of `not-landed`, `gate-red`, `behavior-wrong`, `not-checked-live`, `missing-test`, `regression`, `spec-gap`, `security`, `docs-drift`, `other`.
-4. Add one new validate PRD for the wave: one criterion per fix PRD, per refuted PRD and per Not validated PRD, each citing its slug. Why: a refuted PRD blocks its Epic until a validator verifies that same PRD. Skip it only when there is none of the three.
+4. Add one new validate PRD for the wave: one criterion per fix PRD, per refuted PRD and per Not validated PRD, each citing its slug. Why: a refuted PRD blocks its Epic until it is verified itself or every later repair of it is verified; `fixes` is what links a repair to it. Skip it only when there is none of the three.
    - `agentType: "validator"`, `tag: "build"`, a new slug `validate-<short-name>`, title `Validate: <plain goal>`
    - `dependsOn`: every fix PRD
    - the last criterion: write `session-manager-operations/plan-records/<epic-id>/<validate-slug>.md`, never commit it

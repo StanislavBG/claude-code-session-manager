@@ -2535,6 +2535,454 @@ enum Permissions {
       },
     ],
   },
+  '0013-supervised-stop.patch': {
+    rows: ['SM feature: a supervised Linux run needs no OS stop monitor; Session Manager stops it, and the run ends when stdin (SM) is gone'],
+    header: [
+      'SM feature (not a rename): Session Manager is the stop of a supervised run.',
+      'Pop!_OS COSMIC has no GlobalShortcuts portal, so no OS stop monitor starts and',
+      'every drive was refused. With --supervised the Linux client now accepts that:',
+      'SM stops the run with SIGTERM, and the stdin reader (sm_confirm.rs, started when',
+      'the run is set up) reports a stop when stdin ends, which means SM is gone.',
+      'The OS monitor is still tried first and still works. A supervised run whose',
+      'stdin is already closed stops at once, in every mode; this is intended.',
+      'A supervised run never asks for consent on stdin (pass --yes).',
+      'Without --supervised nothing changes: same refusal, and no stdin reader.',
+    ],
+    edits: [
+      {
+        file: 'clients/core/src/sm_confirm.rs',
+        from: String.raw`use std::io::{BufRead, Write};
+use std::sync::mpsc`,
+        to: String.raw`use std::io::{BufRead, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc`,
+      },
+      {
+        file: 'clients/core/src/sm_confirm.rs',
+        from: String.raw`/// The lines of stdin, from one reader thread started on first use. The
+/// channel disconnects at EOF.
+`,
+        to: String.raw`/// Set once stdin ended: SM holds the other end of the pipe for the whole run,
+/// so its end means SM is gone.
+static STDIN_ENDED: AtomicBool = AtomicBool::new(false);
+
+/// Did stdin end (EOF or a read error)? Always false until [stdin_lines]
+/// started the reader. Never blocks.
+pub fn supervisor_gone() -> bool {
+    STDIN_ENDED.load(Ordering::SeqCst)
+}
+
+/// Send each line of input to tx until it ends, then set ended. The flag is
+/// set before tx drops, so whoever sees the disconnect also sees the flag.
+fn read_lines(input: impl BufRead, tx: Sender<String>, ended: &AtomicBool) {
+    for line in input.lines() {
+        let Ok(line) = line else { break };
+        if tx.send(line).is_err() {
+            break;
+        }
+    }
+    ended.store(true, Ordering::SeqCst);
+}
+
+/// The lines of stdin, from one reader thread started on first use (the setup
+/// of a supervised Linux run). The channel disconnects at EOF.
+`,
+      },
+      {
+        file: 'clients/core/src/sm_confirm.rs',
+        from: String.raw`use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};`,
+        to: String.raw`use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};`,
+      },
+      {
+        file: 'clients/core/src/sm_confirm.rs',
+        from: String.raw`            .spawn(move || {
+                for line in std::io::stdin().lock().lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            })
+`,
+        to: String.raw`            .spawn(move || read_lines(std::io::stdin().lock(), tx, &STDIN_ENDED))
+`,
+      },
+      {
+        file: 'clients/core/src/sm_confirm.rs',
+        from: String.raw`    use super::*;
+    use std::sync::mpsc::Sender;
+`,
+        to: String.raw`    use super::*;
+`,
+      },
+      {
+        file: 'clients/core/src/sm_confirm.rs',
+        from: String.raw`    #[test]
+    fn countdown_is_clamped() {
+`,
+        to: String.raw`    #[test]
+    fn the_end_of_stdin_is_recorded_after_its_lines() {
+        let ended = AtomicBool::new(false);
+        let (tx, rx) = pair();
+        read_lines(&b"one\ntwo\n"[..], tx, &ended);
+        assert_eq!(rx.iter().collect::<Vec<_>>(), ["one", "two"]);
+        assert!(ended.load(Ordering::SeqCst), "EOF");
+        // A read error (here: not UTF-8) ends it too.
+        let ended = AtomicBool::new(false);
+        let (tx, rx) = pair();
+        read_lines(&b"one\n\xff\ntwo\n"[..], tx, &ended);
+        assert_eq!(rx.iter().collect::<Vec<_>>(), ["one"]);
+        assert!(ended.load(Ordering::SeqCst), "read error");
+    }
+
+    #[test]
+    fn an_open_stdin_is_not_ended_and_its_end_denies() {
+        static ENDED: AtomicBool = AtomicBool::new(false);
+        /// A pipe: blocks until the writer sends or is dropped (EOF).
+        struct Pipe(Receiver<&'static [u8]>);
+        impl std::io::Read for Pipe {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Ok(bytes) = self.0.recv() else { return Ok(0) };
+                buf[..bytes.len()].copy_from_slice(bytes);
+                Ok(bytes.len())
+            }
+        }
+        let (writer, reader) = channel();
+        let (tx, rx) = pair();
+        let thread = std::thread::spawn(move || read_lines(std::io::BufReader::new(Pipe(reader)), tx, &ENDED));
+        writer.send(&b"one\n"[..]).unwrap();
+        assert_eq!(rx.recv().unwrap(), "one");
+        assert!(!ENDED.load(Ordering::SeqCst));
+        drop(writer);
+        assert!(!wait(&rx, "c1", Duration::from_secs(60), || Duration::ZERO, || false));
+        assert!(ENDED.load(Ordering::SeqCst), "set before the channel disconnects");
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn countdown_is_clamped() {
+`,
+      },
+      {
+        file: 'clients/linux/src/monitor.rs',
+        from: String.raw`    _keep: Option<Sender<Signal>>,
+}
+`,
+        to: String.raw`    _keep: Option<Sender<Signal>>,
+    /// SM patch: true once Session Manager, which stops a supervised run, is
+    /// gone. None: not supervised, or already reported.
+    supervisor_gone: Option<fn() -> bool>,
+}
+`,
+      },
+      {
+        file: 'clients/linux/src/monitor.rs',
+        from: String.raw`                _keep: None,
+`,
+        to: String.raw`                _keep: None,
+                supervisor_gone: None,
+`,
+      },
+      {
+        file: 'clients/linux/src/monitor.rs',
+        from: String.raw`            _keep: Some(tx),
+        }
+    }
+`,
+        to: String.raw`            _keep: Some(tx),
+            supervisor_gone: None,
+        }
+    }
+
+    /// SM patch: also report a stop, once, when gone() turns true.
+    pub fn supervised_by(mut self, gone: fn() -> bool) -> ChannelMonitor {
+        self.supervisor_gone = Some(gone);
+        self
+    }
+`,
+      },
+      {
+        file: 'clients/linux/src/monitor.rs',
+        from: String.raw`                    break;
+                }
+            }
+        }
+        out
+`,
+        to: String.raw`                    break;
+                }
+            }
+        }
+        if self.supervisor_gone.is_some_and(|gone| gone()) {
+            self.supervisor_gone = None;
+            out.extend(stop_events(self.start.elapsed().as_secs_f64()));
+        }
+        out
+`,
+      },
+      {
+        file: 'clients/linux/src/monitor.rs',
+        from: String.raw`    #[test]
+    fn the_stop_shortcut_needs_keys_the_compositor_bound() {
+`,
+        to: String.raw`    #[test]
+    fn a_gone_supervisor_is_one_stop() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static GONE: AtomicBool = AtomicBool::new(false);
+        let (os, _tx) = ChannelMonitor::new();
+        for m in [ChannelMonitor::idle(), os] {
+            GONE.store(false, Ordering::SeqCst);
+            let mut m = m.supervised_by(|| GONE.load(Ordering::SeqCst));
+            for _ in 0..3 {
+                assert!(m.drain().is_empty(), "a live supervisor reports nothing");
+            }
+            GONE.store(true, Ordering::SeqCst);
+            assert!(kills(&m.drain(), &mut InputArbiter::new()), "stops everything");
+            for _ in 0..3 {
+                assert!(m.drain().is_empty(), "reported once");
+            }
+        }
+    }
+
+    #[test]
+    fn the_stop_shortcut_still_works_in_a_supervised_run() {
+        let (m, tx) = ChannelMonitor::new();
+        let mut m = m.supervised_by(|| false);
+        tx.send(Signal::Stop).unwrap();
+        assert!(kills(&m.drain(), &mut InputArbiter::new()));
+        assert!(m.drain().is_empty());
+        drop(tx);
+        assert!(kills(&m.drain(), &mut InputArbiter::new()), "a dead OS monitor too");
+    }
+
+    #[test]
+    fn the_stop_shortcut_needs_keys_the_compositor_bound() {
+`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`use freefall_client_core::consent::Gate;
+`,
+        to: String.raw`use freefall_client_core::consent::{self, Gate};
+`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`use freefall_client_core::session::UserMonitor;
+`,
+        to: String.raw`use freefall_client_core::session::UserMonitor;
+use freefall_client_core::sm_confirm;
+`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`/// Shown before the first frame: what is shared, with whom, and how to stop.
+pub fn disclosure(a: &Args) -> String {
+`,
+        to: String.raw`/// Shown before the first frame: what is shared, with whom, and how to stop.
+/// os_monitor: did an OS stop monitor (Esc twice, the stop shortcut) start?
+pub fn disclosure(a: &Args, os_monitor: bool) -> String {
+`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`    format!(
+        "Freefall is sharing {what} with the brain at {} until this run ends. \
+         Press Esc twice to stop everything (on Wayland: the stop shortcut you confirm).",
+        a.brain
+    )
+`,
+        to: String.raw`    // SM patch: a supervised run without an OS monitor has only SM's stop.
+    let stop = if a.supervised && !os_monitor {
+        "Stop in Session Manager ends the run."
+    } else {
+        "Press Esc twice to stop everything (on Wayland: the stop shortcut you confirm)."
+    };
+    format!(
+        "Freefall is sharing {what} with the brain at {} until this run ends. {stop}",
+        a.brain
+    )
+`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`/// Acting modes need a way for the user to stop the agent.
+pub fn require_monitor(mode: Mode, monitor: Option<ChannelMonitor>) -> Result<ChannelMonitor, String> {
+    match monitor {
+        Some(m) => Ok(m),
+        None if mode.posts_nothing() => Ok(ChannelMonitor::idle()),
+        None => Err(format!(
+            "{} mode needs a way to stop the agent (Esc twice on X11, a bound stop shortcut on Wayland), and none is available",
+            mode.as_str()
+        )),
+    }
+}
+`,
+        to: String.raw`/// Acting modes need a way for the user to stop the agent. SM patch: in a
+/// supervised run that is Session Manager (SIGTERM), so no OS monitor is
+/// needed; supervisor tells when SM is gone, and the monitor then stops the
+/// run. None: not supervised.
+pub fn require_monitor(
+    mode: Mode,
+    monitor: Option<ChannelMonitor>,
+    supervisor: Option<fn() -> bool>,
+) -> Result<ChannelMonitor, String> {
+    let monitor = match monitor {
+        Some(m) => m,
+        None if supervisor.is_some() || mode.posts_nothing() => ChannelMonitor::idle(),
+        None => {
+            return Err(format!(
+                "{} mode needs a way to stop the agent (Esc twice on X11, a bound stop shortcut on Wayland), and none is available",
+                mode.as_str()
+            ));
+        }
+    };
+    Ok(match supervisor {
+        Some(gone) => monitor.supervised_by(gone),
+        None => monitor,
+    })
+}
+`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`    let real = real_backends(a.mode, a.private.as_deref())?;
+    let monitor = require_monitor(a.mode, real.monitor).map_err(|why| with_cause(why, real.monitor_error))?;
+`,
+        to: String.raw`    // SM patch: watch stdin from the start, so the run ends when SM is gone.
+    let supervisor: Option<fn() -> bool> = if a.supervised {
+        sm_confirm::stdin_lines();
+        Some(sm_confirm::supervisor_gone)
+    } else {
+        None
+    };
+    // The reader owns stdin now: a supervised run never asks for consent there.
+    let gate = if a.supervised {
+        Gate::new(consent::default_path(), a.yes, Box::new(|_| None))
+    } else {
+        Gate::terminal(a.yes)
+    };
+    let real = real_backends(a.mode, a.private.as_deref())?;
+    let sharing = disclosure(a, real.monitor.is_some());
+    let monitor =
+        require_monitor(a.mode, real.monitor, supervisor).map_err(|why| with_cause(why, real.monitor_error))?;
+`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`        consent: Some(Gate::terminal(a.yes).sharing(disclosure(a))),
+`,
+        to: String.raw`        consent: Some(gate.sharing(sharing)),
+`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`        assert!(disclosure(&full).contains("full screen") && disclosure(&full).contains("Esc twice"));
+`,
+        to: String.raw`        assert!(disclosure(&full, true).contains("full screen") && disclosure(&full, true).contains("Esc twice"));
+`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`assert!(disclosure(&private).contains(`,
+        to: String.raw`assert!(disclosure(&private, true).contains(`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`assert!(require_monitor(Mode::DryRun, None).is_ok());`,
+        to: String.raw`assert!(require_monitor(Mode::DryRun, None, None).is_ok());`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`assert!(require_monitor(Mode::Guide, None).is_ok());`,
+        to: String.raw`assert!(require_monitor(Mode::Guide, None, None).is_ok());`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`require_monitor(Mode::Background, None)`,
+        to: String.raw`require_monitor(Mode::Background, None, None)`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`require_monitor(Mode::Background, Some(ChannelMonitor::new().0))`,
+        to: String.raw`require_monitor(Mode::Background, Some(ChannelMonitor::new().0), None)`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`require_monitor(mode, None).unwrap()`,
+        to: String.raw`require_monitor(mode, None, None).unwrap()`,
+      },
+      {
+        file: 'clients/linux/src/lib.rs',
+        from: String.raw`    #[test]
+    fn a_dry_run_without_a_stop_monitor_keeps_running() {
+`,
+        to: String.raw`    // SM patch 0013: Session Manager is the stop of a supervised run.
+    #[test]
+    fn a_supervised_run_needs_no_os_monitor_and_stops_when_the_supervisor_is_gone() {
+        for mode in [Mode::DryRun, Mode::Guide, Mode::Background, Mode::Drive] {
+            let mut live = require_monitor(mode, None, Some(|| false)).unwrap();
+            assert!(live.drain().is_empty() && live.drain().is_empty());
+            let mut gone = require_monitor(mode, None, Some(|| true)).unwrap();
+            assert_eq!(gone.drain().len(), 2, "{}: Esc twice on the first drain", mode.as_str());
+            assert!(gone.drain().is_empty(), "reported once");
+        }
+        // With an OS monitor: its own stop still works, and the probe is attached.
+        let (os, tx) = ChannelMonitor::new();
+        let mut m = require_monitor(Mode::Drive, Some(os), Some(|| false)).unwrap();
+        tx.send(monitor::Signal::Stop).unwrap();
+        assert_eq!(m.drain().len(), 2);
+        let (os, _tx) = ChannelMonitor::new();
+        let mut m = require_monitor(Mode::Drive, Some(os), Some(|| true)).unwrap();
+        assert_eq!(m.drain().len(), 2);
+    }
+
+    #[test]
+    fn an_unsupervised_run_without_an_os_monitor_is_refused_with_the_cause() {
+        for mode in [Mode::Background, Mode::Drive] {
+            let why = require_monitor(mode, None, None).unwrap_err();
+            assert_eq!(
+                with_cause(why, Some("No such interface".into())),
+                format!(
+                    "{} mode needs a way to stop the agent (Esc twice on X11, a bound stop shortcut on Wayland), \
+                     and none is available: No such interface",
+                    mode.as_str()
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_disclosure_names_the_stop_that_works() {
+        const KEYS: &str = "Press Esc twice to stop everything (on Wayland: the stop shortcut you confirm).";
+        let plain = runner::parse_args(&s(&["--fake"])).unwrap();
+        for os_monitor in [true, false] {
+            assert_eq!(
+                disclosure(&plain, os_monitor),
+                format!(
+                    "Freefall is sharing your full screen (display 1) with the brain at {} until this run ends. {KEYS}",
+                    plain.brain
+                )
+            );
+        }
+        let supervised = runner::parse_args(&s(&["--mode", "drive", "--supervised"])).unwrap();
+        assert!(disclosure(&supervised, true).ends_with(KEYS));
+        let line = disclosure(&supervised, false);
+        assert!(line.ends_with("Stop in Session Manager ends the run."), "{line}");
+        assert!(!line.contains("Wayland") && !line.contains("shortcut") && !line.contains("Esc"), "{line}");
+    }
+
+    #[test]
+    fn a_dry_run_without_a_stop_monitor_keeps_running() {
+`,
+      },
+      {
+        file: 'clients/linux/tests/xvfb_e2e.rs',
+        from: String.raw`require_monitor(Mode::DryRun, real.monitor)`,
+        to: String.raw`require_monitor(Mode::DryRun, real.monitor, None)`,
+      },
+    ],
+  },
 };
 
 /**

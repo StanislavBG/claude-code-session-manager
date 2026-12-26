@@ -21,6 +21,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { schemas, validated } = require('../../../ipcSchemas.cjs');
 const { mergeEpicToMainViaIpc } = require('../epicWorktreeMerge.cjs');
+const { restoreEpicWorktree } = require('../epicSpawnCwd.cjs');
 const { getEpicChanges } = require('../epicChanges.cjs');
 const gitWorktree = require('../../git/gitWorktree.cjs');
 const config = require('../../../config.cjs');
@@ -371,6 +372,36 @@ test('keepCheckout: later commits land with a second merge, and a completion mer
   expect(done).toEqual({ ok: true, status: 'merged', integrated: false });
   expect(fs.existsSync(dir)).toBe(false);
   expect(git(['branch', '--list', branch], cwd).trim()).toBe('');
+});
+
+test('restoreEpicWorktree brings back a merged Epic, uncommitted edits included, from the refs the merge itself wrote', async () => {
+  const { cwd, dir, branch, merge } = await mkKeepEpic('epic-merge-restore');
+  // The restore copies an approval entry in the Claude config; keep it off the real home folder.
+  const savedConfigDir = process.env.CLAUDE_CONFIG_DIR;
+  const configDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-epicworktreemerge-cfg-'));
+  process.env.CLAUDE_CONFIG_DIR = configDir;
+  try {
+    commitFile(dir, 'one.txt', '1\n');
+    fs.writeFileSync(path.join(dir, 'README.md'), 'uncommitted\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'new.txt'), 'untracked\n', 'utf8');
+
+    expect(await merge({ stopPreview: async () => {} })).toEqual({ ok: true, status: 'merged', integrated: true });
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(git(['branch', '--list', branch], cwd).trim()).toBe('');
+    commitFile(cwd, 'main.txt', 'main\n'); // so the project's HEAD is not the Epic's old tip
+
+    expect(restoreEpicWorktree({ dir, branch, baseCwd: cwd })).toBe(true);
+    expect(git(['symbolic-ref', 'HEAD'], dir).trim()).toBe(`refs/heads/${branch}`);
+    expect(tipOf(cwd, `refs/heads/${branch}`)).toBe(tipOf(cwd, 'HEAD'));
+    expect(git(['status', '--porcelain'], dir)).toBe(' M README.md\n?? new.txt\n');
+    expect(fs.readFileSync(path.join(dir, 'README.md'), 'utf8')).toBe('uncommitted\n');
+    expect(fs.readFileSync(path.join(dir, 'new.txt'), 'utf8')).toBe('untracked\n');
+  } finally {
+    if (savedConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = savedConfigDir;
+    // The restored worktree is locked, so one --force is not enough.
+    try { git(['worktree', 'remove', '--force', '--force', dir], cwd); } catch { /* never restored */ }
+    await fsp.rm(configDir, { recursive: true, force: true });
+  }
 });
 
 test('keepCheckout: after a replay landing the review range holds only the session\'s later edits, not other work on main', async () => {

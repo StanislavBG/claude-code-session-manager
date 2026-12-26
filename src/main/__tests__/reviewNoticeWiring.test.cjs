@@ -58,6 +58,7 @@ afterAll(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 const MIN_MS = 60_000;
@@ -468,6 +469,121 @@ test('a failed queue read or write never throws', async () => {
   await expect(scheduler.recordMissingReviewNotices({ now: NOW })).resolves.toBeUndefined();
 });
 
+// --- a failed row whose automatic resets are used up ---
+
+const { FAILED_AUTORESET_CAP } = require('../scheduler/reviewLadder.cjs');
+
+// Fails for good at `failedAt`. The older needs_review entry must never set the clock.
+function failedForGoodRow(failedAt, overrides = {}) {
+  return {
+    slug: 'failed-a', cwd: PROJECT_CWD, epicId: 'epic-1', status: 'failed', error: 'time limit reached',
+    failedAutoResetAttempts: FAILED_AUTORESET_CAP,
+    statusHistory: [
+      { from: 'running', to: 'failed', at: new Date(Date.parse(failedAt) - 900 * MIN_MS).toISOString() },
+      { from: 'running', to: 'needs_review', at: new Date(Date.parse(failedAt) - 600 * MIN_MS).toISOString() },
+      { from: 'running', to: 'failed', at: failedAt },
+    ],
+    ...overrides,
+  };
+}
+
+const waitingBehind = (slug, dependsOn) => ({ slug, cwd: PROJECT_CWD, epicId: 'epic-1', status: 'pending', dependsOn: [dependsOn] });
+
+test('a job that failed for good reports a standstill once, after 20 minutes', async () => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  const job = failedForGoodRow(minutesAgo(0));
+  mockQueueStore([job, waitingBehind('wait-b', 'failed-a'), waitingBehind('wait-c', 'wait-b')]);
+  const appendResponseEvent = vi.fn().mockResolvedValue(true);
+  const passAt = async (minutes) => {
+    const now = NOW + minutes * MIN_MS;
+    await scheduler.recordMissingReviewNotices({ now });
+    await scheduler.flushDueReviewNotices({ appendResponseEvent, now });
+  };
+
+  await passAt(10);
+  expect(job.reviewNotice).toMatchObject({
+    cause: 'failed_retries_used_up', epicId: 'epic-1', firstParkedAt: minutesAgo(0), sentAt: null,
+  });
+  expect(appendResponseEvent).not.toHaveBeenCalled();
+
+  await passAt(21);
+  expect(appendResponseEvent).toHaveBeenCalledTimes(1);
+  const [cwd, epicId, message] = appendResponseEvent.mock.calls[0];
+  expect([cwd, epicId]).toEqual([PROJECT_CWD, 'epic-1']);
+  expect(message).toContain('wait-b');
+  expect(message).toContain('wait-c');
+  expect(job.reviewNotice.sentAt).toBe(new Date(NOW + 21 * MIN_MS).toISOString());
+
+  await passAt(22);
+  await passAt(600);
+  expect(appendResponseEvent).toHaveBeenCalledTimes(1);
+  expect(job.status).toBe('failed');
+});
+
+test('a job that failed for good days ago, before notices covered it, gets exactly one message', async () => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  const job = failedForGoodRow(minutesAgo(5 * 24 * 60));
+  mockQueueStore([job]);
+  const appendResponseEvent = vi.fn().mockResolvedValue(true);
+
+  for (const now of [NOW, NOW + MIN_MS, NOW + 600 * MIN_MS]) {
+    await scheduler.recordMissingReviewNotices({ now });
+    await scheduler.flushDueReviewNotices({ appendResponseEvent, now });
+  }
+
+  expect(appendResponseEvent).toHaveBeenCalledTimes(1);
+  expect(job.reviewNotice).toMatchObject({ firstParkedAt: minutesAgo(5 * 24 * 60), sentAt: new Date(NOW).toISOString() });
+});
+
+test.each([
+  ['with resets left', { failedAutoResetAttempts: FAILED_AUTORESET_CAP - 1 }],
+  ['that was cancelled', { cancelledAt: minutesAgo(250) }],
+  ['of a report handler', { agentType: 'report-handler' }],
+])('a failed row %s gets no notice', async (_name, extra) => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  const job = failedForGoodRow(minutesAgo(250), extra);
+  const { writeSplit } = mockQueueStore([job]);
+
+  await scheduler.recordMissingReviewNotices({ now: NOW });
+
+  expect(job.reviewNotice).toBeUndefined();
+  expect(writeSplit).not.toHaveBeenCalled();
+});
+
+test('a failed row that was reset while the message was sent is not stamped', async () => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  const job = failedForGoodRow(minutesAgo(250));
+  mockQueueStore([job]);
+  await scheduler.recordMissingReviewNotices({ now: NOW });
+  const appendResponseEvent = vi.fn().mockImplementation(async () => {
+    job.failedAutoResetAttempts = 0;
+    return true;
+  });
+
+  await scheduler.flushDueReviewNotices({ appendResponseEvent, now: NOW });
+
+  expect(appendResponseEvent).toHaveBeenCalledTimes(1);
+  expect(job.reviewNotice.sentAt).toBeNull();
+});
+
+test('the later 24 hour skip sends its own message after the failed one was sent', async () => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  const job = failedForGoodRow(minutesAgo(250));
+  mockQueueStore([job]);
+  const appendResponseEvent = vi.fn().mockResolvedValue(true);
+  await scheduler.recordMissingReviewNotices({ now: NOW });
+  await scheduler.flushDueReviewNotices({ appendResponseEvent, now: NOW });
+  expect(appendResponseEvent).toHaveBeenCalledTimes(1);
+
+  expect(scheduler.applyStuckFailedAutoSkip(job, 24 * 60 * MIN_MS)).toBe('skipped');
+  expect(job.reviewNotice.sentAt).toBeNull();
+  await scheduler.flushDueReviewNotices({ appendResponseEvent, now: NOW + MIN_MS });
+  await scheduler.flushDueReviewNotices({ appendResponseEvent, now: NOW + 2 * MIN_MS });
+
+  expect(appendResponseEvent).toHaveBeenCalledTimes(2);
+  expect(appendResponseEvent.mock.calls[1][2]).toContain('gave up and skipped the job');
+});
+
 // --- rescheduleIntervalTick: the hold-expiry gap ---
 //
 // Before this fix, flushDueReviewNotices only ran from inside the ladder's
@@ -541,6 +657,23 @@ test.each([
   try {
     scheduler.rescheduleIntervalTick();
     await vi.waitFor(() => expect(job.reviewNotice?.sentAt).toBeTruthy());
+  } finally {
+    scheduler._setPeriodicReverifyEnabledForTests(true);
+  }
+});
+
+test('one interval pass sends the recorded notice of a job that failed for good', async () => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  const failedAt = minutesAgo(25, Date.now());
+  const job = failedForGoodRow(failedAt, {
+    reviewNotice: { ...parkedJob().reviewNotice, cause: 'failed_retries_used_up', firstParkedAt: failedAt },
+  });
+  mockQueueStore([job, waitingBehind('wait-b', 'failed-a')]);
+  scheduler._setPeriodicReverifyEnabledForTests(false);
+  try {
+    scheduler.rescheduleIntervalTick();
+    await vi.waitFor(() => expect(job.reviewNotice.sentAt).toBeTruthy());
+    expect(job.status).toBe('failed');
   } finally {
     scheduler._setPeriodicReverifyEnabledForTests(true);
   }

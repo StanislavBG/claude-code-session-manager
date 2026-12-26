@@ -6688,7 +6688,7 @@ let reviewNoticeFlushPending = null;
 /**
  * flushDueReviewNotices() → Promise<void>
  *
- * The only path that still sends a needs_review notice. Reads
+ * The only path that still sends a notice for a stopped row. Reads
  * the live queue, asks reviewNotice.cjs's selectDueReviewNotices which (cwd,
  * Epic, cause) groups have gone quiet — the ladder gave up
  * (needsReviewAutoResolvedSkip) or the hold time passed (holdMsFromEnv) —
@@ -6703,7 +6703,8 @@ let reviewNoticeFlushPending = null;
  * treated as reason `'error'`.
  *
  * What each outcome does to reviewNotice.sentAt, per row still at its
- * snapshotted (firstParkedAt, cause) and still needs_review/skipped live:
+ * snapshotted (firstParkedAt, cause) and still needs_review, failed for good or
+ * skipped live:
  *   - ok, or a refusal with any reason OTHER than 'error': stamp sentAt now.
  *     A refusal is logged (today it was silent) but is otherwise treated as
  *     permanent — a deleted Epic or a completed session will never un-refuse
@@ -6747,7 +6748,7 @@ async function flushDueReviewNotices({
         const stampIfLiveMatches = (s, apply) => {
           for (const j of s.jobs) {
             if (!slugs.has(j.slug) || !j.reviewNotice || j.reviewNotice.sentAt) continue;
-            if (j.status !== 'needs_review' && j.status !== 'skipped') continue;
+            if (!isStoppedForNotice(j) && j.status !== 'skipped') continue;
             const snap = snapshotBySlug.get(j.slug);
             if (j.reviewNotice.firstParkedAt !== snap.firstParkedAt || j.reviewNotice.cause !== snap.cause) continue;
             apply(j);
@@ -6809,10 +6810,16 @@ async function flushDueReviewNotices({
 // a row younger than this is left to it.
 const MISSING_NOTICE_MIN_AGE_MS = 5 * 60_000;
 
-/** When this row parked (ms): its newest needs_review history entry, else finishedAt, else null. */
+/** Stopped until someone acts: parked for review, or failed with no automatic reset coming. */
+function isStoppedForNotice(job) {
+  return job.status === 'needs_review' || reviewLadder.isFailedForGood(job);
+}
+
+/** When this row stopped (ms): its newest history entry into needs_review (or failed, for a failed row), else finishedAt, else null. */
 function parkedAtMs(job) {
   const hist = Array.isArray(job.statusHistory) ? job.statusHistory : [];
-  const parked = hist.findLast((h) => h?.to === 'needs_review');
+  const stoppedAs = job.status === 'failed' ? 'failed' : 'needs_review';
+  const parked = hist.findLast((h) => h?.to === stoppedAs);
   for (const at of [parked?.at, job.finishedAt]) {
     const ms = at ? new Date(at).getTime() : NaN;
     if (Number.isFinite(ms)) return ms;
@@ -6822,7 +6829,7 @@ function parkedAtMs(job) {
 
 /** A stopped row nobody recorded a notice for. An unknown park time counts as old enough. */
 function lacksReviewNotice(job, now) {
-  if (!job || job.status !== 'needs_review' || job.reviewNotice) return false;
+  if (!job || job.reviewNotice || !isStoppedForNotice(job)) return false;
   if (job.agentType === 'report-handler' || isCancelledRow(job)) return false;
   const parkedMs = parkedAtMs(job);
   return parkedMs === null || now - parkedMs >= MISSING_NOTICE_MIN_AGE_MS;
@@ -6832,7 +6839,8 @@ function lacksReviewNotice(job, now) {
  * recordMissingReviewNotices({ now }) → Promise<void>
  *
  * flushDueReviewNotices only sees rows that carry a reviewNotice, and some
- * ways of parking a job (reapDeadRunningJobs, applyOrphanOutcome) write none.
+ * ways of stopping a job (reapDeadRunningJobs, applyOrphanOutcome, a failure
+ * with its automatic resets used up) write none.
  * This is the one place that catches every such row, so a new way of parking
  * needs no notice code of its own. The hold clock starts when the row parked,
  * not now. Epics are resolved outside the mutate because that reads PRD files.
@@ -18259,7 +18267,7 @@ function rescheduleIntervalTick() {
         recordMissingReviewNotices().then(() => flushDueReviewNotices()).catch(() => {});
       });
   } else if (s.jobs.some((j) => lacksReviewNotice(j, Date.now()) || (j.reviewNotice && !j.reviewNotice.sentAt
-    && (j.status === 'needs_review' || (j.status === 'skipped' && j.needsReviewAutoResolvedSkip))))) {
+    && (isStoppedForNotice(j) || (j.status === 'skipped' && j.needsReviewAutoResolvedSkip))))) {
     // Ladder didn't fire this tick (row ineligible for auto-resolve, or SM_NEEDS_REVIEW_AUTORESOLVE_DISABLE=1) — flush any notice whose hold already expired, reusing this tick's own snapshot for the guard so a tick with nothing unsent reads nothing extra. Status-checked so a row that healed (e.g. a human reset, or a later run that completed) with a leftover unsent notice from a past episode no longer costs a queue read every tick — resetJobFields already deletes the notice outright, but this guard stays defensive in case a notice is ever left behind some other way.
     recordMissingReviewNotices().then(() => flushDueReviewNotices()).catch(() => {});
   }

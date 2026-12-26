@@ -298,3 +298,130 @@ test('closed items older than 14 days are dropped at the next write', async () =
   await store.postNeedsYou(base({ id: 'later' }));
   expect(readFile().items.map((i) => i.id).sort()).toEqual(['fresh', 'later', 'open']);
 });
+
+// --- session notes -------------------------------------------------------------
+
+const SESSION = '11111111-2222-4333-8444-555555555555';
+const note = (over = {}) => ({
+  cwd: path.join(tmp, 'proj'), epicId: 'epic-1', sessionId: SESSION, step: 'Approve the login', why: 'Only you can', ...over,
+});
+const openItems = () => store.listNeedsYou({ status: 'open' });
+/** Everything under tmp: an Epic event log would show up as extra files. */
+const filesUnderTmp = () => fs.readdirSync(tmp, { recursive: true }).map(String);
+
+test('postSessionNote posts one open item without options and returns it', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+  const item = await store.postSessionNote(note());
+  expect(item).toMatchObject({
+    app: 'session.proj', id: `${SESSION}:${Date.now()}`, title: 'Approve the login', why: 'Only you can',
+    epicId: 'epic-1', cwd: path.join(tmp, 'proj'), options: null, status: 'open',
+  });
+  expect(readFile().items).toEqual([item]);
+});
+
+test.each([
+  ['My  Cool (new) app', 'session.My-Cool-new-app'],
+  ['a.b_c-D9', 'session.a.b_c-D9'],
+  ['p'.repeat(60), `session.${'p'.repeat(32)}`],
+])('a session note of project folder %s has app %s', async (folder, app) => {
+  const item = await store.postSessionNote(note({ cwd: path.join(tmp, folder) }));
+  expect(item.app).toBe(app);
+  expect(item.app.length).toBeLessThanOrEqual(40);
+});
+
+test('another text replaces the open note, even in the same millisecond', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+  const first = await store.postSessionNote(note());
+  const second = await store.postSessionNote(note({ step: 'Other step' }));
+  const third = await store.postSessionNote(note({ step: 'Other step', why: 'Other why' }));
+  expect(new Set([first.id, second.id, third.id]).size).toBe(3);
+  expect(await openItems()).toEqual([third]);
+  expect(readFile().items.map((i) => i.status)).toEqual(['withdrawn', 'withdrawn', 'open']);
+});
+
+test('two notes of one session at the same time leave exactly one open', async () => {
+  await Promise.all([store.postSessionNote(note({ step: 'One' })), store.postSessionNote(note({ step: 'Two' }))]);
+  expect((await openItems()).map((i) => i.title)).toEqual(['Two']);
+});
+
+test('the same step and why writes nothing and returns the open note', async () => {
+  const first = await store.postSessionNote(note({ why: undefined }));
+  const before = fs.statSync(paths.needsYouPath(), { bigint: true });
+  expect(await store.postSessionNote(note({ why: undefined }))).toEqual(first);
+  const after = fs.statSync(paths.needsYouPath(), { bigint: true });
+  expect([after.ino, after.mtimeNs]).toEqual([before.ino, before.mtimeNs]);
+});
+
+test('a refused note leaves the old one open', async () => {
+  const first = await store.postSessionNote(note());
+  await expect(store.postSessionNote(note({ step: 'a\nb' }))).rejects.toThrow();
+  await expect(store.postSessionNote(note({ step: 'x'.repeat(201) }))).rejects.toThrow();
+  // the session's next note belongs to a project that is already full
+  for (let i = 0; i < 10; i++) await store.postSessionNote(note({ cwd: path.join(tmp, 'full'), sessionId: `s-${i}` }));
+  await expect(store.postSessionNote(note({ cwd: path.join(tmp, 'full'), step: 'New' })))
+    .rejects.toMatchObject({ code: 'NEEDS_YOU_LIMIT' });
+  expect(await store.listNeedsYou({ app: 'session.proj' })).toEqual([first]);
+});
+
+test('after Done a later note of the same session is a new open note', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+  const first = await store.postSessionNote(note());
+  expect(await store.answerNeedsYou({ app: first.app, id: first.id, answer: store.DONE_ANSWER }))
+    .toMatchObject({ status: 'answered' });
+  const next = await store.postSessionNote(note());
+  expect(next.id).not.toBe(first.id);
+  expect(await openItems()).toEqual([next]);
+});
+
+test('session notes append no Epic event; another linked item still does', async () => {
+  const cwd = path.join(tmp, 'proj');
+  fs.mkdirSync(cwd);
+  await store.postSessionNote(note());
+  const replaced = await store.postSessionNote(note({ step: 'Two' }));
+  await store.answerNeedsYou({ app: replaced.app, id: replaced.id, answer: store.DONE_ANSWER });
+  await store.postSessionNote(note({ step: 'Three' }));
+  await store.clearSessionNotes({ sessionId: SESSION });
+  expect(filesUnderTmp().sort()).toEqual(['needs-you.json', 'proj']);
+  await store.postNeedsYou(base({ epicId: 'epic-1', cwd }));
+  expect(filesUnderTmp().length).toBeGreaterThan(2);
+});
+
+test('clearSessionNotes withdraws only the open notes of that session', async () => {
+  const mine = await store.postSessionNote(note());
+  const other = await store.postSessionNote(note({ sessionId: `${SESSION}0` }));
+  const { item: outside } = await store.postNeedsYou(base({ id: `${SESSION}:1` }));
+  expect(await store.clearSessionNotes({ sessionId: SESSION })).toBe(1);
+  expect(await openItems()).toEqual([other, outside]);
+  expect(readFile().items.find((i) => i.id === mine.id).status).toBe('withdrawn');
+});
+
+test('clearSessionNotes writes nothing when none matches', async () => {
+  expect(await store.clearSessionNotes({ sessionId: SESSION })).toBe(0);
+  expect(filesUnderTmp()).toEqual([]);
+  await store.postNeedsYou(base());
+  const before = fs.statSync(paths.needsYouPath(), { bigint: true });
+  expect(await store.clearSessionNotes({ sessionId: SESSION })).toBe(0);
+  const after = fs.statSync(paths.needsYouPath(), { bigint: true });
+  expect([after.ino, after.mtimeNs]).toEqual([before.ino, before.mtimeNs]);
+  fs.writeFileSync(paths.needsYouPath(), '{not json');
+  expect(await store.clearSessionNotes({ sessionId: SESSION })).toBe(0);
+  expect(filesUnderTmp()).toEqual(['needs-you.json']);
+});
+
+test('ten open notes of one project: an eleventh is refused, a replace still works', async () => {
+  for (let i = 0; i < 10; i++) await store.postSessionNote(note({ sessionId: `s-${i}` }));
+  await expect(store.postSessionNote(note())).rejects.toMatchObject({ code: 'NEEDS_YOU_LIMIT' });
+  expect(await store.postSessionNote(note({ sessionId: 's-3', step: 'New' }))).toMatchObject({ title: 'New', status: 'open' });
+  expect(await openItems()).toHaveLength(10);
+});
+
+test('fifty open items in all: a new note is refused, a replace still works', async () => {
+  await store.postSessionNote(note());
+  for (let i = 0; i < 49; i++) await store.postNeedsYou(base({ app: `app${i % 5}`, id: `q-${i}` }));
+  await expect(store.postSessionNote(note({ sessionId: 's-new' }))).rejects.toMatchObject({ code: 'NEEDS_YOU_LIMIT' });
+  expect(await store.postSessionNote(note({ step: 'New' }))).toMatchObject({ title: 'New', status: 'open' });
+  expect(await openItems()).toHaveLength(50);
+});

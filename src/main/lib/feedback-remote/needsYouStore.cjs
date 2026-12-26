@@ -14,6 +14,9 @@
  * Also posts tool-risk 'confirm' requests (app 'tool-risk'): the guard hook
  * appends them to a JSONL and drainConfirmationRequests turns each into one
  * item + one job.confirmation_requested Epic event, deduped by tool + digest.
+ *
+ * Session notes (app 'session.<project>') name a step only the owner can do:
+ * at most one open note per session, and never an Epic event.
  */
 
 const fsp = require('node:fs/promises');
@@ -28,6 +31,10 @@ const MAX_OPEN_PER_APP = 10;
 const MAX_OPEN_TOTAL = 50;
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const STATUSES = /** @type {const} */ (['open', 'answered', 'withdrawn']);
+
+/** App prefix of session notes (postSessionNote). */
+const SESSION_APP_PREFIX = 'session.';
+const MAX_APP_LENGTH = 40;
 
 const AppSchema = z.string().regex(/^[A-Za-z0-9._-]{1,40}$/, 'app must be 1 to 40 letters, digits, . _ or -');
 
@@ -169,11 +176,12 @@ async function writeStore(filePath, items) {
 /**
  * Append one event for an item linked to an Epic (epicId + cwd). Never throws:
  * an append failure is logged so the store write it follows still succeeds.
+ * A session note is not a question, so it never appends one.
  * @param {NeedsYouItem} item
  * @param {Record<string, unknown>} event
  */
 async function emitItemEvent(item, event) {
-  if (!item || !item.epicId || !item.cwd) return;
+  if (!item || !item.epicId || !item.cwd || item.app.startsWith(SESSION_APP_PREFIX)) return;
   try {
     const { appendEpicEvent } = require('../epic/epicEventLog.cjs');
     await appendEpicEvent(item.cwd, item.epicId, event);
@@ -224,6 +232,41 @@ async function postNeedsYou(input) {
   }));
 }
 
+/** Throws NEEDS_YOU_LIMIT when `app`, or the whole store, has no room for one more open item. */
+function assertRoomFor(items, app) {
+  const open = items.filter((it) => it.status === 'open');
+  if (open.filter((it) => it.app === app).length >= MAX_OPEN_PER_APP) {
+    throw limitError(`${app} already has ${MAX_OPEN_PER_APP} open Needs you items.`);
+  }
+  if (open.length >= MAX_OPEN_TOTAL) {
+    throw limitError(`There are already ${MAX_OPEN_TOTAL} open Needs you items.`);
+  }
+}
+
+/**
+ * The stored shape of a new open item.
+ * @param {z.infer<typeof NeedsYouPostSchema>} data
+ * @param {string} now
+ * @returns {NeedsYouItem}
+ */
+function newOpenItem(data, now) {
+  return {
+    app: data.app,
+    id: /** @type {string} */ (data.id),
+    title: data.title,
+    why: data.why ?? '',
+    link: data.link ?? null,
+    options: data.options ?? null,
+    externalRef: data.externalRef ?? null,
+    status: 'open',
+    answer: null,
+    createdAt: now,
+    updatedAt: now,
+    answeredAt: null,
+    ...(data.epicId && data.cwd ? { epicId: data.epicId, cwd: data.cwd } : {}),
+  };
+}
+
 /** postNeedsYou with the Epic event a NEW item appends built by `createdEvent`. */
 async function postItem(input, createdEvent) {
   const data = NeedsYouPostSchema.parse(input);
@@ -245,29 +288,8 @@ async function postItem(input, createdEvent) {
       await writeStore(filePath, items);
       return { item: existing, created: false, changed: true };
     }
-    const open = items.filter((it) => it.status === 'open');
-    if (open.filter((it) => it.app === data.app).length >= MAX_OPEN_PER_APP) {
-      throw limitError(`${data.app} already has ${MAX_OPEN_PER_APP} open Needs you items.`);
-    }
-    if (open.length >= MAX_OPEN_TOTAL) {
-      throw limitError(`There are already ${MAX_OPEN_TOTAL} open Needs you items.`);
-    }
-    /** @type {NeedsYouItem} */
-    const item = {
-      app: data.app,
-      id: /** @type {string} */ (data.id),
-      title: data.title,
-      why: data.why ?? '',
-      link: data.link ?? null,
-      options: data.options ?? null,
-      externalRef: data.externalRef ?? null,
-      status: 'open',
-      answer: null,
-      createdAt: now,
-      updatedAt: now,
-      answeredAt: null,
-      ...(data.epicId && data.cwd ? { epicId: data.epicId, cwd: data.cwd } : {}),
-    };
+    assertRoomFor(items, data.app);
+    const item = newOpenItem(data, now);
     items.push(item);
     await writeStore(filePath, items);
     return { item, created: true, changed: true };
@@ -422,6 +444,81 @@ async function withdrawNeedsYou({ app, id }) {
   });
 }
 
+// --- session notes ---------------------------------------------------------------
+
+const SessionIdSchema = z.string().min(1, 'sessionId is required.');
+
+/** `session.<project folder name>`, made safe for AppSchema. */
+function sessionApp(cwd) {
+  const project = path.basename(cwd).replace(/[^A-Za-z0-9._-]+/g, '-');
+  return `${SESSION_APP_PREFIX}${project}`.slice(0, MAX_APP_LENGTH);
+}
+
+/** The open notes of one session, whatever project each was posted for. */
+function openSessionNotes(items, sessionId) {
+  return items.filter((it) => it.status === 'open'
+    && it.app.startsWith(SESSION_APP_PREFIX) && it.id.startsWith(`${sessionId}:`));
+}
+
+function withdrawAll(notes, now) {
+  for (const it of notes) {
+    it.status = 'withdrawn';
+    it.updatedAt = now;
+  }
+}
+
+/**
+ * Keep one open note per session: a step only the owner can do. Another text
+ * replaces the open note in one write; the same step and why writes nothing.
+ * A refused post throws before the write, so the old note stays open. The id
+ * carries the time because a closed item keeps its id for RETENTION_MS.
+ * @param {{ cwd: string, epicId: string, sessionId: string, step: string, why?: string }} args
+ * @returns {Promise<NeedsYouItem>}
+ */
+async function postSessionNote({ cwd, epicId, sessionId, step, why }) {
+  const sid = SessionIdSchema.parse(sessionId);
+  const data = NeedsYouPostSchema.parse({
+    app: sessionApp(CwdSchema.parse(cwd)), id: `${sid}:${Date.now()}`, title: step, why, epicId, cwd,
+  });
+  const filePath = needsYouPath();
+  return serialize(async () => {
+    const items = await loadForWrite(filePath);
+    const current = openSessionNotes(items, sid);
+    const same = current.find((it) => it.title === data.title && it.why === (data.why ?? ''));
+    if (same) return same;
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    withdrawAll(current, now);
+    assertRoomFor(items, data.app);
+    let stamp = nowMs;
+    while (items.some((it) => it.id === `${sid}:${stamp}`)) stamp++;
+    const item = newOpenItem({ ...data, id: `${sid}:${stamp}` }, now);
+    items.push(item);
+    await writeStore(filePath, items);
+    return item;
+  });
+}
+
+/**
+ * Withdraw every open note of one session. Runs on every owner message, so it
+ * reads with readStore (which never sets a corrupt file aside) and writes only
+ * when a note matched.
+ * @param {{ sessionId: string }} args
+ * @returns {Promise<number>} how many were withdrawn
+ */
+async function clearSessionNotes({ sessionId }) {
+  const sid = SessionIdSchema.parse(sessionId);
+  const filePath = needsYouPath();
+  return serialize(async () => {
+    const { items } = await readStore(filePath);
+    const notes = openSessionNotes(items, sid);
+    if (notes.length === 0) return 0;
+    withdrawAll(notes, new Date().toISOString());
+    await writeStore(filePath, items);
+    return notes.length;
+  });
+}
+
 /** The one answer an item without options accepts: the owner has read it and cleared it. */
 const DONE_ANSWER = 'Done';
 
@@ -455,6 +552,8 @@ module.exports = {
   listNeedsYou,
   postNeedsYou,
   withdrawNeedsYou,
+  postSessionNote,
+  clearSessionNotes,
   answerNeedsYou,
   postConfirmationRequest,
   drainConfirmationRequests,

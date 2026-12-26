@@ -1348,22 +1348,11 @@ if (!isDev) {
     terminateLosingInstance(app);
   } else {
     app.on('second-instance', (_event, argv) => {
-      // `--desktop-stop` (OS custom shortcut): stop the desktop task + Ambient turn, never steal focus.
-      const desktopStop = require('./lib/desktop/desktopStopCommand.cjs');
-      if (desktopStop.wantsDesktopStop(argv)) {
-        void desktopStop.stopFromCommand();
-        return;
-      }
-      // `--voice-toggle` (OS custom shortcut): toggle push-to-talk, never steal focus.
-      if (voiceHotkey.wantsVoiceToggle(argv)) {
-        voiceHotkey.toggleFromCommand();
-        return;
-      }
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-      }
+      require('./lib/process/secondInstance.cjs').handleSecondInstance(argv, {
+        desktopStop: require('./lib/desktop/desktopStopCommand.cjs'),
+        voice: voiceHotkey,
+        getMainWindow: () => mainWindow,
+      });
     });
   }
 }

@@ -1,13 +1,11 @@
 /**
- * desktopStopCommand.test.cjs — `--desktop-stop` argv detection, the three stops it runs,
- * and its place in the second-instance handler of src/main/index.cjs.
+ * desktopStopCommand.test.cjs — `--desktop-stop` argv detection and the three stops it runs.
+ * Its place in the second-instance handler: lib/process/__tests__/secondInstance.test.cjs.
  */
 
 'use strict';
 
 import { test, expect, beforeEach, afterEach, vi } from 'vitest';
-const fs = require('node:fs');
-const path = require('node:path');
 const { DESKTOP_STOP_FLAG, wantsDesktopStop, stopFromCommand } = require('../desktopStopCommand.cjs');
 const routes = require('../desktopAdminRoutes.cjs');
 const ambientBoot = require('../../ambient/ambientBoot.cjs');
@@ -77,20 +75,4 @@ test('nothing running: the real defaults are a quiet no-op', async () => {
   ambientBoot.setAmbientRuntime(null);
   await expect(stopFromCommand()).resolves.toBeUndefined();
   expect(warn).not.toHaveBeenCalled();
-});
-
-test('index.cjs: second-instance tests the stop flag before voice toggle and returns before showing', () => {
-  const src = fs.readFileSync(path.join(__dirname, '../../../index.cjs'), 'utf8');
-  const start = src.indexOf("app.on('second-instance'");
-  expect(start).toBeGreaterThan(-1);
-  const handler = src.slice(start, src.indexOf('\n    });', start));
-  const stopAt = handler.indexOf('wantsDesktopStop(argv)');
-  const voiceAt = handler.indexOf('wantsVoiceToggle(argv)');
-  const showAt = handler.indexOf('mainWindow.show()');
-  expect(stopAt).toBeGreaterThan(-1);
-  expect(voiceAt).toBeGreaterThan(stopAt);
-  expect(showAt).toBeGreaterThan(voiceAt);
-  const branch = handler.slice(stopAt, voiceAt);
-  expect(branch).toMatch(/stopFromCommand\(\);\s*return;\s*\}/);
-  expect(branch).not.toMatch(/mainWindow/);
 });

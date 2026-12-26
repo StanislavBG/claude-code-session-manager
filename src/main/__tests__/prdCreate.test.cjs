@@ -9,7 +9,7 @@
 
 'use strict';
 
-import { test, expect, vi } from 'vitest';
+import { test, expect, vi, describe, beforeAll, beforeEach, afterEach } from 'vitest';
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
@@ -28,6 +28,7 @@ const {
   PRD_CREATE_SLUG_RE,
   registerAdminRoute,
   createPrd,
+  createPrdBatch,
   resolveSourcePromptIdFromClaudeSession,
 } = require('../lib/prd/prdCreate.cjs');
 const { createAdminHttp } = require('../lib/feedback-remote/localAdminHttp.cjs');
@@ -1075,4 +1076,78 @@ test('createPrd refuses an invalid macroId with 400 before burning a number', as
   }
   expect(allocSpy).not.toHaveBeenCalled();
   expect(fs.readdirSync(prdsDir)).toEqual([]);
+});
+
+// ──────────────────────────────────────────── mission loop without estimateMinutes
+
+describe('mission loop round-limit warning', () => {
+  const LIMIT_RE = /mission loop without estimateMinutes/;
+  const MISSION = {
+    outcome: 'A good page',
+    references: [],
+    qualities: [{ id: 'feel', name: 'Feel', guide: 'Reads well.', pass: 7 }],
+  };
+  let savedDisable;
+  let remote;
+
+  beforeAll(() => {
+    // A mission needs a project that can get its own job worktree.
+    const git = (...args) => execFileSync('git', [
+      '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args,
+    ], { cwd: PROJECT_CWD, stdio: 'pipe' });
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'init');
+    const missions = path.join(PROJECT_CWD, '.claude', 'missions');
+    fs.mkdirSync(missions, { recursive: true });
+    fs.writeFileSync(path.join(missions, 'slow-maker.md'),
+      '---\nname: slow-maker\ndescription: d\ndefaultEstimateMinutes: 20\n---\nMake it.\n');
+  });
+
+  beforeEach(async () => {
+    savedDisable = process.env.SM_JOB_WORKTREE_DISABLE;
+    delete process.env.SM_JOB_WORKTREE_DISABLE;
+    remote = makeFakeRemoteWithPrdsDir(await mkTmpPrdsDir());
+  });
+
+  afterEach(() => {
+    if (savedDisable !== undefined) process.env.SM_JOB_WORKTREE_DISABLE = savedDisable;
+  });
+
+  const WAYS = [
+    ['createPrd', (body) => createPrd(body, remote)],
+    ['createPrdBatch', async (body) => {
+      const r = await createPrdBatch([body], remote);
+      return r.ok ? r.prds[0] : r;
+    }],
+  ];
+
+  describe.each(WAYS)('%s', (_name, create) => {
+    const limitWarnings = async (overrides) => {
+      const r = await create(validCreateBody(overrides));
+      expect(r.filename, JSON.stringify(r)).toBeTruthy();
+      return r.warnings.filter((w) => LIMIT_RE.test(w));
+    };
+
+    test('warns once, naming the round limit and how to raise it', async () => {
+      const warnings = await limitWarnings({ mission: MISSION, estimateMinutes: undefined });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('each round is stopped after 45 minutes');
+      expect(warnings[0]).toContain('set estimateMinutes');
+      expect(warnings[0]).toContain('3 times the estimate, at most 180 minutes');
+    });
+
+    test("uses the agentType's defaultEstimateMinutes", async () => {
+      const warnings = await limitWarnings({ mission: MISSION, estimateMinutes: undefined, agentType: 'slow-maker' });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('each round is stopped after 60 minutes');
+    });
+
+    test('is silent for a mission loop with an estimate', async () => {
+      expect(await limitWarnings({ mission: MISSION, estimateMinutes: 30 })).toEqual([]);
+    });
+
+    test('is silent for an ordinary PRD without an estimate', async () => {
+      expect(await limitWarnings({ estimateMinutes: undefined })).toEqual([]);
+    });
+  });
 });

@@ -28,7 +28,7 @@ const { readActiveIndex, withPathLock } = require('../epic/epicMint.cjs');
 const { appendAuditEvent } = require('../telemetry/auditLog.cjs');
 const { resolveProjectContext } = require('../projectRootResolve.cjs');
 const { fixChainDepthOf, baseSlugOf } = require('../scheduler/fixChainDepth.cjs');
-const { DEFAULT_PRD_AGENT_TYPE, assertAgentTypeWritable } = require('./prdAgentType.cjs');
+const { DEFAULT_PRD_AGENT_TYPE, assertAgentTypeWritable, resolvePersonaDefaultEstimate } = require('./prdAgentType.cjs');
 const { bareSlug, resolveDepSlug, findNearMatches, epicOf } = require('./depSlugResolve.cjs');
 const { resolveEpicPrdWriteDir } = require('./prdLocations.cjs');
 const { isFixPlanSlug } = require('../scheduler/fixPlanSlug.cjs');
@@ -43,6 +43,7 @@ const gitExec = require('../git/gitExec.cjs');
 const { worktreeRefusal } = require('../git/gitWorktree.cjs');
 const { parseDeclaredPath } = require('../scheduler/planRecordHarvest.cjs');
 const { qualifiesForReview, planReviewEnabled } = require('../../scheduler/planReviewHold.cjs');
+const budget = require('../../scheduler/budget.cjs');
 
 // Cap on riskTools entries — mirrors ipcSchemas.cjs RiskToolsSchema.
 const RISK_TOOLS_MAX = 20;
@@ -144,6 +145,23 @@ const MISSION_LOST_ERROR = 'mission was not written to the PRD frontmatter';
 
 /** Sizing rules are for one-pass PRDs; a mission works in rounds. */
 const sizingWarningsFor = (input) => (input.mission ? [] : sizingWarnings(input));
+
+/**
+ * A mission loop without an estimate gets the default time limit in every round.
+ * Resolved as the job spawn does it (scheduler.cjs executeJob), so the number is
+ * the one the watchdog will use.
+ * @returns {string[]} empty, or one warning
+ */
+function missionEstimateWarnings(input) {
+  if (!input.mission || input.estimateMinutes > 0) return [];
+  const minutes = (ms) => Math.round(ms / 60_000);
+  const limitMs = budget.computeJobBudgetMs(budget.resolveBudgetEstimate({
+    personaEstimate: resolvePersonaDefaultEstimate(input.cwd, input.agentType || DEFAULT_PRD_AGENT_TYPE),
+  }));
+  return [`mission loop without estimateMinutes: each round is stopped after ${minutes(limitMs)} minutes. `
+    + 'If a round needs longer (long renders or builds), set estimateMinutes; the limit is '
+    + `${budget.JOB_BUDGET_FACTOR} times the estimate, at most ${minutes(budget.JOB_BUDGET_CEILING_MS)} minutes.`];
+}
 
 /**
  * Validate + normalize a `riskTools` value — the ONE check shared by
@@ -1238,7 +1256,7 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
     if (opts.dryRun) {
       return {
         ok: true, dryRun: true, slug, input, gateCommands, filesList,
-        inheritedPlanId, duplicateAllowed, warnings: [...extraWarnings, ...sizingWarningsFor(input), ...sandboxWarnings(input), ...mcpReachWarnings(input, mcpReachDeps)],
+        inheritedPlanId, duplicateAllowed, warnings: [...extraWarnings, ...sizingWarningsFor(input), ...missionEstimateWarnings(input), ...sandboxWarnings(input), ...mcpReachWarnings(input, mcpReachDeps)],
       };
     }
 
@@ -1332,7 +1350,7 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
     // Advisory only (PRD 1403 sizing warnings + gate-and-files-in-PRD-body
     // absent/none-gate warnings) — never blocks the write. See prdSizing.cjs
     // and prdGateFiles.cjs.
-    warnings: [...extraWarnings, ...sizingWarningsFor(input), ...sandboxWarnings(input), ...mcpReachWarnings(input, mcpReachDeps)],
+    warnings: [...extraWarnings, ...sizingWarningsFor(input), ...missionEstimateWarnings(input), ...sandboxWarnings(input), ...mcpReachWarnings(input, mcpReachDeps)],
   };
 }
 

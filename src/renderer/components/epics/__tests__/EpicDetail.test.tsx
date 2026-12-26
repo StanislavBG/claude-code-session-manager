@@ -5,6 +5,7 @@ import { act } from 'react-dom/test-utils'
 import { describe, expect, it, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { flushAsync } from '../../../testUtils/domFlush'
 import { fakePromptSessionsCreate } from '../../../testUtils/fakePromptSessionsCreate'
+import { SESSION_COLUMN_CLASS, SESSION_GUTTER_CLASS } from '../feedColumn'
 
 /**
  * EpicDetail (PRD 827-epic-detail-view) — the right-pane Epic detail shell +
@@ -709,11 +710,14 @@ describe('EpicDetail (PRD 827)', () => {
     const el = mount(createElement(EpicDetail, { promptSession: session }))
 
     const body = el.querySelector('[data-testid="epic-detail-body"]')!
-    expect(body.className).toContain('px-6')
+    expect(body.classList.contains(SESSION_GUTTER_CLASS)).toBe(true)
     expect(body.className).toContain('py-3')
     const wrap = el.querySelector('[data-testid="epic-feed-wrap"]')!
-    expect(wrap.className).toContain('max-w-[1200px]')
-    expect(wrap.className).not.toContain('max-w-[760px]')
+    for (const c of SESSION_COLUMN_CLASS.split(' ')) expect(wrap.classList.contains(c), c).toBe(true)
+    // The header is the page's toolbar: same gutter, full pane width, and the size container for DetailMenu.
+    const header = el.querySelector('[data-testid="epic-detail"] > header')!
+    for (const c of [SESSION_GUTTER_CLASS, '[container-type:inline-size]', 'relative', 'z-10']) expect(header.classList.contains(c), c).toBe(true)
+    expect(header.className).not.toContain('max-w-')
     const rendered = Array.from(body.querySelectorAll('[id^="epic-detail-turn-"], [data-testid="epic-prd-event"]'))
     expect(rendered).toHaveLength(3)
     expect(rendered[0].textContent).toContain('earliest turn')

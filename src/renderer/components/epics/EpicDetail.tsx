@@ -50,7 +50,7 @@ import { useScheduledPrds } from '../../lib/useScheduledPrds'
 import type { ScheduleJob } from '../../../preload/api'
 import { parseTranscriptTurns, selectNewTurns } from '../../lib/terminalHandoffTranscript'
 import { useChatPrefs, resolveProjectVerbosity } from '../../state/chatPrefs'
-import { EPIC_FEED_COLUMN_CLASS } from './feedColumn'
+import { EPIC_FEED_COLUMN_CLASS, SESSION_COLUMN_CLASS, SESSION_GUTTER_CLASS } from './feedColumn'
 import { timeMarkerIdsFor, withTimeMarker } from './timeMarkers'
 import {
   ASSISTANT_CLAMP_CHARS,
@@ -240,7 +240,7 @@ function EpicTitle({ epicId, title, goal }: { epicId: string; title: string; goa
         placeholder="Title"
         aria-label="Session title"
         data-testid="epic-detail-title-input"
-        className="w-full min-w-0 max-w-[700px] rounded-md border border-rule bg-bg-elev px-2 py-1 font-serif text-2xl font-semibold leading-tight text-fg outline-none focus:border-accent"
+        className="w-full min-w-0 rounded-md border border-rule bg-bg-elev px-2 py-1 font-serif text-2xl font-semibold leading-tight text-fg outline-none focus:border-accent"
       />
       <button
         type="button"
@@ -1118,7 +1118,9 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg" data-testid="epic-detail">
-      <header className="shrink-0 border-b border-line px-6 pt-3">
+      {/* The size container DetailMenu's cqw width reads. z-10 keeps its open menu above the scroller below,
+          whatever stacking context the container makes. */}
+      <header className={`relative z-10 shrink-0 border-b border-line pt-3 [container-type:inline-size] ${SESSION_GUTTER_CLASS}`}>
         {/* Tags sit above the row so the title h1 and the actions share one row at every level. */}
         <div className="mb-1 flex min-w-0 items-center gap-2" data-testid="epic-detail-tags">
           <StatusPill tone={chatTone} />
@@ -1277,9 +1279,9 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
           <EpicTerminalPane key={sessionId} epicId={epicId} cwd={cwd} sessionId={sessionId} onReturnToChat={returnToChat} />
         </div>
       ) : (
-      <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-3" data-testid="epic-detail-body">
+      <div ref={scrollRef} className={`min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto py-3 ${SESSION_GUTTER_CLASS}`} data-testid="epic-detail-body">
         {view === 'discussion' && (
-          <div className="mx-auto w-full max-w-[1200px]" data-testid="epic-feed-wrap">
+          <div className={SESSION_COLUMN_CLASS} data-testid="epic-feed-wrap">
           <div className={EPIC_FEED_COLUMN_CLASS}>
             {attachedPrds.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3" data-testid="epic-attached-prds">
@@ -1603,7 +1605,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
         )}
 
         {view === 'prds' && (
-          <div className="grid max-w-[900px] min-w-0 grid-cols-[minmax(0,1fr)] gap-4" data-testid="epic-prds-placeholder">
+          <div className={`${SESSION_COLUMN_CLASS} grid grid-cols-[minmax(0,1fr)] gap-4`} data-testid="epic-prds-placeholder">
             {attachedPrds.length === 0 ? (
               <EmptyPlaceholder text="No PRD yet for this session. Ask Claude in the thread — it will attach here." />
             ) : (
@@ -1622,7 +1624,7 @@ function EpicDetailInner({ promptSession, onQuote }: Props) {
         )}
 
         {view === 'runs' && (
-          <div className="grid max-w-[900px] min-w-0 grid-cols-[minmax(0,1fr)] gap-2" data-testid="epic-runs-placeholder">
+          <div className={`${SESSION_COLUMN_CLASS} grid grid-cols-[minmax(0,1fr)] gap-2`} data-testid="epic-runs-placeholder">
             {runsCount === 0 ? (
               <EmptyPlaceholder text="No agent runs in this session yet." />
             ) : (

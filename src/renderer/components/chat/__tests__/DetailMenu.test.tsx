@@ -27,6 +27,9 @@ describe('DetailMenu', () => {
     expect(host.querySelector('[role="menu"]')).toBeNull()
     click(btn)
     expect(btn.getAttribute('aria-expanded')).toBe('true')
+    const menu = host.querySelector('[role="menu"]')!
+    expect(menu.classList.contains('w-[min(340px,calc(100cqw-3rem))]')).toBe(true)
+    expect(menu.classList.contains('w-[340px]')).toBe(false)
     const items = [...host.querySelectorAll('[role="menuitemradio"]')].map((e) => e.getAttribute('data-testid'))
     expect(items).toEqual(['summary', 'brief', 'standard', 'detail', 'raw'].map((l) => `chat-detail-${l}`))
     expect(q('chat-detail-brief')!.textContent).toMatch(/^Brief/)

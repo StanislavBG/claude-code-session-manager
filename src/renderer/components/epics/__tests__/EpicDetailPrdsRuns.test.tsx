@@ -5,6 +5,7 @@ import { act } from 'react-dom/test-utils'
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { flushAsync } from '../../../testUtils/domFlush'
 import { fakePromptSessionsCreate } from '../../../testUtils/fakePromptSessionsCreate'
+import { SESSION_COLUMN_CLASS } from '../feedColumn'
 
 /**
  * EpicDetail PRDs/Runs tabs (PRD 828-epic-detail-prds-runs) — the PRD file ×
@@ -71,6 +72,12 @@ const flush = async () => {
   await flushAsync(2)
 }
 
+function expectSessionColumn(el: HTMLElement, testid: string) {
+  const wrap = el.querySelector(`[data-testid="${testid}"]`)
+  expect(wrap).not.toBeNull()
+  for (const c of SESSION_COLUMN_CLASS.split(' ')) expect(wrap!.classList.contains(c), c).toBe(true)
+}
+
 function clickTab(el: HTMLElement, label: string) {
   const btn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.startsWith(label)) as HTMLButtonElement
   act(() => {
@@ -102,7 +109,7 @@ describe('EpicDetail PRDs/Runs tabs (PRD 828)', () => {
 
     clickTab(el, 'PRDs')
 
-    expect(el.querySelector('[data-testid="epic-prds-placeholder"]')).not.toBeNull()
+    expectSessionColumn(el, 'epic-prds-placeholder')
     expect(el.querySelector('[data-testid="epic-prd-card"]')).toBeNull()
     expect(el.textContent).toContain('No PRD yet for this session')
   })
@@ -220,6 +227,7 @@ describe('EpicDetail PRDs/Runs tabs (PRD 828)', () => {
     expect(card).not.toBeNull()
     expect(card!.textContent).toContain('completed')
     expect(card!.textContent).not.toContain('draft')
+    expectSessionColumn(el, 'epic-prds-placeholder')
   })
 
   it('shows a cancelled PRD as the neutral cancelled pill next to a real failure', async () => {
@@ -360,6 +368,7 @@ describe('EpicDetail PRDs/Runs tabs (PRD 828)', () => {
     const cards = el.querySelectorAll('[data-testid="epic-run-card"]')
     expect(cards.length).toBe(1)
     expect(cards[0].getAttribute('data-finished')).toBe('true')
+    expectSessionColumn(el, 'epic-runs-placeholder')
     expect(cards[0].textContent).toContain('7-demo-video')
     expect(cards[0].textContent).toContain('Demo Video')
     expect(cards[0].textContent).toContain('completed')
@@ -417,7 +426,7 @@ describe('EpicDetail PRDs/Runs tabs (PRD 828)', () => {
 
     clickTab(el, 'Runs')
 
-    expect(el.querySelector('[data-testid="epic-runs-placeholder"]')).not.toBeNull()
+    expectSessionColumn(el, 'epic-runs-placeholder')
     expect(el.querySelector('[data-testid="epic-run-card"]')).toBeNull()
     expect(el.textContent).toContain('No agent runs in this session yet')
   })

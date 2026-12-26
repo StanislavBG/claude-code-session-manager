@@ -54,7 +54,7 @@ export function DetailMenu({ value, onChange }: { value: ChatVerbosity; onChange
         <div
           role="menu"
           aria-label="Chat detail level"
-          className={`absolute right-0 top-full ${Z.dialog} mt-1 w-[340px] rounded-xl border border-line bg-bg p-1.5 shadow-lg`}
+          className={`absolute right-0 top-full ${Z.dialog} mt-1 w-[min(340px,calc(100cqw-3rem))] rounded-xl border border-line bg-bg p-1.5 shadow-lg`}
         >
           {CHAT_VERBOSITY_DISPLAY_ORDER.map((level) => {
             const checked = level === value

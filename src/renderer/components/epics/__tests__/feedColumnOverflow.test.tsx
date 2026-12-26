@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest'
 import { createRoot } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { EpicQueuePanel } from '../EpicQueuePanel'
-import { EPIC_FEED_COLUMN_CLASS } from '../feedColumn'
+import { EPIC_FEED_COLUMN_CLASS, SESSION_COLUMN_CLASS, SESSION_GUTTER_CLASS } from '../feedColumn'
 import type { PromptTicket, TabChat } from '../../../state/chat'
 
 const t = (id: string, status: PromptTicket['status']): PromptTicket =>
@@ -15,6 +15,11 @@ describe('feed column sizing', () => {
     expect(EPIC_FEED_COLUMN_CLASS).toContain('grid-cols-[minmax(0,1fr)]')
     expect(EPIC_FEED_COLUMN_CLASS).toContain('min-w-0')
     expect(EPIC_FEED_COLUMN_CLASS).not.toContain('max-w-[900px]')
+  })
+
+  it('the session column follows the pane: centred, shrinkable, no fixed px cap', () => {
+    expect(SESSION_COLUMN_CLASS).toBe('mx-auto w-full min-w-0 max-w-[max(75rem,80%)]')
+    expect(SESSION_GUTTER_CLASS).toBe('px-6')
   })
 
   it('EpicQueuePanel root and inner grids use minmax(0,1fr) and min-w-0 truncation', () => {

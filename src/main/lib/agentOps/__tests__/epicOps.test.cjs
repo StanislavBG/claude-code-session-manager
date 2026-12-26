@@ -41,6 +41,8 @@ function setup(over = {}) {
     sendBack: rec('sendBack', { ok: true, delivery: 'x', recorded: { ok: true } }),
     mergeToMain: rec('mergeToMain', { ok: true, status: 'merged', integrated: true }),
     setWorktreeDisabled: rec('setWorktreeDisabled', (_c, d) => d),
+    postSessionNote: rec('postSessionNote', (a) => ({ app: 'session.p', id: 'own:1', title: a.step, why: a.why ?? '', status: 'open', createdAt: '2026-12-26T00:00:00.000Z' })),
+    clearSessionNotes: rec('clearSessionNotes', 1),
     ...(over.epicImpl || {}),
   };
   registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
@@ -51,6 +53,7 @@ function setup(over = {}) {
     appendAuditEvent: () => {},
     sendToRenderer: over.sendToRenderer || ((ch, p) => { sent.push([ch, p]); return true; }),
     epicImpl,
+    onNeedsYouChanged: 'onNeedsYouChanged' in over ? over.onNeedsYouChanged : rec('changed'),
   });
   const call = async (kind, body) => {
     const res = mkRes();
@@ -64,7 +67,7 @@ function setup(over = {}) {
 
 test('registers every epic op with the right kind and quote default', () => {
   const by = Object.fromEntries(epicOps.map((o) => [o.name, o]));
-  for (const n of ['epic.complete', 'epic.worktree_set']) expect(by[n].humanQuote).toBe(false);
+  for (const n of ['epic.complete', 'epic.needs_you', 'epic.worktree_set']) expect(by[n].humanQuote).toBe(false);
   for (const n of ['epic.approve', 'epic.discard', 'epic.reopen', 'epic.comment', 'epic.send_back', 'epic.merge']) {
     expect(by[n].kind).toBe('set');
     expect(by[n].humanQuote).toBe(true);
@@ -102,6 +105,88 @@ describe('epic.complete (was POST /admin/epic/mark-completed)', () => {
     const r = await setup({ sendToRenderer: () => false }).set('epic.complete', {});
     expect(r.status).toBe(500);
     expect(r.body.reason).toMatch(/app_window_unavailable/);
+  });
+});
+
+describe('epic.needs_you', () => {
+  const op = epicOps.find((o) => o.name === 'epic.needs_you');
+
+  test('step posts a note for the calling session, then refreshes Home', async () => {
+    const s = setup();
+    const r = await s.set('epic.needs_you', { step: 'Sign in to npm', why: 'The release waits on it' });
+    expect(r.status).toBe(200);
+    expect(r.body.result).toEqual({ title: 'Sign in to npm', createdAt: '2026-12-26T00:00:00.000Z' });
+    expect(s.calls).toEqual([
+      ['postSessionNote', { cwd: '/p', epicId: 'own', sessionId: 'own', step: 'Sign in to npm', why: 'The release waits on it' }],
+      ['changed'],
+    ]);
+  });
+  test('a second step goes to the store again, which replaces the first', async () => {
+    const s = setup();
+    await s.set('epic.needs_you', { step: 'one' });
+    const r = await s.set('epic.needs_you', { step: 'two' });
+    expect(r.body.result.title).toBe('two');
+    expect(s.calls.map(([n, a]) => [n, a && a.step])).toEqual([
+      ['postSessionNote', 'one'], ['changed', undefined], ['postSessionNote', 'two'], ['changed', undefined],
+    ]);
+  });
+  test('clear takes the note back; nothing to clear does not refresh', async () => {
+    const s = setup();
+    const r = await s.set('epic.needs_you', { clear: true });
+    expect(r.body.result).toEqual({ cleared: 1 });
+    expect(s.calls).toEqual([['clearSessionNotes', { sessionId: 'own' }], ['changed']]);
+    const none = setup({ epicImpl: { clearSessionNotes: async () => 0 } });
+    expect((await none.set('epic.needs_you', { clear: true })).body.result).toEqual({ cleared: 0 });
+    expect(none.calls).toEqual([]);
+  });
+  test('works when no refresh callback is wired', async () => {
+    const s = setup({ onNeedsYouChanged: undefined });
+    expect((await s.set('epic.needs_you', { step: 'x' })).status).toBe(200);
+    expect((await s.set('epic.needs_you', { clear: true })).status).toBe(200);
+  });
+  test.each([[{ step: 'x' }], [{ clear: true }]])('without an Epic %j is refused and touches nothing', async (args) => {
+    const s = setup();
+    expect((await s.set('epic.needs_you', args, { originClaudeSessionId: 'job' })).status).toBe(403);
+    const store = vi.fn();
+    const ctx = { originClaudeSessionId: 'job', epicId: null, cwd: '/p', deps: { epicImpl: { postSessionNote: store, clearSessionNotes: store } } };
+    await expect((async () => op.run(args, ctx))()).rejects.toThrow(/epic_not_found/);
+    expect(store).not.toHaveBeenCalled();
+    expect(s.calls).toEqual([]);
+  });
+  test.each([
+    ['both forms', { step: 'x', clear: true }],
+    ['why beside clear', { why: 'x', clear: true }],
+    ['neither form', {}],
+    ['why alone', { why: 'x' }],
+    ['clear:false', { clear: false }],
+    ['an empty step', { step: '' }],
+    ['a blank step', { step: '  ' }],
+    ['a step of 201 characters', { step: 'x'.repeat(201) }],
+    ['a step with a line break', { step: 'a\nb' }],
+    ['a step with a carriage return', { step: 'a\rb' }],
+    ['a why of 1001 characters', { step: 'x', why: 'x'.repeat(1001) }],
+    ['another session', { step: 'x', epicId: 'prop' }],
+    ['another project', { step: 'x', cwd: '/q' }],
+  ])('refuses %s with invalid_args', async (_n, args) => {
+    const s = setup();
+    const r = await s.set('epic.needs_you', args);
+    expect([r.status, r.body.error]).toEqual([400, 'invalid_args']);
+    expect(s.calls).toEqual([]);
+  });
+  test('accepts the longest step and why', async () => {
+    expect((await setup().set('epic.needs_you', { step: 'x'.repeat(200), why: 'y'.repeat(1000) })).status).toBe(200);
+  });
+  test('a store limit error is the reason, with no refresh', async () => {
+    const s = setup({ epicImpl: { postSessionNote: async () => { throw Object.assign(new Error('session.p already has 10 open Needs you items.'), { code: 'NEEDS_YOU_LIMIT' }); } } });
+    const r = await s.set('epic.needs_you', { step: 'x' });
+    expect(r.status).toBe(500);
+    expect(r.body).toMatchObject({ error: 'op_failed', code: 'NEEDS_YOU_LIMIT', reason: 'session.p already has 10 open Needs you items.' });
+    expect(s.calls).toEqual([]);
+  });
+  test('ops.list says when to use it and what clears it', async () => {
+    const row = (await setup().get('ops.list', {})).body.result.find((o) => o.name === 'epic.needs_you');
+    for (const re of [/nobody watches/, /one note per session/i, /new one replaces/, /next chat message/, /Done on Home/]) expect(row.summary).toMatch(re);
+    expect(Object.keys(row.args.properties).sort()).toEqual(['clear', 'step', 'why']);
   });
 });
 

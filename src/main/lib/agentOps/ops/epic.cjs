@@ -31,6 +31,8 @@ function defaultImpl() {
       require('../../epic/epicWorktreeMerge.cjs').mergeEpicToMainViaIpc(cwd, id, branch, dir, carried, opts),
     setWorktreeDisabled: (/** @type {string} */ cwd, /** @type {boolean} */ d) =>
       require('../../epic/epicWorktreeProjectConfig.cjs').setEpicWorktreeDisabledForProject(cwd, d),
+    postSessionNote: (/** @type {any} */ a) => require('../../feedback-remote/needsYouStore.cjs').postSessionNote(a),
+    clearSessionNotes: (/** @type {any} */ a) => require('../../feedback-remote/needsYouStore.cjs').clearSessionNotes(a),
   };
 }
 
@@ -95,6 +97,19 @@ const targets = z.object({ epicId: ID.optional(), cwd: CWD.optional(), epics: z.
   .refine((a) => !(a.epics && a.cwd !== undefined), { message: 'with epics, give cwd inside each entry' })
   .refine((a) => !a.epics || new Set(a.epics.map((e) => e.epicId)).size === a.epics.length, { message: 'duplicate_epic: a session is listed twice', path: ['epics'] });
 
+/** { step, why? } posts the calling session's note; { clear: true } takes it back. */
+const needsYouArgs = z.object({
+  step: z.string().min(1).max(200)
+    .refine((s) => s.trim() !== '', { message: 'step must not be blank' })
+    .refine((s) => !/[\r\n]/.test(s), { message: 'step must be one line' })
+    .optional(),
+  why: z.string().max(1000).optional(),
+  clear: z.literal(true).optional(),
+})
+  .strict()
+  .refine((a) => (a.step === undefined) !== (a.clear === undefined), { message: 'pass exactly one of step or clear' })
+  .refine((a) => a.why === undefined || a.step !== undefined, { message: 'why goes only with step' });
+
 /**
  * Check every target, and only then hand all of them to the renderer (all or nothing).
  * @param {any} args @param {any} ctx @param {'approve'|'discard'} action
@@ -134,6 +149,27 @@ const ops = [
       if (status === 'completed') throw fail('already_completed', ctx.epicId);
       if (status !== 'active') throw fail('not_active', `${ctx.epicId} is ${status}`);
       return handOff(ctx, { action: 'complete', cwd, epicId: ctx.epicId, claudeSessionId: ctx.originClaudeSessionId });
+    },
+  }),
+  defineOp({
+    name: 'epic.needs_you',
+    kind: 'set',
+    humanQuote: false,
+    summary: "For a turn nobody watches: put one step only the owner can do on Home's Needs you list ({ step, why? }), or take it back ({ clear: true }). One note per session: a new one replaces it, and the owner's next chat message in this session or Done on Home clears it.",
+    args: needsYouArgs,
+    run: async (/** @type {any} */ args, /** @type {any} */ ctx) => {
+      const I = impl(ctx);
+      if (!ctx.epicId) throw fail('epic_not_found', 'the calling session is not an Epic session');
+      const sessionId = ctx.originClaudeSessionId;
+      const changed = () => { if (typeof ctx.deps?.onNeedsYouChanged === 'function') ctx.deps.onNeedsYouChanged(); };
+      if (args.clear) {
+        const cleared = await I.clearSessionNotes({ sessionId });
+        if (cleared > 0) changed();
+        return { cleared };
+      }
+      const item = await I.postSessionNote({ cwd: cwdOf(args, ctx, I), epicId: ctx.epicId, sessionId, step: args.step, why: args.why });
+      changed();
+      return { title: item.title, createdAt: item.createdAt };
     },
   }),
   defineOp({

@@ -24,6 +24,20 @@ picked up automatically; no separate registration step or lint guard.
 Never run the whole e2e suite casually. Running `test:unit` from inside a job worktree
 can delete that worktree — use a scratch `TMPDIR`.
 
+## Running the whole unit suite from an agent
+
+`npm run test:unit` takes 8.5 minutes on a quiet machine and about 14 on a busy one, and an agent's
+command stops after 10. Run four parts, one after the other, each as `timeout 590 npx vitest run <paths>`:
+
+- `src/main/__tests__`
+- `src/main/lib`
+- `src/renderer`
+- `src/main/scheduler/ src/preload/ tests/unit/ scripts/ web/` — keep the slashes: without them
+  `scripts` and `web` also match files in the other parts
+
+Read the `Errors` line too: a run error fails the suite with every test green. To check that a new
+test folder is covered, `npx vitest list --filesOnly` names every file.
+
 ## Real-browser kit tests (`npm run test:kit-browser`)
 
 Demo-video-kit tests that launch real Chromium (they call `havePlaywright()`) are excluded from

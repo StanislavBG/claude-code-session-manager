@@ -1,81 +1,84 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" width="1200" height="700" role="img" aria-labelledby="t d" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif" text-anchor="middle">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 726" width="1200" height="726" role="img" aria-labelledby="t d" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif" text-anchor="middle">
   <title id="t">An ordinary job beside a mission loop</title>
   <desc id="d">An ordinary job runs once and is checked once. In a mission loop one maker keeps working through rounds. A new judge scores each round and sends notes to the next round. Only the best round is kept, here round 2.</desc>
-  <rect width="1200" height="700" fill="#ffffff"/>
+  <rect width="1200" height="726" fill="#ffffff"/>
 
   <!-- Ordinary job -->
-  <rect x="24" y="16" width="372" height="668" rx="20" fill="#f3f4f6"/>
-  <text x="210" y="66" font-size="38" font-weight="bold" fill="#1f2937">Ordinary job</text>
-  <text x="210" y="104" font-size="24" fill="#1f2937">One run, one check</text>
-  <rect x="64" y="136" width="292" height="136" rx="14" fill="#dbeafe" stroke="#1d4ed8" stroke-width="3"/>
-  <text x="210" y="198" font-size="32" font-weight="bold" fill="#1f2937">Worker</text>
-  <text x="210" y="234" font-size="24" fill="#1f2937">runs once</text>
-  <rect x="64" y="372" width="292" height="110" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="3"/>
-  <text x="210" y="421" font-size="32" font-weight="bold" fill="#1f2937">Check</text>
-  <text x="210" y="457" font-size="24" fill="#1f2937">happens once</text>
-  <rect x="64" y="546" width="292" height="110" rx="14" fill="#dcfce7" stroke="#15803d" stroke-width="3"/>
-  <text x="210" y="595" font-size="32" font-weight="bold" fill="#1f2937">Result</text>
-  <text x="210" y="631" font-size="24" fill="#1f2937">the only one</text>
-  <path d="M210 273.5V358" fill="none" stroke="#1d4ed8" stroke-width="4"/>
-  <path d="M210 370.5L201 354.5H219Z" fill="#1d4ed8"/>
-  <path d="M210 483.5V532" fill="none" stroke="#15803d" stroke-width="4"/>
-  <path d="M210 544.5L201 528.5H219Z" fill="#15803d"/>
+  <rect x="24" y="24" width="372" height="678" rx="20" fill="#f3f4f6"/>
+  <text x="210" y="90" font-size="38" font-weight="bold" fill="#1f2937">Ordinary job</text>
+  <text x="210" y="128" font-size="24" fill="#1f2937">One run, one check</text>
+  <path d="M210 298V356" fill="none" stroke="#1d4ed8" stroke-width="4"/>
+  <path d="M210 370L201 354H219Z" fill="#1d4ed8"/>
+  <path d="M210 480V538" fill="none" stroke="#15803d" stroke-width="4"/>
+  <path d="M210 552L201 536H219Z" fill="#15803d"/>
+  <rect x="64" y="156" width="292" height="142" rx="14" fill="#dbeafe" stroke="#1d4ed8" stroke-width="3"/>
+  <text x="210" y="221" font-size="32" font-weight="bold" fill="#1f2937">Worker</text>
+  <text x="210" y="257" font-size="24" fill="#1f2937">runs once</text>
+  <rect x="64" y="370" width="292" height="110" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="3"/>
+  <text x="210" y="419" font-size="32" font-weight="bold" fill="#1f2937">Check</text>
+  <text x="210" y="455" font-size="24" fill="#1f2937">happens once</text>
+  <rect x="64" y="552" width="292" height="110" rx="14" fill="#dcfce7" stroke="#15803d" stroke-width="3"/>
+  <text x="210" y="601" font-size="32" font-weight="bold" fill="#1f2937">Result</text>
+  <text x="210" y="637" font-size="24" fill="#1f2937">the only one</text>
 
-  <!-- Mission loop: one maker across all rounds -->
-  <rect x="420" y="16" width="756" height="668" rx="20" fill="#f3f4f6"/>
-  <text x="798" y="66" font-size="38" font-weight="bold" fill="#1f2937">Mission loop</text>
-  <text x="798" y="104" font-size="24" fill="#1f2937">Repeats in rounds, keeps the best</text>
-  <rect x="460" y="136" width="676" height="136" rx="14" fill="#dbeafe" stroke="#1d4ed8" stroke-width="3"/>
-  <text x="798" y="178" font-size="32" font-weight="bold" fill="#1f2937">One maker keeps working</text>
-  <rect x="480" y="198" width="172" height="54" rx="10" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
-  <text x="566" y="234" font-size="26" fill="#1f2937">Round 1</text>
-  <rect x="712" y="198" width="172" height="54" rx="10" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
-  <text x="798" y="234" font-size="26" fill="#1f2937">Round 2</text>
-  <rect x="944" y="198" width="172" height="54" rx="10" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
-  <text x="1030" y="234" font-size="26" fill="#1f2937">Round 3</text>
-  <path d="M653 225H699" fill="none" stroke="#1d4ed8" stroke-width="4"/>
-  <path d="M711 225L695 216V234Z" fill="#1d4ed8"/>
-  <path d="M885 225H931" fill="none" stroke="#1d4ed8" stroke-width="4"/>
-  <path d="M943 225L927 216V234Z" fill="#1d4ed8"/>
+  <!-- Mission loop -->
+  <rect x="420" y="24" width="756" height="678" rx="20" fill="#f3f4f6"/>
+  <text x="798" y="90" font-size="38" font-weight="bold" fill="#1f2937">Mission loop</text>
+  <text x="798" y="128" font-size="24" fill="#1f2937">Repeats in rounds, keeps the best</text>
 
-  <!-- Work goes down to a new judge; notes go up to the next round -->
-  <path d="M566 273.5V358" fill="none" stroke="#1d4ed8" stroke-width="4"/>
-  <path d="M566 370.5L557 354.5H575Z" fill="#1d4ed8"/>
-  <text x="579" y="304" font-size="24" fill="#1d4ed8" text-anchor="start">work</text>
-  <path d="M798 273.5V358" fill="none" stroke="#1d4ed8" stroke-width="4"/>
-  <path d="M798 370.5L789 354.5H807Z" fill="#1d4ed8"/>
-  <text x="811" y="304" font-size="24" fill="#1d4ed8" text-anchor="start">work</text>
-  <path d="M1030 273.5V358" fill="none" stroke="#1d4ed8" stroke-width="4"/>
-  <path d="M1030 370.5L1021 354.5H1039Z" fill="#1d4ed8"/>
-  <text x="1043" y="304" font-size="24" fill="#1d4ed8" text-anchor="start">work</text>
-  <path d="M641 370.5V322H723V286" fill="none" stroke="#7c3aed" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M723 273.5L714 289.5H732Z" fill="#7c3aed"/>
-  <text x="653" y="349" font-size="24" fill="#7c3aed" text-anchor="start">notes</text>
-  <path d="M873 370.5V322H955V286" fill="none" stroke="#7c3aed" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M955 273.5L946 289.5H964Z" fill="#7c3aed"/>
-  <text x="885" y="349" font-size="24" fill="#7c3aed" text-anchor="start">notes</text>
-  <rect x="460" y="372" width="212" height="110" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="3"/>
-  <text x="566" y="421" font-size="32" font-weight="bold" fill="#1f2937">New judge</text>
-  <text x="566" y="457" font-size="24" fill="#1f2937">score 5</text>
-  <rect x="692" y="372" width="212" height="110" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="3"/>
-  <text x="798" y="421" font-size="32" font-weight="bold" fill="#1f2937">New judge</text>
-  <text x="798" y="457" font-size="24" fill="#1f2937">score 9</text>
-  <rect x="924" y="372" width="212" height="110" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="3"/>
-  <text x="1030" y="421" font-size="32" font-weight="bold" fill="#1f2937">New judge</text>
-  <text x="1030" y="457" font-size="24" fill="#1f2937">score 7</text>
+  <!-- Arrows first: the boxes are painted over their ends, so every tip touches a border -->
+  <path d="M566 298V356" fill="none" stroke="#1d4ed8" stroke-width="4"/>
+  <path d="M566 370L557 354H575Z" fill="#1d4ed8"/>
+  <path d="M566 480V538" fill="none" stroke="#6b7280" stroke-width="4"/>
+  <path d="M566 552L557 536H575Z" fill="#6b7280"/>
+  <path d="M798 298V356" fill="none" stroke="#1d4ed8" stroke-width="4"/>
+  <path d="M798 370L789 354H807Z" fill="#1d4ed8"/>
+  <path d="M798 480V538" fill="none" stroke="#15803d" stroke-width="4"/>
+  <path d="M798 552L789 536H807Z" fill="#15803d"/>
+  <path d="M1030 298V356" fill="none" stroke="#1d4ed8" stroke-width="4"/>
+  <path d="M1030 370L1021 354H1039Z" fill="#1d4ed8"/>
+  <path d="M1030 480V538" fill="none" stroke="#6b7280" stroke-width="4"/>
+  <path d="M1030 552L1021 536H1039Z" fill="#6b7280"/>
+
+  <!-- Notes: from a judge up to the next round, drawn lighter than the main path -->
+  <path d="M609 370V334H642M722 334H755V310" fill="none" stroke="#8b5cf6" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M755 298L748 311H762Z" fill="#8b5cf6"/>
+  <text x="682" y="341" font-size="24" fill="#7c3aed">notes</text>
+  <path d="M841 370V334H874M954 334H987V310" fill="none" stroke="#8b5cf6" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M987 298L980 311H994Z" fill="#8b5cf6"/>
+  <text x="914" y="341" font-size="24" fill="#7c3aed">notes</text>
+
+  <!-- One maker across all rounds -->
+  <rect x="460" y="156" width="676" height="142" rx="14" fill="#dbeafe" stroke="#1d4ed8" stroke-width="3"/>
+  <text x="798" y="200" font-size="32" font-weight="bold" fill="#1f2937">One maker keeps working</text>
+  <path d="M652 251H698" fill="none" stroke="#1d4ed8" stroke-width="4"/>
+  <path d="M712 251L696 242V260Z" fill="#1d4ed8"/>
+  <path d="M884 251H930" fill="none" stroke="#1d4ed8" stroke-width="4"/>
+  <path d="M944 251L928 242V260Z" fill="#1d4ed8"/>
+  <rect x="480" y="224" width="172" height="54" rx="10" fill="#ffffff" stroke="#1d4ed8" stroke-width="3"/>
+  <text x="566" y="260" font-size="26" fill="#1f2937">Round 1</text>
+  <rect x="712" y="224" width="172" height="54" rx="10" fill="#ffffff" stroke="#1d4ed8" stroke-width="3"/>
+  <text x="798" y="260" font-size="26" fill="#1f2937">Round 2</text>
+  <rect x="944" y="224" width="172" height="54" rx="10" fill="#ffffff" stroke="#1d4ed8" stroke-width="3"/>
+  <text x="1030" y="260" font-size="26" fill="#1f2937">Round 3</text>
+
+  <!-- A new judge for each round -->
+  <rect x="460" y="370" width="212" height="110" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="3"/>
+  <text x="566" y="419" font-size="32" font-weight="bold" fill="#1f2937">New judge</text>
+  <text x="566" y="455" font-size="24" fill="#1f2937">scores 5/10</text>
+  <rect x="692" y="370" width="212" height="110" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="3"/>
+  <text x="798" y="419" font-size="32" font-weight="bold" fill="#1f2937">New judge</text>
+  <text x="798" y="455" font-size="24" fill="#1f2937">scores 9/10</text>
+  <rect x="924" y="370" width="212" height="110" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="3"/>
+  <text x="1030" y="419" font-size="32" font-weight="bold" fill="#1f2937">New judge</text>
+  <text x="1030" y="455" font-size="24" fill="#1f2937">scores 7/10</text>
 
   <!-- Only the best round is kept -->
-  <path d="M566 483.5V532" fill="none" stroke="#6b7280" stroke-width="4"/>
-  <path d="M566 544.5L557 528.5H575Z" fill="#6b7280"/>
-  <rect x="460" y="546" width="212" height="110" rx="14" fill="#ffffff" stroke="#6b7280" stroke-width="3" stroke-dasharray="8 6"/>
-  <text x="566" y="610" font-size="26" fill="#4b5563">Not kept</text>
-  <path d="M798 483.5V532" fill="none" stroke="#15803d" stroke-width="4"/>
-  <path d="M798 544.5L789 528.5H807Z" fill="#15803d"/>
-  <rect x="692" y="546" width="212" height="110" rx="14" fill="#dcfce7" stroke="#15803d" stroke-width="3"/>
-  <text x="798" y="595" font-size="32" font-weight="bold" fill="#1f2937">Kept</text>
-  <text x="798" y="631" font-size="24" fill="#1f2937">best round</text>
-  <path d="M1030 483.5V532" fill="none" stroke="#6b7280" stroke-width="4"/>
-  <path d="M1030 544.5L1021 528.5H1039Z" fill="#6b7280"/>
-  <rect x="924" y="546" width="212" height="110" rx="14" fill="#ffffff" stroke="#6b7280" stroke-width="3" stroke-dasharray="8 6"/>
-  <text x="1030" y="610" font-size="26" fill="#4b5563">Not kept</text>
+  <rect x="460" y="552" width="212" height="110" rx="14" fill="#ffffff" stroke="#6b7280" stroke-width="3" stroke-dasharray="8 6"/>
+  <text x="566" y="616" font-size="26" fill="#4b5563">Not kept</text>
+  <rect x="692" y="552" width="212" height="110" rx="14" fill="#dcfce7" stroke="#15803d" stroke-width="3"/>
+  <text x="798" y="601" font-size="32" font-weight="bold" fill="#1f2937">Kept</text>
+  <text x="798" y="637" font-size="24" fill="#1f2937">best round</text>
+  <rect x="924" y="552" width="212" height="110" rx="14" fill="#ffffff" stroke="#6b7280" stroke-width="3" stroke-dasharray="8 6"/>
+  <text x="1030" y="616" font-size="26" fill="#4b5563">Not kept</text>
 </svg>

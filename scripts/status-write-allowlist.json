@@ -10,6 +10,7 @@
     { "file": "src/main/scheduler.cjs", "match": "entry.status = entry.archivedStatus;", "reason": "listPrdsInternal: freshly-synthesized PRD-listing display row, no queue.json mutation" },
     { "file": "src/main/lib/scheduler/schedulerBatch.cjs", "match": "if (row) row.status = 'running';", "reason": "per-tick shallow-copy view used only by batch picking; never persisted" },
     { "file": "src/main/lib/feedback-remote/needsYouStore.cjs", "match": "item.status = 'withdrawn';", "reason": "Needs-you inbox item state, not a job/Epic/Task" },
+    { "file": "src/main/lib/feedback-remote/needsYouStore.cjs", "match": "it.status = 'withdrawn';", "reason": "Needs-you inbox item state, not a job/Epic/Task" },
     { "file": "src/main/lib/feedback-remote/needsYouStore.cjs", "match": "it.status = 'answered';", "reason": "Needs-you inbox item state, not a job/Epic/Task" },
     { "file": "src/main/lib/feedback-remote/customerFeedbackInbox.cjs", "match": "it.status = status;", "reason": "customer-feedback inbox item state, not a job/Epic/Task" },
     { "file": "src/main/lib/epic/epicOutsideState.cjs", "match": "if (cleared.has(k.bare)) k.status = 'completed';", "reason": "same read-only derived summary object, for a PRD with no queue row whose stop was repaired or later verified; nothing persisted" },

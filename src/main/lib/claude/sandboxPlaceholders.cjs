@@ -14,6 +14,8 @@
  * prepareDenyWriteDirs replaces such a placeholder with a real directory before
  * a run; sweepSandboxPlaceholders removes leftover 0-byte, untracked
  * placeholders after runs (skipped while a sibling job is busy in the root).
+ * dropSandboxPlaceholders takes them out of a run's dirty list, so a killed
+ * sandbox's leftovers are never counted as the job's own work.
  *
  * The path list was confirmed by a live killed-run probe on 2026-12-13 (real
  * claude CLI os-sandbox run, SIGKILLed mid-Bash): 24 placeholders, including
@@ -123,9 +125,68 @@ async function sweepSandboxPlaceholders(root, opts = {}) {
   }
 }
 
+/** @param {string} rel path with '/' separators; the CLI also masks these names in subfolders. */
+function hasPlaceholderName(rel) {
+  return SANDBOX_PLACEHOLDER_PATHS.some((p) => rel === p || rel.endsWith(`/${p}`));
+}
+
+/**
+ * The dirty paths that are real, i.e. `paths` without the sandbox placeholders:
+ * files with a placeholder's name that are empty (or already gone, when a sweep
+ * ran meanwhile) and that neither the index nor HEAD has. An untracked folder
+ * (`dir/`) goes too when it holds nothing else. `remove` also deletes them: only
+ * for a checkout whose run has ended. Deleting works while a dying Bash child
+ * still has the file mounted, since that mount is in the child's own namespace.
+ * When git fails, every path stays. Never throws.
+ * @param {string} dir a folder of the checkout
+ * @param {string[]} paths as `git status --porcelain` lists them, from the checkout top
+ * @param {{ remove?: boolean, log?: LogFn, git?: (cwd: string, args: string[]) => Promise<string> }} [opts]
+ * @returns {Promise<string[]>}
+ */
+async function dropSandboxPlaceholders(dir, paths, opts = {}) {
+  const log = opts.log || (() => {});
+  const git = opts.git || execGit;
+  const folders = paths.filter((p) => p.endsWith('/'));
+  const named = paths.filter(hasPlaceholderName);
+  if (folders.length === 0 && named.length === 0) return paths;
+  try {
+    const top = (await git(dir, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '');
+    /** @param {string[]} args @param {string[]} pathspecs @returns {Promise<string[]>} */
+    const list = async (args, pathspecs) => (pathspecs.length
+      ? (await git(top, ['--literal-pathspecs', ...args, '-z', '--', ...pathspecs])).split('\0').filter(Boolean)
+      : []);
+    const inFolders = await list(['ls-files', '--others', '--exclude-standard'], folders);
+    const candidates = [...new Set([...named, ...inFolders.filter(hasPlaceholderName)])];
+    const tracked = new Set([
+      ...await list(['ls-files'], candidates),
+      ...await list(['ls-tree', '-r', '--name-only', 'HEAD'], candidates),
+    ]);
+    const placeholders = new Set(candidates.filter((rel) => {
+      const abs = path.join(top, rel);
+      return !tracked.has(rel) && (isEmptyRegularFile(abs) || !fs.lstatSync(abs, { throwIfNoEntry: false }));
+    }));
+    const real = paths.filter((p) => !(placeholders.has(p)
+      || (p.endsWith('/') && inFolders.every((f) => !f.startsWith(p) || placeholders.has(f)))));
+    if (opts.remove) {
+      /** @type {string[]} */ const removed = [];
+      for (const rel of placeholders) {
+        const abs = path.join(top, rel);
+        if (!isEmptyRegularFile(abs)) continue;
+        try { fs.unlinkSync(abs); removed.push(rel); } catch { /* not counted as work either way */ }
+      }
+      if (removed.length) log(`[sandbox] removed placeholder files in ${top}: ${removed.join(', ')}`);
+    }
+    return real;
+  } catch (e) {
+    log(`[sandbox] placeholders not told apart in ${dir}: ${errMsg(e)}`);
+    return paths;
+  }
+}
+
 module.exports = {
   SANDBOX_PLACEHOLDER_PATHS,
   isEmptyRegularFile,
   prepareDenyWriteDirs,
   sweepSandboxPlaceholders,
+  dropSandboxPlaceholders,
 };

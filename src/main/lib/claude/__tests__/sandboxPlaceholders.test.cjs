@@ -94,3 +94,65 @@ describe('sweepSandboxPlaceholders', () => {
     expect(fs.existsSync(path.join(root, '.bashrc'))).toBe(true);
   });
 });
+
+describe('dropSandboxPlaceholders', () => {
+  const g = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' });
+  const put = (rel, text = '') => {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), text);
+  };
+  const has = (rel) => fs.existsSync(path.join(root, rel));
+  const commit = () => g('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'c');
+  const dirty = () => g('status', '--porcelain', '--no-renames').split('\n').filter(Boolean).map((l) => l.slice(3));
+  const drop = async (opts) => (await sp.dropSandboxPlaceholders(root, dirty(), opts)).sort();
+
+  beforeEach(() => {
+    g('init', '-q');
+    put('a.txt', 'a');
+    put('.gitmodules');
+    put('.vscode', 'x');
+    g('add', '-f', 'a.txt', '.gitmodules', '.vscode');
+    commit();
+  });
+
+  it('drops and removes placeholders at the top, in a subfolder and in an untracked folder', async () => {
+    for (const rel of ['.bashrc', '.idea', '.claude/commands', 'sub/.gitconfig']) put(rel);
+    expect(await drop()).toEqual([]);
+    expect(has('.bashrc')).toBe(true);
+    expect(await drop({ remove: true })).toEqual([]);
+    for (const rel of ['.bashrc', '.idea', '.claude/commands', 'sub/.gitconfig']) expect(has(rel)).toBe(false);
+  });
+
+  it('keeps every real path beside them', async () => {
+    put('a.txt', 'changed');
+    put('.bashrc');
+    put('.zshrc', 'mine');
+    put('empty.txt');
+    put('new/.profile');
+    put('new/work.txt', 'x');
+    expect(await drop({ remove: true })).toEqual(['.zshrc', 'a.txt', 'empty.txt', 'new/']);
+    expect(has('.bashrc')).toBe(false);
+    expect(has('new/.profile')).toBe(false);
+    for (const rel of ['.zshrc', 'empty.txt', 'new/work.txt', '.gitmodules']) expect(has(rel)).toBe(true);
+  });
+
+  it('never drops or removes a tracked, emptied, staged or deleted file of that name', async () => {
+    put('.vscode'); // tracked, emptied by the job
+    put('.mcp.json');
+    g('add', '-f', '.mcp.json');
+    g('rm', '-q', '--cached', '.gitmodules'); // out of the index, still in HEAD
+    expect([...new Set(await drop({ remove: true }))]).toEqual(['.gitmodules', '.mcp.json', '.vscode']);
+    for (const rel of ['.vscode', '.mcp.json', '.gitmodules']) expect(has(rel)).toBe(true);
+  });
+
+  it('drops a placeholder that another sweep removed after the status call', async () => {
+    expect(await sp.dropSandboxPlaceholders(root, ['.bashrc', 'a.txt'])).toEqual(['a.txt']);
+  });
+
+  it('keeps every path when git fails', async () => {
+    put('.bashrc');
+    const git = async () => { throw new Error('boom'); };
+    expect(await sp.dropSandboxPlaceholders(root, ['.bashrc'], { remove: true, git })).toEqual(['.bashrc']);
+    expect(has('.bashrc')).toBe(true);
+  });
+});

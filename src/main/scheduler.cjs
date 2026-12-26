@@ -54,7 +54,7 @@ const { VOICE_ID_RE } = require('./lib/demo-video-kit/voiceLibrary.cjs');
 const { randomUUID, createHash } = require('node:crypto');
 const { execFile, execFileSync, spawnSync } = require('node:child_process');
 const { buildJobSandboxSettings, environmentDirs, sandboxDependencies, sandboxChildEnv, jobEnvironmentName, environmentHookEnv, wouldBlockRecord } = require('./lib/claude/jobSandboxPolicy.cjs');
-const { prepareDenyWriteDirs, sweepSandboxPlaceholders } = require('./lib/claude/sandboxPlaceholders.cjs');
+const { prepareDenyWriteDirs, sweepSandboxPlaceholders, dropSandboxPlaceholders } = require('./lib/claude/sandboxPlaceholders.cjs');
 const { loadEnvironment } = require('./lib/claude/environmentProfiles.cjs');
 const { ipcMain } = require('electron');
 const billing = require('./usage.cjs');
@@ -10487,7 +10487,9 @@ async function finalizeJobWorktree({ job, runId = null, runDir, worktree, guardC
     addStranded(await jw.pinUnlandedWorktreeCommits({ cwd: guardCwd, dir: worktree.dir, branch: worktree.branch, key: job.slug }));
   };
   try {
-    worktreeLeftoverDirty = (await uncommitted(worktree.dir)) || [];
+    // The run has ended: what its sandbox left behind is not work, so it goes
+    // before the salvage patch, the snapshot and every dirty count.
+    worktreeLeftoverDirty = await dropSandboxPlaceholders(worktree.dir, (await uncommitted(worktree.dir)) || [], { remove: true, log: console.log });
     // Salvage the worktree's full diff (tracked + untracked) to the run
     // dir BEFORE the checkout is removed below — otherwise a job killed
     // before its finish-protocol commit loses that work outright, with
@@ -12584,7 +12586,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
           const after = await gitTreeGuard.uncommittedChanges(guardCwd);
           if (after) {
             const baseSet = new Set(guardBaseline || []);
-            const deltaPaths = after.filter((p) => !baseSet.has(p));
+            const deltaPaths = await dropSandboxPlaceholders(guardCwd, after.filter((p) => !baseSet.has(p)));
             if (deltaPaths.length) {
               const salvagePath = path.join(runDir, `${job.slug}.uncommitted.patch`);
               const salvage = await jobWorktree.salvageJobDirtyDelta({ cwd: guardCwd, paths: deltaPaths, outFile: salvagePath });
@@ -12658,10 +12660,12 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     // never be responsible for them — see jobDirtFilter.cjs. Applied here, at
     // the single place the delta is computed, so the commit guard, the
     // transient-retry dirty check and leftoverPaths all agree.
+    // Sandbox placeholders in guardCwd are only left out, not removed: a live
+    // session may be using them (the worktree's own are gone since finalize).
     const newlyDirtyAll = afterGuardCwd === null
       ? null
       : stripAppOwnedChurn([...new Set([
-          ...afterGuardCwd.filter((p) => !new Set(guardBaseline || []).has(p)),
+          ...await dropSandboxPlaceholders(guardCwd, afterGuardCwd.filter((p) => !new Set(guardBaseline || []).has(p))),
           ...worktreeLeftoverDirty,
         ])]);
 
@@ -15522,7 +15526,7 @@ async function reapDeadRunningJobs() {
         try {
           const raw = await gitTreeGuard.uncommittedChanges(wtDir);
           if (Array.isArray(raw)) {
-            dirt = stripAppOwnedChurn(raw);
+            dirt = stripAppOwnedChurn(await dropSandboxPlaceholders(wtDir, raw, { remove: true, log: console.log }));
             if (dirt.length && Array.isArray(row.carriedPaths) && row.carriedPaths.length) {
               const same = new Set(await jobWorktree.unchangedCarriedPaths({ cwd: rowCwd, dir: wtDir, paths: row.carriedPaths }));
               if (same.size) dirt = dirt.filter((p) => !same.has(p));
@@ -15760,7 +15764,7 @@ async function reapDeadRunningJobs() {
             const after = await gitTreeGuard.uncommittedChanges(rowCwd);
             if (after) {
               const baseSet = new Set(s.jobs[idx].guardBaseline);
-              deltaPaths = after.filter((p) => !baseSet.has(p));
+              deltaPaths = await dropSandboxPlaceholders(rowCwd, after.filter((p) => !baseSet.has(p)));
               if (deltaPaths.length) {
                 const salvagePath = path.join(schedulerPaths.runsDir(), s.jobs[idx].runId, `${slug}.uncommitted.patch`);
                 const salvage = await jobWorktree.salvageJobDirtyDelta({ cwd: rowCwd, paths: deltaPaths, outFile: salvagePath });
@@ -18198,6 +18202,14 @@ async function init() {
         rowPid: (j) => bootRowPid(j, bootLogPath),
         adoptedSlugs: new Set(adoptedSlugs),
       });
+      // First: what a dead run's sandbox left behind must not be pinned as its uncommitted work.
+      for (const j of bootSnap.jobs) {
+        if (j.status !== 'running' || !immediateSlugs.includes(j.slug)) continue;
+        const cwd = j.cwd || DEFAULT_PROJECT_CWD;
+        const dir = jobWorktree.worktreeDirFor(cwd, j.slug);
+        if (!fs.existsSync(dir) || await isLive(j.slug, { worktree: dir, branch: jobWorktree.branchNameFor(j.slug) })) continue;
+        await dropSandboxPlaceholders(dir, (await gitTreeGuard.uncommittedChanges(dir)) || [], { remove: true, log: console.log });
+      }
       // Before the sweep, which deletes the branch of every checkout it removes.
       // One at a time: they remove worktrees of the same repository.
       for (const j of bootSnap.jobs) {

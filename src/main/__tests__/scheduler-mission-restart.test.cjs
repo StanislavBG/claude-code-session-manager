@@ -66,7 +66,7 @@ afterAll(() => {
  * The stub reads `script`: makers[i] = { commit, evidence, exit, text, notes, lost },
  * judges[i] = score | 'broken' | 'limit' | 'offline', compares[i] = 'x' | 'y'. `lost`
  * answers as the CLI does for a session it no longer has. `dirty` leaves an uncommitted
- * file, `mainDirty` writes one into the main checkout, `terminal` = terminal_reason, `signal` = the
+ * file, `placeholders` the empty files of a killed sandbox, `mainDirty` writes one into the main checkout, `terminal` = terminal_reason, `signal` = the
  * maker kills itself with it. `hold` makes the first judge
  * wait for a file, so a test can act while a round is being judged.
  */
@@ -105,6 +105,7 @@ function writeStub(dir) {
         process.exit(1);
       }
       if (m.notes) fs.writeFileSync(path.join('.sm-mission', 'notes.md'), m.notes);
+      for (const f of m.placeholders || []) fs.writeFileSync(f, '');
       if (m.dirty) fs.writeFileSync('half-done.txt', 'half\\n');
       if (m.mainDirty) fs.writeFileSync(m.mainDirty, 'someone else\\n');
       if (m.commit) {
@@ -573,6 +574,19 @@ test.each([
   expect(row.missionProgress).toMatchObject({ status: 'passed', round: 2, bestRound: 2, rounds: [{ n: 1, total: 5 }, { n: 2, total: 9 }] });
 }, 60_000);
 
+const PLACEHOLDERS = ['.bashrc', '.gitconfig', '.idea', '.mcp.json'];
+
+test('a maker killed in its sandbox: the job waits, and the placeholders left behind are no work', async () => {
+  await start({ makers: [{}, { commit: false, signal: 'SIGKILL', placeholders: PLACEHOLDERS }], judges: [5, 9] });
+  const row = await readRow();
+  expect(row).toMatchObject({ status: 'pending', transientRetries: 1, missionProgress: { status: 'running' } });
+  expect(row.salvagePatch).toBe(undefined);
+  expect(row.leftoverPaths).toBe(undefined);
+  expect(fs.existsSync(path.join(env.runDir, `${env.slug}.uncommitted.patch`))).toBe(false);
+  expect(refs('refs/sm-uncommitted/')).toEqual([]);
+  expect((await again()).status).toBe('completed');
+}, 60_000);
+
 test('a kill after the maker committed: the job waits, that commit is no round', async () => {
   await start({ makers: [{}, { exit: 143 }], judges: [5, 9] });
   expect(await readRow()).toMatchObject({ status: 'pending', transientRetries: 1 });
@@ -708,5 +722,15 @@ test.each([
   const row = await bootAfterKill(await interruptedRound2(2 ** 22 + 1), meta);
   expect(row.status).toBe('pending');
   expect(record()).toMatchObject({ status: 'running', rounds: [{ n: 1, total: 5 }] });
+  await expectRound2();
+}, 60_000);
+
+test('app start after a kill in the sandbox: the placeholders are not kept as uncommitted work', async () => {
+  const cut = await interruptedRound2(2 ** 22 + 1);
+  for (const f of PLACEHOLDERS) fs.writeFileSync(path.join(cut.runtime.cwd, f), '');
+  const row = await bootAfterKill(cut, { exitCode: 137, killedByWatchdog: null });
+  expect(row.status).toBe('pending');
+  expect(row.uncommittedSnapshot).toBe(undefined);
+  expect(refs('refs/sm-uncommitted/')).toEqual([]);
   await expectRound2();
 }, 60_000);

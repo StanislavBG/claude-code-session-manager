@@ -744,10 +744,15 @@ line (`WebFetch`/`WebSearch` = web; a release persona = npm registry; else none)
 | `demo-video-builder` | `tool-rules` | none |
 | `dev-lead` | `os-sandbox` when available | npm registry; api.github.com is allowed from the first release after 0.143.0 (commit e4a4bef7) |
 | `forma-artist` | `tool-rules` | none |
+| `judge` | `tool-rules` (not a PRD job: `missionJudge.cjs` runs it through `runClaudeP.cjs`, with Read, Grep and Glob only and the project denied) | none |
+| `maker` | `tool-rules` | none |
 | `md-network-curator` | `tool-rules` | none |
 | `plan-reviewer` | `tool-rules` | none |
 | `project-home-builder` | `tool-rules` | none |
+| `report-handler` | `tool-rules` | none |
 | `validator` | `os-sandbox` when available | none (already live) |
+
+`maker` has no OS sandbox by design: it may need Blender, a browser or a GPU, which the sandbox blocks.
 
 An `os-sandbox` profile for `demo-video-builder` must let the kit's speak runner outlive one Bash
 call: it is detached on purpose so a slow voice can span several calls (exit 75 = call again), and

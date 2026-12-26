@@ -374,6 +374,8 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
 
 ## Mission loops
 
+![An ordinary job runs once and is checked once; a mission loop repeats in rounds, each scored by a separate new judge, and keeps the best round](mission-loop.svg)
+
 - **A mission loop is a PRD judged in rounds inside an existing Epic — never a new kind of session.** It is a second
   shape beside the develop loop, which stays; the plan shows which shape each piece has, with or without an agent.
   It mints nothing: `epicMint.cjs` and `MINT_AUTHORITIES` are untouched.

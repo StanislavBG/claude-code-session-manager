@@ -23,7 +23,7 @@ const path = require('node:path');
 const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'failed-autoreset-test-'));
 process.env.HOME = tmpHome;
 
-const { selectFailedAutoResetTargets, FAILED_AUTORESET_CAP, failedAutoResetDisabled } = require('../scheduler/reviewLadder.cjs');
+const { selectFailedAutoResetTargets, FAILED_AUTORESET_CAP, failedAutoResetDisabled, isFailedForGood } = require('../scheduler/reviewLadder.cjs');
 
 const MIN_MS = 60_000;
 const THRESHOLD_MS = 10 * MIN_MS;
@@ -110,6 +110,38 @@ test('failedAutoResetDisabled reflects SM_FAILED_AUTORESET_DISABLE', () => {
     assert.equal(failedAutoResetDisabled(), false);
     process.env.SM_FAILED_AUTORESET_DISABLE = '1';
     assert.equal(failedAutoResetDisabled(), true);
+  } finally {
+    if (saved === undefined) delete process.env.SM_FAILED_AUTORESET_DISABLE;
+    else process.env.SM_FAILED_AUTORESET_DISABLE = saved;
+  }
+});
+
+test('isFailedForGood is true only for a failed row that automatic reset will never take', () => {
+  const saved = process.env.SM_FAILED_AUTORESET_DISABLE;
+  const at = new Date(Date.now() - 15 * MIN_MS).toISOString();
+  const failed = { slug: 'f', status: 'failed', statusHistory: [{ to: 'failed', at }] };
+  const spent = { ...failed, failedAutoResetAttempts: FAILED_AUTORESET_CAP };
+  const dirty = { ...failed, statusHistory: [{ to: 'failed', at }, { to: 'failed', at, source: 'spawnJob:fail-dirty' }] };
+  const oldDirty = { ...failed, statusHistory: [...dirty.statusHistory, { to: 'pending', at }, { to: 'failed', at }] };
+  try {
+    delete process.env.SM_FAILED_AUTORESET_DISABLE;
+    for (const row of [spent, dirty]) {
+      assert.equal(isFailedForGood(row), true);
+      assert.equal(selectFailedAutoResetTargets([row], Date.now(), THRESHOLD_MS).length, 0);
+      assert.equal(isFailedForGood({ ...row, cancelledAt: at }), false);
+      for (const status of ['needs_review', 'pending', 'running', 'skipped', 'completed']) {
+        assert.equal(isFailedForGood({ ...row, status }), false);
+      }
+    }
+    for (const row of [failed, oldDirty]) {
+      assert.equal(isFailedForGood(row), false);
+      assert.equal(selectFailedAutoResetTargets([row], Date.now(), THRESHOLD_MS).length, 1);
+    }
+    for (const row of [null, undefined, {}]) assert.equal(isFailedForGood(row), false);
+    process.env.SM_FAILED_AUTORESET_DISABLE = '1';
+    assert.equal(isFailedForGood(failed), true);
+    assert.equal(isFailedForGood({ ...failed, cancelledAt: at }), false);
+    assert.equal(isFailedForGood({ ...failed, status: 'needs_review' }), false);
   } finally {
     if (saved === undefined) delete process.env.SM_FAILED_AUTORESET_DISABLE;
     else process.env.SM_FAILED_AUTORESET_DISABLE = saved;

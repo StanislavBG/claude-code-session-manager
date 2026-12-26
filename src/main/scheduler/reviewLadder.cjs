@@ -830,6 +830,36 @@ function failedAutoResetDisabled() {
   return process.env.SM_FAILED_AUTORESET_DISABLE === '1';
 }
 
+/** The newest statusHistory entry that moved this row to 'failed', or null. */
+function newestFailedEntry(job) {
+  return (job.statusHistory || []).findLast((h) => h.to === 'failed') ?? null;
+}
+
+/**
+ * Pure: why automatic reset refuses this failed row however long it waits, or
+ * null. The one rule behind selectFailedAutoResetTargets and isFailedForGood.
+ */
+function autoResetRefusal(job) {
+  if ((job.failedAutoResetAttempts ?? 0) >= FAILED_AUTORESET_CAP) return 'retries_used_up';
+  if (newestFailedEntry(job)?.source === 'spawnJob:fail-dirty') return 'uncommitted_work';
+  return null;
+}
+
+/**
+ * Pure: why a failed row stays failed until someone acts: 'retries_used_up',
+ * 'uncommitted_work' or 'retry_off'. Null for every other row, including a
+ * failed row that still has resets left and a cancelled one.
+ */
+function failedForGoodReason(job) {
+  if (job?.status !== 'failed' || isCancelledRow(job)) return null;
+  return autoResetRefusal(job) ?? (failedAutoResetDisabled() ? 'retry_off' : null);
+}
+
+/** Pure: a failed, not cancelled row that automatic reset will never take. */
+function isFailedForGood(job) {
+  return failedForGoodReason(job) !== null;
+}
+
 /**
  * selectFailedAutoResetTargets(jobs, now, thresholdMs) →
  *   [{ slug, cwd, ageMs, attempts }]
@@ -856,15 +886,10 @@ function selectFailedAutoResetTargets(jobs, now, thresholdMs) {
   for (const j of jobs ?? []) {
     if (isCancelledRow(j)) continue;
     if (j.status !== 'failed') continue;
+    if (autoResetRefusal(j)) continue;
     const attempts = j.failedAutoResetAttempts ?? 0;
-    if (attempts >= FAILED_AUTORESET_CAP) continue;
-    const history = j.statusHistory || [];
-    let entry = null;
-    for (let i = history.length - 1; i >= 0; i--) {
-      if (history[i].to === 'failed') { entry = history[i]; break; }
-    }
+    const entry = newestFailedEntry(j);
     if (!entry) continue;
-    if (entry.source === 'spawnJob:fail-dirty') continue;
     const since = Date.parse(entry.at);
     if (Number.isNaN(since)) continue;
     const ageMs = now - since;
@@ -1234,6 +1259,8 @@ module.exports = {
   FAILED_AUTORESET_CAP,
   FAILED_AUTORESET_MS,
   failedAutoResetDisabled,
+  failedForGoodReason,
+  isFailedForGood,
   selectFailedAutoResetTargets,
   findStuckFailedJobs,
   NEEDS_REVIEW_RESOLVE_CAP,

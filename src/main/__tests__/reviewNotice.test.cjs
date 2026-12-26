@@ -577,6 +577,97 @@ test('rows with one cause each get their own answer', () => {
   expect(text).toContain('Answer needed: reset 2-b to retry');
 });
 
+// --- a failed job that will not be retried ---
+
+const SPENT = { failedAutoResetAttempts: 3 };
+const DIRTY = { statusHistory: [{ to: 'failed', source: 'spawnJob:fail-dirty' }] };
+
+test.each([
+  ['its retries used up', SPENT],
+  ['uncommitted work left behind', DIRTY],
+  ['a mission and its retries used up', { ...SPENT, mission: { outcome: 'x' } }],
+])('a failed row with %s follows the needs_review holds', (_label, extra) => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  vi.stubEnv('SM_NEEDS_REVIEW_AUTORESOLVE_DISABLE', '');
+  const failed = { status: 'failed', verifierVerdict: undefined, ...extra };
+  expect(dueSlugs(standstill(19, failed))).toEqual([]);
+  expect(dueSlugs(standstill(20, failed))).toEqual([['1-stop-a']]);
+  const free = pendingRow('3-free');
+  expect(dueSlugs([...standstill(239, failed), free])).toEqual([]);
+  expect(dueSlugs([...standstill(240, failed), free])).toEqual([['1-stop-a']]);
+});
+
+test('a failed row with resets left is never selected, not even swept in', () => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  const failed = { status: 'failed', failedAutoResetAttempts: 2 };
+  expect(dueSlugs(standstill(9999, failed))).toEqual([]);
+  expect(dueSlugs([...standstill(9999, failed), stoppedRow('4-stop-b', 240)])).toEqual([['4-stop-b']]);
+});
+
+function failedText(extra) {
+  const job = { slug: '1-a', cwd: '/proj', epicId: 'e', status: 'failed', error: 'exit 1: boom', ...extra };
+  job.reviewNotice = buildReviewNotice({ job, report: null, epicId: 'e', now: 't' });
+  const { cause } = job.reviewNotice;
+  const jobs = [job, { slug: '2-next', cwd: '/proj', epicId: 'e', status: 'pending', dependsOn: ['1-a'] }];
+  return { cause, text: formatReviewNotice({ cwd: '/proj', epicId: 'e', cause, jobs: [job] }, { jobs }) };
+}
+
+test.each([
+  ['retries used up', SPENT, '', 'the automatic retries are used up'],
+  ['uncommitted work', DIRTY, '', 'it left uncommitted work behind, and a retry could lose that work'],
+  ['retry off', {}, '1', 'automatic retry is turned off'],
+])('a failed row says why it will not be retried: %s', (_label, extra, disabled, why) => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', disabled);
+  for (const [more, wantCause] of [
+    [{}, 'failed_retries_used_up'],
+    [{ environmentLimit: { kind: 'network-allowlist' } }, 'environment_limit:network-allowlist'],
+    [{ environmentLimit: {} }, 'failed_retries_used_up'],
+    [{ verifierVerdict: 'sentinel_fail' }, 'sentinel_fail'],
+    [{ verifierVerdict: 'needs_human', humanQuestion: 'Which db?' }, 'needs_human'],
+  ]) {
+    const { cause, text } = failedText({ ...extra, ...more });
+    expect(cause).toBe(wantCause);
+    expect(text).toContain(`This job failed and will not be retried: ${why}.`);
+    expect(text).toContain('Why it stopped: exit 1: boom');
+    expect(text).toContain('block 1 other PRD(s) until they are fixed, reset or archived: 2-next.');
+    expect(text).not.toMatch(/unknown|undefined|failed_retries_used_up/);
+  }
+});
+
+test('the summary says a failed job was retried, and a needs_review row gets no failed line', () => {
+  vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+  expect(failedText(SPENT).text).toContain('on its own: retried the job after it failed.');
+  expect(rowText('sentinel_fail', SPENT)).not.toContain('will not be retried');
+});
+
+test('a stop with no recorded cause is described in plain words', () => {
+  expect(rowText('unknown', {})).not.toContain('unknown');
+});
+
+// --- missions ---
+
+const MISSION = { mission: { outcome: 'x' } };
+
+test.each([
+  ['below the longest limit', { estimateMinutes: 30 }, 'raise estimateMinutes for 1-a'],
+  ['at the longest limit', { estimateMinutes: 60 }, 'ask for less work per round in the brief of 1-a'],
+  ['cut off in a finish review', { budgetKillPhase: 'finish-review', landedCommit: 'abc1234' }, 'raise estimateMinutes for 1-a'],
+])('a timed-out mission %s is told the limit is per round and what a reset does', (_label, row, advice) => {
+  const line = lineOf(rowText('budget_exceeded', { ...MISSION, ...row }), 'Answer needed');
+  expect(line).toContain(advice);
+  expect(line).toContain('The time limit is per round, not for the whole mission.');
+  expect(line).toContain('After a reset the maker starts at round 1 and is told where any saved work is.');
+});
+
+test('a mission_no_result row has its own cause text and answer', () => {
+  const text = rowText('mission_no_result', MISSION);
+  expect(text).toContain('the mission ended before any round gave a result that could be used');
+  expect(text).not.toContain('mission_no_result');
+  expect(lineOf(text, 'Answer needed')).toContain(
+    'change the brief of 1-a with scheduler_update_prd, or remove the cause of the stop, before you reset it.',
+  );
+});
+
 // --- time limits changed by env vars ---
 // budget.cjs reads them once, at load, so each case needs its own process.
 
@@ -622,6 +713,8 @@ test('a floor above the ceiling means the job already had the longest limit: spl
 
 test.each([
   'lib/scheduler/reviewNotice.cjs',
+  'lib/scheduler/standstill.cjs',
+  'scheduler/reviewLadder.cjs',
   'scheduler/budget.cjs',
   'scheduler.cjs',
 ])('%s loads first in its own process', (rel) => {

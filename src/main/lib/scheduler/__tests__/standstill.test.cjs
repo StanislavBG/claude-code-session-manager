@@ -1,6 +1,6 @@
 'use strict';
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 
 const { findStandstillStops, pendingBehind } = require('../standstill.cjs');
 
@@ -138,6 +138,32 @@ describe('findStandstillStops: a standstill', () => {
       here, pend('2-a', ['1-stop']),
       there, pend('2-a', ['1-stop'], { cwd: '/q' }), pend('3-free', [], { cwd: '/q' }),
     )).toEqual([here]);
+  });
+});
+
+describe('findStandstillStops: failed rows', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  const dirty = { statusHistory: [{ to: 'failed', source: 'spawnJob:fail-dirty' }] };
+
+  it.each([
+    ['with its resets used up', { failedAutoResetAttempts: 3 }],
+    ['that left uncommitted work', dirty],
+    ['of a mission', { failedAutoResetAttempts: 3, mission: { outcome: 'x' } }],
+  ])('a failed row %s is a stop', (_name, extra) => {
+    vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+    const f = row('1-stop', 'failed', extra);
+    expect(stops(f, pend('2-a', ['1-stop']))).toEqual([f]);
+    expect(stops(f, pend('2-a', ['1-stop']), pend('3-free'))).toEqual([]);
+    expect(stops({ ...f, cancelledAt: '2026-12-24T00:00:00.000Z' }, pend('2-a', ['1-stop']))).toEqual([]);
+  });
+
+  it('a failed row with resets left still counts as able to run', () => {
+    vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '');
+    const f = row('1-stop', 'failed', { failedAutoResetAttempts: 2 });
+    expect(stops(f, pend('2-a', ['1-stop']))).toEqual([]);
+    expect(stops(f, pend('2-a', ['1-stop']), stop('3-s'), pend('4-b', ['3-s']))).toEqual([]);
+    vi.stubEnv('SM_FAILED_AUTORESET_DISABLE', '1');
+    expect(stops(f, pend('2-a', ['1-stop']))).toEqual([f]);
   });
 });
 

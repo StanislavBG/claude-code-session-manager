@@ -1,8 +1,10 @@
 'use strict';
 
 /**
- * standstill.cjs — pure helpers that say when a stopped (`needs_review`) row
- * is the only thing keeping a session's pending jobs from running.
+ * standstill.cjs — pure helpers that say when a stopped row is the only thing
+ * keeping a session's pending jobs from running. A row is stopped when it is
+ * `needs_review`, or `failed` with no automatic reset coming
+ * (reviewLadder.cjs's isFailedForGood).
  *
  * Why: a stopped row normally gets a long quiet hold before anyone is told
  * (reviewNotice.cjs), because most parks heal on their own while other work
@@ -20,8 +22,9 @@
  *            rows) on a cancelled or skipped row that nothing automatic will
  *            change. It cannot run now, so it does not prevent a standstill.
  *   CAN RUN  everything else, including rows held for plan review and rows
- *            behind a failed, quarantined or running row. When in doubt a row
- *            lands here, which only means the usual longer hold applies.
+ *            behind a quarantined or running row, or behind a failed row that
+ *            automatic reset will still take. When in doubt a row lands here,
+ *            which only means the usual longer hold applies.
  *
  * This runs on every scheduler tick over the full queue, so each project's
  * dependency edges are built once and then flooded from the blockers outwards.
@@ -31,13 +34,14 @@
 
 const { epicOf, isSatisfiedDepRow, makeDepResolver } = require('../prd/depSlugResolve.cjs');
 const { isCancelledRow } = require('./cancelledRow.cjs');
+const reviewLadder = require('../../scheduler/reviewLadder.cjs');
 
 const ACTIVE_STATUSES = new Set(['running', 'investigating']);
 
 /** Rows with no cwd share one group; real rows always have one. */
 const cwdKey = (row) => row.cwd || '';
 
-const isStopped = (row) => row.status === 'needs_review' && !isCancelledRow(row);
+const isStopped = (row) => (row.status === 'needs_review' && !isCancelledRow(row)) || reviewLadder.isFailedForGood(row);
 
 /** An unmet dependency nothing automatic will ever change (auto-resolved skips are already satisfied). */
 const isDeadEnd = (row) => row.status === 'skipped' || isCancelledRow(row);

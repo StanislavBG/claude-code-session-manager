@@ -22,10 +22,7 @@ const { bareSlug } = require('../prd/depSlugResolve.cjs');
 const { isCancelledRow } = require('../scheduler/cancelledRow.cjs');
 const { phaseOfJob, phaseOfEpic } = require('../phaseProjection.cjs');
 const { makeRepairResolver } = require('./epicRepairs.cjs');
-
-// Mirrors epicSettle's (unexported) isValidatorCheckin.
-const isValidatorCheckin = (e, bare) =>
-  e.agentType === 'validator' || (e.agentType == null && bare.startsWith('validate-'));
+const { isReviewerCheckin } = require('./epicSettle.cjs');
 
 const EPIC_OUTSIDE_STATES = Object.freeze([
   'closed',
@@ -67,7 +64,7 @@ const isCheckin = (e) => e.kind === 'response' && typeof e.prdSlug === 'string' 
  * @param {any} session
  * @param {any[]} events  already filtered to objects
  * @param {any[]} allRows already filtered to objects
- * @returns {Map<string, { bare: string, slug: string, row: any, checkin: null | { event: any, t: number }, completedCheckin: null | { event: any, t: number }, status: string, validator: boolean }>}
+ * @returns {Map<string, { bare: string, slug: string, row: any, checkin: null | { event: any, t: number }, completedCheckin: null | { event: any, t: number }, status: string, reviewer: boolean, validator: boolean }>}
  */
 function buildKnownPrds(session, events, allRows) {
   const sessionId = isObj(session) && typeof session.id === 'string' && session.id ? session.id : null;
@@ -79,7 +76,7 @@ function buildKnownPrds(session, events, allRows) {
   const entry = (bare) => {
     let k = known.get(bare);
     if (!k) {
-      k = { bare, slug: '', row: null, checkin: null, completedCheckin: null, status: '', validator: false };
+      k = { bare, slug: '', row: null, checkin: null, completedCheckin: null, status: '', reviewer: false, validator: false };
       known.set(bare, k);
     }
     return k;
@@ -102,9 +99,9 @@ function buildKnownPrds(session, events, allRows) {
       ? (typeof k.row.status === 'string' ? k.row.status : '')
       : (typeof k.checkin.event.outcome === 'string' ? k.checkin.event.outcome : '');
     const src = k.row || k.checkin.event;
-    k.validator = k.row
-      ? (k.row.agentType === 'validator' || isValidatorSlug(k.bare))
-      : isValidatorCheckin(src, k.bare);
+    k.validator = src.agentType === 'validator' || ((k.row || src.agentType == null) && isValidatorSlug(k.bare));
+    // Validators, plan reviewers and report handlers: no validator ever judges them.
+    k.reviewer = k.validator || isReviewerCheckin(src, k.bare);
   }
   return known;
 }
@@ -138,6 +135,17 @@ function reviewReason(row) {
 
 // A stopped PRD known only from its check-in: no queue row can move it on.
 const isRowlessStop = (k) => !k.row && (k.status === 'failed' || k.status === 'needs_review');
+
+// A stopped plan review or report job whose row is gone: nothing can ever repair or verify it.
+const isDeadReviewJob = (k) => isRowlessStop(k) && k.reviewer && !k.validator;
+
+// Without a row, a PRD that never finished (a precondition-hold notice) can never run.
+const ROWLESS_KNOWN_STATUSES = new Set(['completed', 'failed', 'needs_review', 'skipped', 'quarantined']);
+const phaseOfKnown = (k) => {
+  if (k.row) return phaseOfJob(k.row);
+  if (isDeadReviewJob(k) || !ROWLESS_KNOWN_STATUSES.has(k.status)) return 'terminated';
+  return phaseOfJob({ status: k.status });
+};
 
 /**
  * The epicRepairs resolver over this Epic's known PRDs.
@@ -254,7 +262,7 @@ function computeEpicOutsideState(args) {
   const unvalidatedSet = new Set();
   let completedWork = 0;
   for (const k of known) {
-    if (k.status !== 'completed' || k.validator) continue;
+    if (k.status !== 'completed' || k.reviewer) continue;
     completedWork++;
     if (cleared.has(k.bare)) continue; // its own later verdict or its repair's stands for it
     const v = verdicts.get(k.bare);
@@ -268,7 +276,7 @@ function computeEpicOutsideState(args) {
   const errorOf = (k) => (k.row ? (typeof k.row.error === 'string' ? k.row.error : '') : checkinText(k));
   const reviewOf = (k) => (k.row ? reviewReason(k.row) : checkinText(k));
   const knownPrds = (status, reasonOf, skipCancelled = true) => known
-    .filter((k) => k.status === status && !(skipCancelled && k.row && isCancelledRow(k.row)))
+    .filter((k) => k.status === status && !isDeadReviewJob(k) && !(skipCancelled && k.row && isCancelledRow(k.row)))
     .map((k) => ({ slug: k.bare, reason: cut(reasonOf(k)) }))
     .sort(bySlug);
 
@@ -279,7 +287,7 @@ function computeEpicOutsideState(args) {
     needsInput,
     chatBusy,
     refuted: unrepaired.length,
-    jobPhases: known.map((k) => phaseOfJob(k.row || { status: k.status })),
+    jobPhases: known.map(phaseOfKnown),
   });
 
   const result = (state, blocked = null) => ({ state, phase, blocked, prds, verified, refuted, unvalidated });

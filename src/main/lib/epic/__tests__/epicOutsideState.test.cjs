@@ -417,3 +417,37 @@ describe.each(['needs_review', 'failed'])('a second repair that stopped at %s an
     expect(itemA(early).repairedBy).toEqual(['fix-a']);
   });
 });
+
+describe('review jobs are not work', () => {
+  // [slug, agentType]: named by agentType, or by the slug alone.
+  const REVIEW_JOBS = [
+    ['8-any', 'validator'], ['8-validate-x', undefined],
+    ['8-any', 'plan-reviewer'], ['8-plan-review-validate-x', undefined],
+    ['8-any', 'report-handler'], ['8-report-settled-1', undefined], ['8-report-reviewed-1', undefined], ['8-report-reply-1', undefined],
+  ];
+  const work = [checkin('1-a', 1), verdict('a', 2)];
+  const extra = (agentType) => (agentType ? { agentType } : {});
+
+  test.each(REVIEW_JOBS)('completed %s (%s) is never unvalidated', (slug, agentType) => {
+    for (const over of [{ events: [checkin(slug, 3, 'completed', extra(agentType))] }, { jobs: [job(slug, 'completed', extra(agentType))] }]) {
+      const only = run(over);
+      expect(only.unvalidated).toEqual([]);
+      expect(only.state).toBe('open');
+      expect(run({ ...over, events: [...work, ...(over.events ?? [])] }).state).toBe('verified');
+    }
+  });
+
+  test.each(REVIEW_JOBS.flatMap((j) => [[...j, 'failed'], [...j, 'needs_review']]))('stopped %s (%s) at %s', (slug, agentType, outcome) => {
+    const isValidator = agentType === 'validator' || slug.includes('validate-') && !slug.includes('plan-review-');
+    const r = run({ events: [...work, checkin(slug, 3, outcome, extra(agentType))] });
+    expect(r.state).toBe(isValidator ? 'blocked' : 'verified');
+    expect(r.phase).toBe(isValidator ? 'rescheduling' : 'idle');
+    expect(run({ events: work, jobs: [job(slug, outcome, extra(agentType))] }).blocked.kind).toBe(outcome);
+  });
+});
+
+test('a hold notice without a row does not keep the phase running; with a pending row it does', () => {
+  const events = [checkin('1-a', 1), verdict('a', 2), checkin('2-held', 3, undefined, { outcome: undefined, notice: 'preflight-hold' })];
+  expect(run({ events })).toMatchObject({ state: 'verified', phase: 'idle', prds: { total: 2 } });
+  expect(run({ events, jobs: [job('2-held', 'pending')] })).toMatchObject({ state: 'working', phase: 'running' });
+});

@@ -353,7 +353,7 @@ record), `src/main/lib/epic/epicOutsideState.cjs` (the state). Reads write no fi
 | `prds` | object | Counts of the Epic's scheduler jobs: `total`, `pending`, `running`, `completed`, `failed`, `needsReview`, `quarantined`, `skipped`, `cancelled`. `cancelled` counts PRDs a human cancelled (their row reads `failed` or `needs_review`); a cancelled PRD never counts as `failed` or `needsReview` and never blocks the Epic. See [Cancelled rows](#cancelled-rows). |
 | `verified` | string[] | PRD slugs whose newest validator verdict is VERIFIED. |
 | `refuted` | `{ slug, reason, repairedBy? }[]` | PRD slugs whose newest verdict is REFUTED. `reason` is at most 300 characters. `repairedBy` (string[], sorted slugs) is set only when later repairs cleared the PRD: it stays in this list but no longer blocks. See [the refuted rule](#blocked-kinds). |
-| `unvalidated` | string[] | Completed work PRDs with no verdict newer than their finish. |
+| `unvalidated` | string[] | Completed work PRDs with no verdict newer than their finish. Validator, plan-review and report jobs are never listed. |
 | `externalRef` | string or null | Your id, if the Epic was made with one. |
 | `source` | object | `{ producer, fromCwd, fromEpicId, macroId }`, each a string or null. |
 | `createdAt` | string or null | ISO time. |
@@ -450,7 +450,8 @@ Two more links count as naming the refuted PRD:
 
 A finished PRD whose queue row is gone is known from its check-in. If it ended `failed` or `needs_review`,
 it stops blocking once it is verified after that stop, or repaired as in 2, counting from the stop. It then
-counts as `completed` in `prds`. While its queue row is still there, it blocks.
+counts as `completed` in `prds`. While its queue row is still there, it blocks. A stopped plan-review or
+report job whose row is gone never blocks, because nothing repairs or verifies one; a stopped validator does.
 
 ### The receipt (opt-in)
 

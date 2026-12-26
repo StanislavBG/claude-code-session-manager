@@ -137,8 +137,8 @@ test('needs_review + cancelledAt row is cancelled, not parked; error-only legacy
   expect(r.parked).toEqual([]);
 });
 
-test('epicSettle exports only evaluateEpicSettle and DEFAULT_SETTLE_HORIZON_MS', () => {
-  expect(Object.keys(require('../epicSettle.cjs')).sort()).toEqual(['DEFAULT_SETTLE_HORIZON_MS', 'evaluateEpicSettle']);
+test('epicSettle exports only evaluateEpicSettle, isReviewerCheckin and DEFAULT_SETTLE_HORIZON_MS', () => {
+  expect(Object.keys(require('../epicSettle.cjs')).sort()).toEqual(['DEFAULT_SETTLE_HORIZON_MS', 'evaluateEpicSettle', 'isReviewerCheckin']);
 });
 
 test('digest built from a cancelled settle has the Cancelled section; omitted when empty', () => {

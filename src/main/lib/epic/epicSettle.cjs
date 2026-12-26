@@ -203,4 +203,4 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
   return { settled, held, untried, uncovered, verified, refuted, failed, parked, cancelled, digestKey, hasContent };
 }
 
-module.exports = { evaluateEpicSettle, DEFAULT_SETTLE_HORIZON_MS };
+module.exports = { evaluateEpicSettle, isReviewerCheckin, DEFAULT_SETTLE_HORIZON_MS };

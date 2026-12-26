@@ -6,7 +6,7 @@ settings and readiness are the only ones. This doc **supersedes the recommendati
 [desktop-control-macos.md](desktop-control-macos.md). That doc keeps the TCC and signing facts, with
 their labels; they are linked from here and not restated.
 
-**Status: built and pinned for linux-x64, win32-x64 and darwin-arm64** (`desktop-kernel-v0.3.0-sd4`). This doc
+**Status: built and pinned for linux-x64, win32-x64 and darwin-arm64** (`desktop-kernel-v0.3.0-sd6`). This doc
 keeps the design and its reasons; current behaviour is in [desktop-control.md](desktop-control.md).
 
 Upstream pin: `v0.3.0` (`src/main/lib/desktop/freefall.lock.json`; `git describe --tags` in
@@ -80,7 +80,7 @@ build job (one `sed`/patch file per tag, failing the build if a hunk no longer a
 
 ## Mac patches
 
-Both are entries in `scripts/desktop-kernel/rename-rules.cjs`, shipped in `desktop-kernel-v0.3.0-sd4`.
+Both are entries in `scripts/desktop-kernel/rename-rules.cjs`, shipped since `desktop-kernel-v0.3.0-sd4` and carried by the pinned `desktop-kernel-v0.3.0-sd6`.
 
 | patch | adds to `sm-desktop-mac` |
 | --- | --- |
@@ -91,7 +91,7 @@ How SM calls them, and what CI tests on a Mac: [desktop-control.md § macOS](des
 
 ## Linux patches
 
-`0013-supervised-stop.patch` lets a supervised Linux client start without an OS stop (Esc twice or a portal shortcut) and makes it stop when its stdin closes. SIGTERM already ended the client before this patch. It is not in sd4 (pinned) or sd5 and is first carried by the release built after sd5.
+`0013-supervised-stop.patch` lets a supervised Linux client start without an OS stop (Esc twice or a portal shortcut) and makes it stop when its stdin closes. SIGTERM already ended the client before this patch. It is carried by `desktop-kernel-v0.3.0-sd6` (pinned), the first release with it; sd4 and sd5 do not have it.
 
 ## License
 

@@ -30,9 +30,9 @@ are required, with one entry for every key in `SM_SUPPORTED` (`linux-x64`, `win3
 | win32-x64 | `sm-desktop-windows-x64.zip` |
 | darwin-arm64 | `sm-desktop-darwin-arm64.tar.gz` |
 
-**Shipped pin:** the tracked lock is `kernelSource: sm`, the SM kernel release `desktop-kernel-v0.3.0-sd4`
-(GitHub run 51522880585) with the three assets above. It is the first release with a pinned Mac asset
-(patches 0011 and 0012). `smSupervisedDrive: true`, so linux-x64 and darwin-arm64 offer drive. The upstream fields stay in the lock. An existing
+**Shipped pin:** the tracked lock is `kernelSource: sm`, the SM kernel release `desktop-kernel-v0.3.0-sd6`
+(GitHub run 52003732168) with the three assets above. It is the first release with patch 0013
+([Linux patches](desktop-control-embedded.md#linux-patches)); the Mac asset has been pinned since sd4 (patches 0011 and 0012). `smSupervisedDrive: true`, so linux-x64 and darwin-arm64 offer drive. The upstream fields stay in the lock. An existing
 upstream install is not replaced on its own: press Install again to fetch the SM kernel.
 
 `.github/workflows/desktop-kernel.yml` builds `sm-desktop-<os>-<arch>` archives (linux x64/arm64,

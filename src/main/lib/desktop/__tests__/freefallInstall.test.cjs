@@ -211,7 +211,7 @@ describe('darwin with a pin that lists the Mac kernel', () => {
   test('the shipped lock file downloads the Mac asset on darwin-arm64 and refuses bytes that miss its digest', async () => {
     const fetchImpl = okFetch();
     expect(await ensureInstalled(macOpts({ pin: undefined, fetchImpl }))).toEqual({ ok: false, reason: 'checksum-mismatch' });
-    expect(fetchImpl.mock.calls.map((c) => c[0])).toEqual(['https://github.com/StanislavBG/claude-code-session-manager/releases/download/desktop-kernel-v0.3.0-sd4/sm-desktop-darwin-arm64.tar.gz']);
+    expect(fetchImpl.mock.calls.map((c) => c[0])).toEqual(['https://github.com/StanislavBG/claude-code-session-manager/releases/download/desktop-kernel-v0.3.0-sd6/sm-desktop-darwin-arm64.tar.gz']);
   });
 });
 

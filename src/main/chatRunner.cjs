@@ -296,6 +296,8 @@ const SCHEDULER_TURN_INSTRUCTION =
   `IMPORTANT: This turn was started by the scheduler and nobody is watching. ` +
   `Never ask questions and never print ${STOP_SENTINEL}. Act on the message below with ` +
   `the /develop skill's Phase 2 rules (reset, fix the spec, archive, or queue a fix wave). ` +
+  `When your report leaves a step only the human can do, also put it on Home with ` +
+  `\`sm_set epic.needs_you\`, the step in one line. ` +
   `Give everything left open an outcome (queue, decide, schedule or close it), and end ` +
   `with a short report of what you did.\n\n`;
 
@@ -624,6 +626,30 @@ function recordAnswerIfOpen({ cwd, sessionId, prompt, origin }) {
 }
 
 /**
+ * The owner wrote in this session, so its Needs you note on Home (one step only they
+ * can do, posted by the epic.needs_you op) has been seen: withdraw it and tell the
+ * window. Fire-and-forget; a failure is logged, never thrown, and never delays the turn.
+ * @param {string} sessionId the chat's claudeSessionId, which starts the note's id
+ */
+function clearNeedsYouNote(sessionId) {
+  const failed = (err) => {
+    try {
+      logs.writeLine({ scope: 'chatRunner', level: 'warn', message: `needs-you note clear failed: ${err?.message ?? err}`, meta: { sessionId } });
+    } catch { /* logging must never fail a turn */ }
+  };
+  try {
+    const store = require('./lib/feedback-remote/needsYouStore.cjs');
+    store.clearSessionNotes({ sessionId }).then((cleared) => {
+      if (!(cleared > 0)) return;
+      const { onNeedsYouChanged } = require('./lib/agentOps/agentOps.cjs').getAgentOpsDeps();
+      if (typeof onNeedsYouChanged === 'function') onNeedsYouChanged();
+    }).catch(failed);
+  } catch (err) {
+    failed(err);
+  }
+}
+
+/**
  * Append the message event for a prompt on an Epic chat (sessionId = the chat id):
  * - origin 'human' (a desktop composer submit) → human.message { via: 'desktop' };
  * - origin 'human' tagged relay 'ambient' (Ambient Agent voice) → human.message { via: 'ambient-voice' };
@@ -636,6 +662,7 @@ function recordAnswerIfOpen({ cwd, sessionId, prompt, origin }) {
  * event log only — the auto-approval human-prompt ledger (noteChatRunOrigin) still
  * counts origin 'human' alone. Fire-and-forget; a failure is logged by
  * appendChatEpicEvent, never thrown.
+ * A human.message also clears the session's Needs you note (clearNeedsYouNote).
  * @param {{ cwd?: string, sessionId: string, prompt: string, origin?: string, bootRecovery?: boolean, relay?: string | null }} args
  */
 function recordHumanMessage({ cwd, sessionId, prompt, origin, bootRecovery, relay }) {
@@ -646,6 +673,7 @@ function recordHumanMessage({ cwd, sessionId, prompt, origin, bootRecovery, rela
   else if (origin === 'external' && relay === 'web-remote') { kind = 'human.message'; via = 'web-remote'; }
   else if (origin === 'external' && relay === 'admin-api') { kind = 'external.message'; via = 'admin-api'; }
   else return null;
+  if (kind === 'human.message') clearNeedsYouNote(sessionId);
   let summary;
   try { summary = humanMessageSummary(prompt); } catch { return null; }
   return appendChatEpicEvent(cwd, sessionId, { kind, source: 'chat', sessionId, via, ...summary });

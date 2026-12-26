@@ -5,11 +5,11 @@
  */
 'use strict';
 
-import { test, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import { describe, test, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 const Module = require('node:module');
 
 const handlers = new Map();
-let cr; let sent; let ledger; let eventLog;
+let cr; let sent; let ledger; let eventLog; let store; let agentOps; let logs;
 
 beforeAll(() => {
   const electronPath = require.resolve('electron');
@@ -20,6 +20,9 @@ beforeAll(() => {
   cr = require('../chatRunner.cjs');
   ledger = require('../lib/feedback-remote/humanPromptLedger.cjs');
   eventLog = require('../lib/epic/epicEventLog.cjs');
+  store = require('../lib/feedback-remote/needsYouStore.cjs');
+  agentOps = require('../lib/agentOps/agentOps.cjs');
+  logs = require('../logs.cjs');
   cr.registerChatHandlers();
 });
 
@@ -27,6 +30,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   sent = [];
   ledger._resetForTests();
+  // Never the real needs-you.json: every owner message clears the session's notes.
+  vi.spyOn(store, 'clearSessionNotes').mockResolvedValue(0);
   cr.attachWindow({
     isDestroyed: () => false,
     webContents: { isDestroyed: () => false, send: (channel, payload) => sent.push({ channel, payload }) },
@@ -93,4 +98,90 @@ test('origin human (renderer ambient send) lands in the human-prompt ledger', ()
   const text = 'move the voice demo to tomorrow morning please';
   cr.noteChatRunOrigin({ sessionId: 's-amb', prompt: text, origin: 'human' });
   expect(ledger.findHumanPromptContaining('s-amb', text)).toBeTruthy();
+});
+
+describe("an owner message clears the session's Needs you note", () => {
+  const MSG = { cwd: '/c', sessionId: 'chat-9', prompt: 'hi there' };
+  let prevDeps; let append;
+
+  beforeEach(() => {
+    prevDeps = agentOps.getAgentOpsDeps();
+    append = vi.spyOn(eventLog, 'appendEpicEvent').mockResolvedValue(null);
+  });
+  afterEach(() => {
+    agentOps.setAgentOpsDeps(prevDeps);
+    cr.__setExecutor(null);
+    cr.__resetQueueForTests();
+  });
+
+  test.each([
+    ['typed on the desktop', { origin: 'human' }],
+    ['a card answer', { origin: 'question-reply' }],
+    ['voice', { origin: 'human', relay: 'ambient' }],
+    ['the phone', { origin: 'external', relay: 'web-remote' }],
+  ])('%s clears it', (_name, from) => {
+    cr.recordHumanMessage({ ...MSG, ...from });
+    expect(store.clearSessionNotes.mock.calls).toEqual([[{ sessionId: 'chat-9' }]]);
+  });
+
+  test.each([
+    ['a scheduler prompt', { origin: 'scheduler' }],
+    ["another project's message", { origin: 'inbound-proposal' }],
+    ['an admin API send', { origin: 'external', relay: 'admin-api' }],
+    ['an untagged external send', { origin: 'external' }],
+    ['a prompt with no origin', {}],
+    ['a boot re-send', { origin: 'human', bootRecovery: true }],
+  ])('%s does not', (_name, from) => {
+    cr.recordHumanMessage({ ...MSG, ...from });
+    expect(store.clearSessionNotes).not.toHaveBeenCalled();
+  });
+
+  test('through run(): a silent probe does not clear it, a typed prompt does', () => {
+    cr.__setExecutor(() => new Promise(() => {}));
+    cr.run({ ...MSG, tabId: 't-probe', sessionId: 's-probe', origin: 'human', resume: true, silent: true });
+    expect(store.clearSessionNotes).not.toHaveBeenCalled();
+    cr.run({ ...MSG, tabId: 't-typed', sessionId: 's-typed', origin: 'human', resume: true });
+    expect(store.clearSessionNotes.mock.calls).toEqual([[{ sessionId: 's-typed' }]]);
+  });
+
+  test('the window is told only when a note was cleared', async () => {
+    const onNeedsYouChanged = vi.fn();
+    agentOps.setAgentOpsDeps({ onNeedsYouChanged });
+    cr.recordHumanMessage({ ...MSG, origin: 'human' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onNeedsYouChanged).not.toHaveBeenCalled();
+    store.clearSessionNotes.mockResolvedValue(1);
+    cr.recordHumanMessage({ ...MSG, origin: 'human' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onNeedsYouChanged).toHaveBeenCalledTimes(1);
+  });
+
+  test('without onNeedsYouChanged a cleared note is not an error', async () => {
+    const write = vi.spyOn(logs, 'writeLine').mockImplementation(() => {});
+    agentOps.setAgentOpsDeps({});
+    store.clearSessionNotes.mockResolvedValue(1);
+    cr.recordHumanMessage({ ...MSG, origin: 'human' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a rejected clear', () => store.clearSessionNotes.mockRejectedValue(new Error('disk full'))],
+    ['a clear that throws', () => store.clearSessionNotes.mockImplementation(() => { throw new Error('disk full'); })],
+  ])('%s is logged and the message is still recorded', async (_name, arrange) => {
+    const write = vi.spyOn(logs, 'writeLine').mockImplementation(() => {});
+    arrange();
+    cr.recordHumanMessage({ ...MSG, origin: 'human' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0][0]).toMatchObject({ scope: 'chatRunner', level: 'warn' });
+    expect(write.mock.calls[0][0].message).toContain('disk full');
+  });
+
+  test('a clear that never settles does not hold the message back', () => {
+    store.clearSessionNotes.mockReturnValue(new Promise(() => {}));
+    cr.recordHumanMessage({ ...MSG, origin: 'human' });
+    expect(append).toHaveBeenCalledTimes(1);
+  });
 });

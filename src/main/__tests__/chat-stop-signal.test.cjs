@@ -98,3 +98,10 @@ test('SCHEDULER_TURN_INSTRUCTION forbids questions and carries no sentinel-invit
   assert.ok(!SCHEDULER_TURN_INSTRUCTION.includes('{"questions"'));
   assert.ok(STOP_SIGNAL_INSTRUCTION.startsWith('IMPORTANT: First deliver'));
 });
+
+test('SCHEDULER_TURN_INSTRUCTION puts an owner-only step on Home, and still never asks', () => {
+  const { SCHEDULER_TURN_INSTRUCTION } = require('../chatRunner.cjs');
+  assert.match(SCHEDULER_TURN_INSTRUCTION, /only the human can do, also put it on Home with `sm_set epic\.needs_you`/);
+  assert.match(SCHEDULER_TURN_INSTRUCTION, /Never ask questions/);
+  assert.ok(SCHEDULER_TURN_INSTRUCTION.indexOf('epic.needs_you') < SCHEDULER_TURN_INSTRUCTION.indexOf('Give everything left open an outcome'));
+});

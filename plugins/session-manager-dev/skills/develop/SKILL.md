@@ -389,6 +389,7 @@ Rules:
    it sends itself once a release whose tag contains the commits runs, even if this Epic is closed. On 0.142.0 or older,
    queue a held release check PRD and send the reply live, with `release.commits`, at its PLAN SETTLED.
 5. **Needs you:** only steps rule 6 allows, including a PRD refuted twice, one exact action each. Omit it when empty.
+   In a turn the scheduler started, also put the step on Home with `sm_set epic.needs_you`; one note per session, a new one replaces it.
 
 Expected API warnings and skipped optional steps are not reported.
 

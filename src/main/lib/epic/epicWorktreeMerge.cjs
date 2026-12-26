@@ -1,22 +1,27 @@
 'use strict';
 
 /**
- * epicWorktreeMerge.cjs — IPC entry point that folds an Epic's isolated git
+ * epicWorktreeMerge.cjs — entry point that folds an Epic's isolated git
  * worktree branch (gitWorktree.cjs's `integrateEpicBranch`, kind: 'epic')
  * back into its owning project's main tree (PRD 1034, third link of the
  * epic-worktree-isolation chain started by PRD 1032/1033).
  *
  * This is the ONLY point where that per-Epic isolation resolves back into
- * the shared tree — never mid-session (see gitWorktree.cjs's `integrateBranch`
- * for the ff-only -> linear replay -> merge-commit fallback -> abort-and-flag
- * algorithm this reuses verbatim, and scheduler-operations.md §5a for every
- * case that still writes a merge commit). The single caller is
- * `markCompleted`'s merge-before-archive checkpoint (via
- * `attemptMergeToMainInternal` in `src/renderer/state/promptSessions.ts`);
- * there is no explicit "merge to main" action.
+ * the shared tree (see gitWorktree.cjs's `integrateBranch` for the ff-only ->
+ * linear replay -> merge-commit fallback -> abort-and-flag algorithm this
+ * reuses verbatim, and scheduler-operations.md §5a for every case that still
+ * writes a merge commit). It has two callers:
+ *   - `markCompleted`'s merge-before-archive checkpoint (via
+ *     `attemptMergeToMainInternal` in `src/renderer/state/promptSessions.ts`
+ *     and the IPC handler below). The session is over, so on success the
+ *     checkout and branch are torn down (cleanupEpicWorktree).
+ *   - the `epic.merge` agent op (lib/agentOps/ops/epic.cjs), which can run in
+ *     the middle of a session. For a live Epic it passes `keepCheckout`: the
+ *     work lands, but the checkout and branch stay, because the session runs in
+ *     that folder and its next turn cannot resume without it. After a replay
+ *     the kept branch is moved to the landed commit (moveKeptCheckout).
  *
- * On success the worktree checkout is torn down (cleanupEpicWorktree) since
- * its content now safely lives on the main tree. On a real conflict, the
+ * On a real conflict, whichever caller, the
  * branch and worktree directory are left intact — never silently discarded
  * — so a human can still open a Terminal into `worktree.dir` (the spawn
  * resolution in epicSpawnCwd.cjs is status-aware: `needs_merge_resolution`
@@ -38,6 +43,7 @@
  */
 
 const { integrateEpicBranch, cleanupEpicWorktree, reconcileWorktreeHead, pinEpicReviewRange } = require('../git/gitWorktree.cjs');
+const { execGit } = require('../git/gitExec.cjs');
 const { validatePath } = require('../../config.cjs');
 
 // Lazy require: keeps app-preview (and electron) out of this module's load path.
@@ -46,15 +52,48 @@ async function defaultStopPreview(epicId) {
   await getAppPreviewManager().stop(epicId);
 }
 
+/** Commit sha of `ref` in `cwd`, or null. Never throws. */
+async function readCommit(cwd, ref) {
+  try {
+    return (await execGit(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Moves a kept checkout and its branch to the commit that landed on main, so
+ * the session's next commits start from there. `landedTip` is the branch tip
+ * read before the landing: if the live session has committed since, that commit
+ * is not on main and a reset would drop it, so nothing moves. `--keep` makes
+ * git refuse when an uncommitted edit would be overwritten. Never throws; the
+ * work has already landed, so a refusal is only logged.
+ */
+async function moveKeptCheckout({ dir, branch, epicId, landedTip, sha }) {
+  const ref = `refs/heads/${branch}`;
+  try {
+    const tip = await readCommit(dir, ref);
+    if (tip === sha) return;
+    if (!tip || tip !== landedTip) throw new Error(`${branch} moved during the merge`);
+    const head = (await execGit(dir, ['symbolic-ref', '--quiet', 'HEAD'])).trim();
+    if (head !== ref) throw new Error(`HEAD is on ${head}, not ${ref}`);
+    await execGit(dir, ['reset', '--keep', sha]);
+  } catch (err) {
+    const why = (err && (err.stderrText || err.message)) || String(err);
+    console.log(`[epicWorktreeMerge] ${epicId}: kept checkout not moved to ${sha} (${why.trim()})`);
+  }
+}
+
 /**
  * mergeEpicToMainViaIpc(cwd, epicId, branch, dir, carriedPaths?, deps?) → Promise<MergeOutcome>
  *
  * `deps.stopPreview(epicId)` is injectable for tests; defaults to the app
- * preview manager's stop.
+ * preview manager's stop. `deps.keepCheckout` lands the work without removing
+ * `dir` or `branch` (see the header).
  *
  * `MergeOutcome` is `{ ok: true, status: 'merged', integrated: boolean }` on
  * a clean merge (or a legitimate no-new-commits no-op — either way nothing
- * is left to resolve, so the worktree is cleaned up), or
+ * is left to resolve, so the worktree is cleaned up unless kept), or
  * `{ ok: false, status: 'needs_merge_resolution', reason: string }` on a
  * real conflict — never throws (integrateEpicBranch/cleanupEpicWorktree
  * never do either).
@@ -84,10 +123,18 @@ async function mergeEpicToMainViaIpc(cwd, epicId, branch, dir, carriedPaths, dep
       return { ok: false, status: 'needs_merge_resolution', reason };
     }
   }
+  const keepCheckout = Boolean(deps.keepCheckout && dir);
+  const landedTip = keepCheckout ? await readCommit(cwd, `refs/heads/${branch}`) : null;
   const outcome = await integrateEpicBranch({ cwd, branch, epicId, carriedPaths });
   if (!outcome.ok) {
     console.log(`[epicWorktreeMerge] ${epicId}: needs manual resolution (${outcome.reason})`);
     return { ok: false, status: 'needs_merge_resolution', reason: outcome.reason };
+  }
+  if (keepCheckout) {
+    if (outcome.integrated && outcome.sha) {
+      await moveKeptCheckout({ dir, branch, epicId, landedTip, sha: outcome.sha });
+    }
+    return { ok: true, status: 'merged', integrated: outcome.integrated };
   }
   // Clean landing (ff-only, linear replay, or the merge-commit fallback),
   // or a legitimate no-new-commits no-op — either way the branch's content

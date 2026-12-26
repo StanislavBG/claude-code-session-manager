@@ -1,7 +1,7 @@
 /**
  * epicWorktreeMerge.test.cjs — unit tests for the
  * 'promptSessions:merge-to-main' IPC handler (lib/epic/epicWorktreeMerge.cjs),
- * PRD 1034: the ONLY point where an Epic's isolated git worktree branch
+ * PRD 1034: where an Epic's isolated git worktree branch
  * (PRD 1032/1033) resolves back into its owning project's main tree.
  *
  * Exercises the handler the same way index.cjs wires it — schema validation
@@ -13,7 +13,7 @@
 
 'use strict';
 
-import { test, expect, afterEach } from 'vitest';
+import { test, expect, afterEach, vi } from 'vitest';
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
@@ -281,4 +281,93 @@ test('a needs_merge_resolution completion is still pinned', async () => {
   const ranges = await gitWorktree.listEpicReviewRanges({ cwd, epicId });
   expect(ranges.map((r) => r.head)).toEqual([tip]);
   expect(git(['diff', ranges[0].base, ranges[0].head], cwd)).toContain('+epic line');
+});
+
+// ── keepCheckout (epic.merge on a live Epic): land the work, keep the session's folder.
+
+const KEEP = { stopPreview: async () => {}, keepCheckout: true };
+
+function commitFile(dir, name, text) {
+  fs.writeFileSync(path.join(dir, name), text, 'utf8');
+  git(['add', '--', name], dir);
+  git(['commit', '-q', '-m', `edit ${name}`], dir);
+}
+
+function tipOf(cwd, ref) {
+  return git(['rev-parse', ref], cwd).trim();
+}
+
+async function mkKeepEpic(epicId) {
+  const cwd = await mkRepoCwd();
+  const created = await gitWorktree.createEpicWorktree({ cwd, epicId });
+  expect(created.ok).toBe(true);
+  const merge = (deps = KEEP) => mergeEpicToMainViaIpc(cwd, epicId, created.branch, created.dir, undefined, deps);
+  return { cwd, dir: created.dir, branch: created.branch, merge };
+}
+
+test('keepCheckout: a fast-forward landing keeps the dir and the branch', async () => {
+  const { cwd, dir, branch, merge } = await mkKeepEpic('epic-keep-ff');
+  commitFile(dir, 'one.txt', '1\n');
+  const tip = tipOf(dir, 'HEAD');
+
+  expect(await merge()).toEqual({ ok: true, status: 'merged', integrated: true });
+  expect(fs.existsSync(dir)).toBe(true);
+  expect(tipOf(cwd, 'HEAD')).toBe(tip);
+  expect(tipOf(cwd, `refs/heads/${branch}`)).toBe(tip);
+});
+
+test('keepCheckout: a replay landing moves the branch to the main tip, and an uncommitted edit survives', async () => {
+  const { cwd, dir, branch, merge } = await mkKeepEpic('epic-keep-replay');
+  commitFile(dir, 'one.txt', '1\n');
+  commitFile(cwd, 'main.txt', 'main\n');
+  const oldTip = tipOf(dir, 'HEAD');
+  fs.writeFileSync(path.join(dir, 'README.md'), 'uncommitted\n', 'utf8');
+  fs.writeFileSync(path.join(dir, 'new.txt'), 'untracked\n', 'utf8');
+
+  expect(await merge()).toEqual({ ok: true, status: 'merged', integrated: true });
+  expect(tipOf(cwd, 'HEAD')).not.toBe(oldTip);
+  expect(tipOf(cwd, `refs/heads/${branch}`)).toBe(tipOf(cwd, 'HEAD'));
+  expect(git(['symbolic-ref', 'HEAD'], dir).trim()).toBe(`refs/heads/${branch}`);
+  expect(fs.existsSync(path.join(dir, 'main.txt'))).toBe(true);
+  expect(fs.readFileSync(path.join(dir, 'README.md'), 'utf8')).toBe('uncommitted\n');
+  expect(fs.readFileSync(path.join(dir, 'new.txt'), 'utf8')).toBe('untracked\n');
+});
+
+test('keepCheckout: when git refuses the reset, the checkout is untouched, the merge reports merged, and it is logged', async () => {
+  const { cwd, dir, branch, merge } = await mkKeepEpic('epic-keep-refused');
+  commitFile(dir, 'one.txt', '1\n');
+  commitFile(cwd, 'README.md', 'main changed this\n');
+  const oldTip = tipOf(dir, 'HEAD');
+  fs.writeFileSync(path.join(dir, 'README.md'), 'uncommitted\n', 'utf8');
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  let lines;
+  try {
+    expect(await merge()).toEqual({ ok: true, status: 'merged', integrated: true });
+    lines = log.mock.calls.map((c) => c.join(' '));
+  } finally {
+    log.mockRestore();
+  }
+  expect(lines.some((l) => /epic-keep-refused: kept checkout not moved/.test(l))).toBe(true);
+  expect(fs.existsSync(path.join(cwd, 'one.txt'))).toBe(true);
+  expect(tipOf(cwd, `refs/heads/${branch}`)).toBe(oldTip);
+  expect(fs.readFileSync(path.join(dir, 'README.md'), 'utf8')).toBe('uncommitted\n');
+});
+
+test('keepCheckout: later commits land with a second merge, and a completion merge then removes dir and branch', async () => {
+  const { cwd, dir, branch, merge } = await mkKeepEpic('epic-keep-twice');
+  commitFile(dir, 'one.txt', '1\n');
+  commitFile(cwd, 'main.txt', 'main\n');
+  expect((await merge()).integrated).toBe(true);
+
+  commitFile(dir, 'one.txt', '2\n');
+  commitFile(cwd, 'main.txt', 'main 2\n');
+  expect(await merge()).toEqual({ ok: true, status: 'merged', integrated: true });
+  expect(fs.readFileSync(path.join(cwd, 'one.txt'), 'utf8')).toBe('2\n');
+  expect(tipOf(cwd, `refs/heads/${branch}`)).toBe(tipOf(cwd, 'HEAD'));
+  expect(fs.existsSync(dir)).toBe(true);
+
+  const done = await merge({ stopPreview: async () => {} });
+  expect(done).toEqual({ ok: true, status: 'merged', integrated: false });
+  expect(fs.existsSync(dir)).toBe(false);
+  expect(git(['branch', '--list', branch], cwd).trim()).toBe('');
 });

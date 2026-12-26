@@ -152,11 +152,11 @@ describe('main-function ops', () => {
       .set('epic.comment', { epicId: 'prop', comment: 'hi' }, { humanRequestQuote: 'yes' });
     expect(bad.body.reason).toMatch(/comment_failed/);
   });
-  test('merge uses the row worktree; no worktree refused', async () => {
+  test('merge uses the row worktree and keeps the checkout of an active Epic; no worktree refused', async () => {
     const s = setup();
     const r = await s.set('epic.merge', { epicId: 'wt' }, { humanRequestQuote: 'yes merge wt' });
     expect(r.body.result.status).toBe('merged');
-    expect(s.calls).toContainEqual(['mergeToMain', '/p', 'wt', 'sm-epic/wt', '/p/wt', undefined]);
+    expect(s.calls).toContainEqual(['mergeToMain', '/p', 'wt', 'sm-epic/wt', '/p/wt', undefined, { keepCheckout: true }]);
     expect((await s.set('epic.merge', { epicId: 'own' }, { humanRequestQuote: 'yes merge own' })).body.reason).toMatch(/no_active_worktree/);
   });
   test('worktree_set needs no quote; explicit cwd wins', async () => {

@@ -27,8 +27,8 @@ function defaultImpl() {
     reopenEpic: (/** @type {any} */ a) => require('../../epic/epicReopen.cjs').reopenEpic(a),
     recordOwnerComment: (/** @type {any} */ a) => require('../../epic/ownerComment.cjs').recordOwnerComment(a),
     sendBack: (/** @type {any} */ a) => require('../../epic/ownerComment.cjs').sendBackViaIpc(a),
-    mergeToMain: (/** @type {string} */ cwd, /** @type {string} */ id, /** @type {string} */ branch, /** @type {string} */ dir, /** @type {any} */ carried) =>
-      require('../../epic/epicWorktreeMerge.cjs').mergeEpicToMainViaIpc(cwd, id, branch, dir, carried),
+    mergeToMain: (/** @type {string} */ cwd, /** @type {string} */ id, /** @type {string} */ branch, /** @type {string} */ dir, /** @type {any} */ carried, /** @type {{ keepCheckout?: boolean }} */ opts) =>
+      require('../../epic/epicWorktreeMerge.cjs').mergeEpicToMainViaIpc(cwd, id, branch, dir, carried, opts),
     setWorktreeDisabled: (/** @type {string} */ cwd, /** @type {boolean} */ d) =>
       require('../../epic/epicWorktreeProjectConfig.cjs').setEpicWorktreeDisabledForProject(cwd, d),
   };
@@ -173,15 +173,15 @@ const ops = [
   defineOp({
     name: 'epic.merge',
     kind: 'set',
-    summary: "Merge an Epic's worktree branch into the project's main tree.",
+    summary: "Merge an Epic's worktree branch into the project's main tree. An open session's checkout and branch are kept, so the chat can go on.",
     args: target,
     run: async (/** @type {any} */ args, /** @type {any} */ ctx) => {
       const I = impl(ctx);
       const cwd = cwdOf(args, ctx, I);
-      const { session } = findEpic(I, cwd, args.epicId);
+      const { session, status, live } = findEpic(I, cwd, args.epicId);
       const wt = session && session.worktree;
       if (!wt || !wt.branch || !wt.dir || wt.status !== 'active') throw fail('no_active_worktree', args.epicId);
-      return I.mergeToMain(cwd, args.epicId, wt.branch, wt.dir, wt.carriedPaths);
+      return I.mergeToMain(cwd, args.epicId, wt.branch, wt.dir, wt.carriedPaths, { keepCheckout: live && status !== 'completed' });
     },
   }),
   defineOp({

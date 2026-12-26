@@ -195,6 +195,10 @@ A mission loop is not the Mission picked in New Session nor an instruction file 
    green test says nothing about a look, and rounds are wasted where a command settles it.
 2. **Split a mixed feature.** Tasks for the plumbing, plus one mission loop for the look, which
    `dependsOn` them. Why: rounds spent on plumbing are not spent on the look.
+   **Time limit:** it counts per round. Without an estimate it is 45 minutes (3 times the mission's
+   `defaultEstimateMinutes` when it sets one and that is more); with `estimateMinutes` it is 3 times
+   that, up to 180. Set an estimate when making and showing one round (long renders, builds) can
+   take over 45 minutes. Why: a round that runs out of time in round 1 fails for good.
 3. **Brief** (the `mission` field; omit `agentType` except to use a maker of its own, such as `forma-artist`): `outcome` (what should exist, not how to
    build it), `qualities` (1–6, each `id`, `name`, `guide`, whole-number `pass`), and optionally
    `references` (repo-relative files, committed), `limits`, `tools` (hints; they grant nothing),
@@ -226,7 +230,7 @@ A mission loop is not the Mission picked in New Session nor an instruction file 
 | --- | --- |
 | `title`, `goal`, `acceptanceCriteria`, `implementationNotes`, `outOfScope` | Steps 6–9. Goal: 2–4 sentences. |
 | `gate`, `files` | **REQUIRED.** Rules below. The tool refuses a call without them. |
-| `estimateMinutes` | Omit (the mission's `defaultEstimateMinutes` applies). Pass one only for a run needing more than the 45-minute floor. |
+| `estimateMinutes` | Omit (the mission's `defaultEstimateMinutes` applies). Pass one only for a run needing more than the 45-minute floor. For a mission loop it counts per round: limit = 3 times the estimate, up to 180; set one when one round can take over 45 minutes. |
 | `sourcePromptId` | Always `<epic-id>`. Never rely on the server's fallback. |
 | `cwd` | The Epic's project root; see PRD_AUTHORING.md §5. |
 | `dependsOn` | Slugs that must finish first. The only ordering tool. |

@@ -33,32 +33,9 @@ const { listRestorableSessions } = require('../lib/epic/restorableSessions.cjs')
 const { encodeCwd } = require('../lib/util/encodeCwd.cjs');
 const { PromptSessionSchema } = require('../lib/promptSessionSchema.cjs');
 const config = require('../config.cjs');
+const { registeredHandlers } = require('../../../tests/helpers/registeredHandlers.cjs');
 
-/**
- * Every channel registerPromptSessionsCreateEpicHandlers registers, by name.
- * The stub only lives for the register call; the prior cache entry is put back.
- * @returns {Map<string, Function>}
- */
-function registeredHandlers(deps) {
-  const electronPath = require.resolve('electron');
-  const prior = require.cache[electronPath];
-  const handlers = new Map();
-  require.cache[electronPath] = {
-    id: electronPath,
-    filename: electronPath,
-    loaded: true,
-    exports: { ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) } },
-  };
-  try {
-    registerPromptSessionsCreateEpicHandlers(deps);
-  } finally {
-    if (prior) require.cache[electronPath] = prior;
-    else delete require.cache[electronPath];
-  }
-  return handlers;
-}
-
-const handlers = registeredHandlers();
+const handlers = registeredHandlers(() => registerPromptSessionsCreateEpicHandlers());
 const handler = handlers.get('promptSessions:create-epic');
 const listRestorableHandler = handlers.get('promptSessions:list-restorable');
 
@@ -313,7 +290,9 @@ test('list-restorable returns listRestorableSessions\' result for an allowed pro
 
 /** The registered list-restorable-recent handler, wired to a recording stub lister. */
 function recentHandlerWith(lister) {
-  return registeredHandlers({ listRecentRestorableSessions: lister }).get('promptSessions:list-restorable-recent');
+  return registeredHandlers(() =>
+    registerPromptSessionsCreateEpicHandlers({ listRecentRestorableSessions: lister }),
+  ).get('promptSessions:list-restorable-recent');
 }
 
 test('list-restorable-recent payload is a strict { limit?: integer 1..50 }', () => {

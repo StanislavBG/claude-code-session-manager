@@ -112,7 +112,9 @@ other test catches).
 
 Prefer one scenario test per workflow. It drives public entrypoints — an IPC handler, an admin
 route, a CLI, or an exported module API — with real fs in the sandbox HOME and the claude stub
-at the process boundary. Extend the existing scenario test; do not add a new file for each fix.
+at the process boundary. When a module takes `ipcMain` from Electron inside its register function,
+`registeredHandlers` (`tests/helpers/registeredHandlers.cjs`) returns the handlers it really registers.
+Extend the existing scenario test; do not add a new file for each fix.
 Playwright e2e is for UI flows only and never runs under the scheduler.
 
 ### What counts as bloat

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const ipc = require('../promptSessionsIpc.cjs');
+const { registeredHandlers } = require('../../../tests/helpers/registeredHandlers.cjs');
 
 describe('promptSessionsIpc read tier', () => {
   let root;
@@ -124,29 +125,6 @@ describe('promptSessionsIpc read tier', () => {
       expect(rename).toHaveBeenCalledTimes(1);
     });
 
-    /**
-     * Every channel registerPromptSessionsReadHandlers registers, by name.
-     * The `ipcMain` stub only lives for the register call.
-     */
-    function registeredHandlers() {
-      const electronPath = require.resolve('electron');
-      const prior = require.cache[electronPath];
-      const handlers = new Map();
-      require.cache[electronPath] = {
-        id: electronPath,
-        filename: electronPath,
-        loaded: true,
-        exports: { ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) } },
-      };
-      try {
-        ipc.registerPromptSessionsReadHandlers();
-      } finally {
-        if (prior) require.cache[electronPath] = prior;
-        else delete require.cache[electronPath];
-      }
-      return handlers;
-    }
-
     it('is what the registered channel answers with', async () => {
       const config = require('../config.cjs');
       const priorHome = process.env.HOME;
@@ -166,7 +144,8 @@ describe('promptSessionsIpc read tier', () => {
         ipc.__resetRegisteredRootsCacheForTests();
         seed();
 
-        const answer = await registeredHandlers().get('promptSessions:load-active-index')(null, { cwd: root });
+        const handlers = registeredHandlers(() => ipc.registerPromptSessionsReadHandlers());
+        const answer = await handlers.get('promptSessions:load-active-index')(null, { cwd: root });
 
         expect(answer.exists).toBe(true);
         expect(answer.data.sessions.w).toMatchObject({ agentType: 'sm', status: 'proposed' });

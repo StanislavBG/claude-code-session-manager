@@ -155,6 +155,51 @@ function stopScope(unit, deps = {}) {
   } catch { /* never throw */ }
 }
 
+// systemd's message id for "<unit>: A process of this unit has been killed by the OOM killer."
+const OOM_KILL_MESSAGE_ID = 'fe6faa94e7774663a0da52717891d8ef';
+const JOURNAL_TIMEOUT_MS = 1500;
+// The line can reach the journal a moment after the process is reaped.
+const JOURNAL_RETRY_DELAYS_MS = [300, 700];
+
+/**
+ * True when only systemd can still say whether a finished run hit its own cap: it died
+ * by SIGKILL (stored as 137), and memory.events was gone at the last read, so the last
+ * sampled oom_kill may be older than the kill.
+ * @param {{ unit?: string | null, eventsRead?: boolean, oomKills?: number | null } | null} state
+ * @param {number | null} exitCode
+ * @returns {boolean}
+ */
+function scopeOomUnknown(state, exitCode) {
+  return !!state && !!state.unit && exitCode === 137 && !state.eventsRead && !(Number(state.oomKills) > 0);
+}
+
+/**
+ * Asks the user journal whether the kernel OOM-killed a process of this scope. The
+ * journal is asked, not `systemctl show`, because --collect drops the unit as soon as
+ * it ends. Asynchronous and bounded (JOURNAL_TIMEOUT_MS per query). Never rejects.
+ * @param {string} unit
+ * @param {{ execFile?: Function, delaysMs?: number[] }} [deps]
+ * @returns {Promise<boolean | null>} null = no answer
+ */
+async function wasScopeOomKilled(unit, deps = {}) {
+  const execFile = deps.execFile || childProcess.execFile;
+  const scope = `${sanitizeUnit(unit)}.scope`;
+  const args = ['--user', '--quiet', '--no-pager', '--output=cat', '--lines=1', `MESSAGE_ID=${OOM_KILL_MESSAGE_ID}`, `USER_UNIT=${scope}`];
+  try {
+    for (const delay of [0, ...(deps.delaysMs || JOURNAL_RETRY_DELAYS_MS)]) {
+      if (delay) await new Promise((resolve) => { setTimeout(resolve, delay); });
+      const out = await new Promise((resolve, reject) => {
+        execFile('journalctl', args, { timeout: JOURNAL_TIMEOUT_MS, killSignal: 'SIGKILL', encoding: 'utf8' },
+          (/** @type {Error | null} */ err, /** @type {string} */ stdout) => (err ? reject(err) : resolve(String(stdout))));
+      });
+      if (out.startsWith(`${scope}:`)) return true;
+    }
+    return false;
+  } catch {
+    return null;
+  }
+}
+
 module.exports = {
   JOB_MEMORY_HIGH_MB,
   JOB_MEMORY_MAX_MB,
@@ -163,6 +208,8 @@ module.exports = {
   scopeSupported,
   wrapInMemoryScope,
   stopScope,
+  scopeOomUnknown,
+  wasScopeOomKilled,
   sanitizeUnit,
   _resetScopeSupportCache,
 };

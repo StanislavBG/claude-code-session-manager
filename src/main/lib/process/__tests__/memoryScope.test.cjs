@@ -116,3 +116,60 @@ describe('stopScope', () => {
     expect(() => ms.stopScope('u', { spawn: () => { throw new Error('boom'); } })).not.toThrow();
   });
 });
+
+describe('scopeOomUnknown', () => {
+  const gone = { unit: 'u', eventsRead: false, oomKills: 0 };
+  it('is true only for a SIGKILL death whose memory.events could not be read', () => {
+    expect(ms.scopeOomUnknown(gone, 137)).toBe(true);
+    expect(ms.scopeOomUnknown(gone, 143)).toBe(false);
+    expect(ms.scopeOomUnknown(gone, 0)).toBe(false);
+    expect(ms.scopeOomUnknown({ ...gone, eventsRead: true }, 137)).toBe(false);
+    expect(ms.scopeOomUnknown({ ...gone, oomKills: 1 }, 137)).toBe(false);
+    expect(ms.scopeOomUnknown({ ...gone, unit: null }, 137)).toBe(false);
+    expect(ms.scopeOomUnknown(null, 137)).toBe(false);
+  });
+});
+
+describe('wasScopeOomKilled', () => {
+  const LINE = 'sm-job-x-1.scope: A process of this unit has been killed by the OOM killer.\n';
+  /** Answers call i with replies[i] (the last one repeats): [error, stdout]. */
+  const fake = (...replies) => {
+    const calls = [];
+    const execFile = (cmd, args, opts, cb) => {
+      const [err, out] = replies[Math.min(calls.length, replies.length - 1)];
+      calls.push({ cmd, args, opts });
+      setImmediate(() => cb(err, out, ''));
+    };
+    return { calls, execFile };
+  };
+  const delaysMs = [1, 1];
+
+  it('asks the user journal for the exact unit, with a timeout', async () => {
+    const f = fake([null, LINE]);
+    expect(await ms.wasScopeOomKilled('sm-job-x-1', { execFile: f.execFile, delaysMs })).toBe(true);
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].cmd).toBe('journalctl');
+    expect(f.calls[0].args).toEqual(expect.arrayContaining(['--user', 'USER_UNIT=sm-job-x-1.scope', 'MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef']));
+    expect(f.calls[0].opts.timeout).toBeGreaterThan(0);
+    expect(f.calls[0].opts.timeout).toBeLessThanOrEqual(2000);
+  });
+  it('asks again when the line is not written yet', async () => {
+    const f = fake([null, ''], [null, LINE]);
+    expect(await ms.wasScopeOomKilled('sm-job-x-1', { execFile: f.execFile, delaysMs })).toBe(true);
+    expect(f.calls).toHaveLength(2);
+  });
+  it('is false when the journal never names the unit', async () => {
+    const f = fake([null, '']);
+    expect(await ms.wasScopeOomKilled('sm-job-x-1', { execFile: f.execFile, delaysMs })).toBe(false);
+    expect(f.calls).toHaveLength(3);
+    expect(await ms.wasScopeOomKilled('sm-job-x-1', { execFile: fake([null, LINE.replace('x-1', 'x-12')]).execFile, delaysMs })).toBe(false);
+  });
+  it('is null without an answer, and does not ask again', async () => {
+    const f = fake([new Error('timed out'), '']);
+    expect(await ms.wasScopeOomKilled('u', { execFile: f.execFile, delaysMs })).toBeNull();
+    expect(f.calls).toHaveLength(1);
+  });
+  it('never throws', async () => {
+    expect(await ms.wasScopeOomKilled('u', { execFile: () => { throw new Error('boom'); }, delaysMs })).toBeNull();
+  });
+});

@@ -1014,16 +1014,20 @@ function readJobCgroupDir(pid, unit, fsImpl = fs) {
   }
 }
 
-/** Reads memory.peak + oom_kill into state.peak/state.oomKills; keeps the last good values when files are gone. */
+/**
+ * Reads memory.peak + oom_kill into state.peak/state.oomKills; keeps the last good values
+ * when files are gone. state.eventsRead says whether this read of oom_kill worked.
+ */
 function sampleJobScope(state, fsImpl = fs) {
   if (!state || !state.cgroupDir) return;
+  state.eventsRead = false;
   try {
     const peak = Number(String(fsImpl.readFileSync(path.join(state.cgroupDir, 'memory.peak'), 'utf8')).trim());
     if (Number.isFinite(peak)) state.peak = peak;
   } catch { /* gone: keep last */ }
   try {
     const m = /^oom_kill\s+(\d+)/m.exec(String(fsImpl.readFileSync(path.join(state.cgroupDir, 'memory.events'), 'utf8')));
-    if (m) state.oomKills = Number(m[1]);
+    if (m) { state.oomKills = Number(m[1]); state.eventsRead = true; }
   } catch { /* gone: keep last */ }
 }
 
@@ -9194,7 +9198,7 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
         sl(`\n[scheduler] exit code=${effectiveCode} (raw code=${exitCode} signal=${signal}) ` +
           `duration=${Math.round(durationMs / 1000)}s\n`);
         // The scope's own OOM killer fired: name the cap instead of a generic exit.
-        const memoryCapReason = memoryCapFailureReason(scopeState, effectiveCode);
+        let memoryCapReason = memoryCapFailureReason(scopeState, effectiveCode);
         if (memoryCapReason) sl(`\n[scheduler] ${memoryCapReason}\n`);
         // Post any tool-risk 'confirm' requests the guard recorded (this job's, and
         // any a crashed run left behind) as Needs-you items. Fire-and-forget: never throws.
@@ -9226,15 +9230,16 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
         });
         const { budgetKillReason } = budgetKillOutcome;
         const effectiveKilledByWatchdog = budgetKillOutcome.killedByWatchdog;
+        const finishedAt = Date.now();
         // Sync write: child 'exit' handler must flush meta before resolve()
         // so the spawnJob mutate() that follows sees the persisted exit code.
-        config.writeJsonSync(metaPath, {
+        const writeExitMeta = () => config.writeJsonSync(metaPath, {
           slug: job.slug, cwd, sessionId, exitCode: effectiveCode, rateLimited, networkError,
           launchFailure: launchFailed,
           numTurns: resultStats?.numTurns ?? null, outputTokens: resultStats?.outputTokens ?? null,
           totalCostUsd: resultStats?.totalCostUsd ?? null, terminalReasonFromHarness: resultStats?.terminalReason ?? null,
           launchEnvApplied: launchEnv && Object.keys(launchEnv).length ? Object.keys(launchEnv) : [],
-          startedAt, finishedAt: Date.now(), durationMs, leakedDescendants: leaked,
+          startedAt, finishedAt, durationMs, leakedDescendants: leaked,
           agentResultSubtype, mappedFromSignal: mappedToSuccess ? signal || `code=${exitCode}` : null,
           killedByWatchdog: effectiveKilledByWatchdog, budgetKillReason,
           ...(memoryCapReason ? { error: memoryCapReason, memoryCapKill: { oomKills: scopeState.oomKills, memoryMaxMb: scopeState.memoryMaxMb ?? null } } : {}),
@@ -9245,15 +9250,29 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
           ...(personaResolution.repinned ? { agentSnapshotRepinned: personaResolution.repinned } : {}),
           ...(isPlanReviewer ? { agentType: 'plan-reviewer', model: spawnModel } : {}),
         });
+        writeExitMeta();
         removeSandboxTmp();
         // Only the OS-sandboxed run can hit a sandbox refusal; stamped at finalize if the row ends failed/needs_review.
         const sandboxLimit = sandboxMeta.level === 'os-sandbox'
           ? sandboxLimitFromStreamJson(readTail(logPath, 16384), sandboxWriteRoots ? { writeRoots: sandboxWriteRoots } : {}) : null;
-        resolve({
+        const settle = () => resolve({
           exitCode: effectiveCode, durationMs, rateLimited, networkError, sandboxLimit, launchFailure: launchFailed, resultStats,
           leakedDescendants: leaked, sessionId, killedByWatchdog: effectiveKilledByWatchdog, budgetKillReason,
           ...(memoryCapReason ? { error: memoryCapReason, memoryCapReason } : {}),
         });
+        if (!memoryScope.scopeOomUnknown(scopeState, effectiveCode)) { settle(); return; }
+        // The scope went away with the kill, so its last oom_kill sample may be stale: ask the
+        // journal before the run settles. No answer leaves the exit as it is (an outside kill).
+        memoryScope.wasScopeOomKilled(scopeState.unit).then((oomKilled) => {
+          if (!oomKilled) return;
+          scopeState.oomKills = 1;
+          memoryCapReason = memoryCapFailureReason(scopeState, effectiveCode);
+          writeExitMeta();
+          // The log fd closed with the exit handler, so append by path.
+          fs.appendFileSync(logPath, `\n[scheduler] ${memoryCapReason} (from the user journal; the scope was gone)\n`);
+        }).catch((e) => {
+          console.error(`[scheduler] ${job.slug}: recording the memory-cap kill failed: ${e?.message ?? e}`);
+        }).then(settle);
       },
     });
 

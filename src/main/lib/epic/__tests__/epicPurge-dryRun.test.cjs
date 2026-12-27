@@ -20,6 +20,8 @@ const EPIC = 'epic-dry-run';
 const OTHER = 'epic-bystander';
 const CHAT = 'chat-dry-run';
 const OTHER_CHAT = 'chat-bystander';
+const MY_IMAGE = 'ab12-my shot (1).png';
+const SHARED_IMAGE = 'cd34-shared.png';
 const SLUG = '4101-dry-run-thing';
 const OTHER_SLUG = '4102-bystander-thing';
 
@@ -38,6 +40,7 @@ function freshModules() {
     outcome: require('../../scheduler/prdOutcomeRecord.cjs'),
     snap: require('../../claude/agentSnapshot.cjs'),
     archived: require('../archivedTranscript.cjs'),
+    transcript: require('../../../promptSessionTranscript.cjs'),
     queueStore: require('../../scheduler/queueStore.cjs'),
     schedulerPaths: require('../../scheduler/schedulerPaths.cjs'),
     queueHistory: require('../../scheduler/queueHistory.cjs'),
@@ -89,6 +92,13 @@ async function seed(m) {
   writeFile(ops.opsPath(cwd, 'prompt-sessions', `${EPIC}.json`), JSON.stringify({ session, status: 'completed' }));
   writeFile(ops.opsPath(cwd, 'prompt-sessions', `${OTHER}.json`), JSON.stringify({ session: other, status: 'completed' }));
   m.archived.writeSidecar(cwd, EPIC, '{"text":"transcript"}\n');
+
+  const image = (name) => ops.opsPath(cwd, 'prompt-sessions', 'attachments', name);
+  for (const name of [MY_IMAGE, SHARED_IMAGE]) writeFile(image(name), 'png');
+  await m.transcript.appendTurn(cwd, EPIC, {
+    role: 'user', text: `my words\n\nAttached: ${image(MY_IMAGE)}\nAttached: ${image(SHARED_IMAGE)}`,
+  });
+  await m.transcript.appendTurn(cwd, OTHER, { role: 'user', text: `other words\n\nAttached: ${image(SHARED_IMAGE)}` });
 
   const projects = path.join(home, '.claude', 'projects');
   writeFile(path.join(projects, m.encodeCwd(cwd), `${CHAT}.jsonl`), '{"m":1}\n');
@@ -174,6 +184,10 @@ test('dry run lists every artifact kind the real purge removes and leaves every 
   for (const a of dry.artifacts) expect(fs.existsSync(a.path), a.path).toBe(true);
   const listed = (kind) => dry.artifacts.filter((a) => a.kind === kind).map((a) => a.path);
   expect(listed('exchange-rows')).toEqual([m.ops.opsPath(cwd, 'prompt-sessions', 'exchanges.jsonl')]);
+  expect(listed('conversation')).toEqual([
+    m.transcript.transcriptPathFor(cwd, EPIC), m.transcript.transcriptMarkdownPathFor(cwd, EPIC),
+  ]);
+  expect(listed('pasted-image')).toEqual([m.ops.opsPath(cwd, 'prompt-sessions', 'attachments', MY_IMAGE)]);
   for (const [kind, ns] of [['event-log', 'events'], ['artifacts', 'artifacts']]) {
     expect(listed(kind)).toEqual([m.ops.opsPath(cwd, ns, EPIC), m.ops.opsPath(cwd, ns, CHAT)]);
   }

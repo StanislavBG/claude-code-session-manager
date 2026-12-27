@@ -2,7 +2,7 @@
  * epicPurge.test.cjs — the human-only Epic purge (lib/epic/epicPurge.cjs).
  *
  * Seeds every artifact an Epic leaves behind (Epic JSON + index row, archived
- * transcript, CLI JSONL, run logs, event log, outcome records, PRD sources,
+ * transcript, conversation file, pasted images, CLI JSONL, run logs, event log, outcome records, PRD sources,
  * agent snapshot, history rows, exchanges, folders named after its chat) in a temp ops root + temp ~/.claude + temp
  * scheduler home, purges, and proves no file anywhere still holds the Epic's
  * title, objective, transcript or published text.
@@ -25,6 +25,9 @@ const TITLE = 'Zebra-Quantum-Title-7f3a';
 const OBJECTIVE = 'Objective-Marmalade-Secret-91bc';
 const TRANSCRIPT = 'Transcript-Hidden-Words-55de';
 const PUBLISHED = 'Published-File-Words-c3d8';
+const MESSAGE = 'Typed-Message-Words-a7e2';
+const MY_IMAGE = 'ab12-my shot (1).png';
+const SHARED_IMAGE = 'cd34-shared.png';
 const SLUG = '4001-purge-me-thing';
 const OTHER_SLUG = '4002-keep-me-thing';
 
@@ -43,6 +46,7 @@ function freshModules() {
     outcome: require('../../scheduler/prdOutcomeRecord.cjs'),
     snap: require('../../claude/agentSnapshot.cjs'),
     archived: require('../archivedTranscript.cjs'),
+    transcript: require('../../../promptSessionTranscript.cjs'),
     queueStore: require('../../scheduler/queueStore.cjs'),
     schedulerPaths: require('../../scheduler/schedulerPaths.cjs'),
     queueHistory: require('../../scheduler/queueHistory.cjs'),
@@ -101,6 +105,13 @@ async function seed(m, { jobStatus = 'completed', chatId = CHAT } = {}) {
 
   m.archived.writeSidecar(cwd, EPIC, `{"text":"${TRANSCRIPT}"}\n`);
 
+  const image = (name) => ops.opsPath(cwd, 'prompt-sessions', 'attachments', name);
+  for (const name of [MY_IMAGE, SHARED_IMAGE]) writeFile(image(name), 'png');
+  await m.transcript.appendTurn(cwd, EPIC, {
+    role: 'user', text: `${MESSAGE}\n\nAttached: ${image(MY_IMAGE)}\nAttached: ${image(SHARED_IMAGE)}`,
+  });
+  await m.transcript.appendTurn(cwd, OTHER, { role: 'user', text: `other words\n\nAttached: ${image(SHARED_IMAGE)}` });
+
   const projects = path.join(home, '.claude', 'projects');
   const cliMain = path.join(projects, m.encodeCwd(cwd), `${CHAT}.jsonl`);
   const cliWt = path.join(projects, m.encodeCwd(wtDir), `${CHAT}.jsonl`);
@@ -155,7 +166,7 @@ async function seed(m, { jobStatus = 'completed', chatId = CHAT } = {}) {
     ],
   }));
 
-  return { mine, theirs, cliMain, cliWt, cliSub, cliOther, hist, legacy, runs, exchanges, oldExchanges, otherRow };
+  return { image, mine, theirs, cliMain, cliWt, cliSub, cliOther, hist, legacy, runs, exchanges, oldExchanges, otherRow };
 }
 
 function walk(dir, out = []) {
@@ -180,6 +191,8 @@ function readAny(file) {
 test('purge removes every artifact and leaves only a content-free audit tombstone', async () => {
   const m = freshModules();
   const s = await seed(m);
+  const conversation = (id) => [m.transcript.transcriptPathFor(cwd, id), m.transcript.transcriptMarkdownPathFor(cwd, id)];
+  const otherConversation = conversation(OTHER).map((f) => fs.readFileSync(f, 'utf8'));
 
   // Sanity: the seeded tree really carries the Epic's text before the purge.
   const before = [cwd, home, schedHome].flatMap((d) => walk(d)).map(readAny).join('\n');
@@ -187,6 +200,7 @@ test('purge removes every artifact and leaves only a content-free audit tombston
   expect(before).toContain(OBJECTIVE);
   expect(before).toContain(TRANSCRIPT);
   expect(before).toContain(PUBLISHED);
+  expect(before).toContain(MESSAGE);
 
   const res = await m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
   expect(res.ok).toBe(true);
@@ -198,7 +212,19 @@ test('purge removes every artifact and leaves only a content-free audit tombston
     expect(text, f).not.toContain(OBJECTIVE);
     expect(text, f).not.toContain(TRANSCRIPT);
     expect(text, f).not.toContain(PUBLISHED);
+    expect(text, f).not.toContain(MESSAGE);
   }
+
+  // The conversation and its own image are gone; the shared image and the other conversation stay.
+  const ofKind = (kind) => res.artifacts.filter((a) => a.kind === kind).map((a) => a.path);
+  expect(ofKind('conversation')).toEqual(conversation(EPIC));
+  expect(ofKind('pasted-image')).toEqual([s.image(MY_IMAGE)]);
+  for (const f of [...conversation(EPIC), s.image(MY_IMAGE)]) expect(fs.existsSync(f), f).toBe(false);
+  expect(fs.existsSync(s.image(SHARED_IMAGE))).toBe(true);
+  expect(conversation(OTHER).map((f) => fs.readFileSync(f, 'utf8'))).toEqual(otherConversation);
+  // Images go before the texts that name them.
+  const order = res.artifacts.map((a) => a.kind);
+  expect(order.indexOf('pasted-image')).toBeLessThan(order.indexOf('conversation'));
 
   // Each artifact is gone.
   expect(fs.existsSync(m.ops.opsPath(cwd, 'prompt-sessions', `${EPIC}.json`))).toBe(false);
@@ -277,6 +303,53 @@ test('a stored chat id that is a path removes no folder', async () => {
   for (const f of [...outside, cliOutside]) expect(fs.existsSync(f), f).toBe(true);
   expect(res.counts['event-log']).toBe(1);
   expect(res.counts.artifacts).toBe(1);
+});
+
+test('images are found in every own text and kept when any other text names them', async () => {
+  const m = freshModules();
+  const s = await seed(m);
+  const ps = (...parts) => m.ops.opsPath(cwd, 'prompt-sessions', ...parts);
+  const own = ['e1-in "json".png', 'e2-in-row.png', 'e3-in-event.png'];
+  const kept = ['k1-other-json.png', 'k2-other-row.png', 'k3-other-event.png', 'k4-other-md.png', 'k5-no-one.png'];
+  for (const name of [...own, ...kept]) writeFile(s.image(name), 'png');
+  const say = (...list) => list.map((n) => `Attached: ${s.image(n)}`).join('\n');
+
+  const edit = (file, fn) => {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fn(data);
+    fs.writeFileSync(file, JSON.stringify(data));
+  };
+  edit(ps(`${EPIC}.json`), (d) => { d.events = [{ text: say(own[0], ...kept.slice(0, 4)) }]; });
+  edit(ps(`${OTHER}.json`), (d) => { d.events = [{ text: say(kept[0]) }]; });
+  edit(ps('active-index.json'), (d) => {
+    d.sessions[EPIC].objective = say(own[1]);
+    d.events[EPIC].push({ type: 'prompt', text: `see ${s.image(own[2])}, please` });
+    d.sessions[OTHER].objective = say(kept[1]);
+    d.events[OTHER].push({ type: 'prompt', text: say(kept[2]) });
+  });
+  writeFile(ps('transcripts', 'epic-third.md'), say(kept[3]));
+
+  const res = await m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
+  expect(res.artifacts.filter((a) => a.kind === 'pasted-image').map((a) => a.path))
+    .toEqual([MY_IMAGE, ...own].map(s.image));
+  for (const name of [MY_IMAGE, ...own]) expect(fs.existsSync(s.image(name)), name).toBe(false);
+  for (const name of kept) expect(fs.existsSync(s.image(name)), name).toBe(true);
+});
+
+test('a text that names a path outside the folder, a sub-folder, a link or a missing file removes nothing', async () => {
+  const m = freshModules();
+  const s = await seed(m);
+  const dir = path.dirname(s.image('x'));
+  const safe = [path.join(dir, '..', 'x'), path.join(dir, 'sub', 'y.png'), path.join(dir, 'y.png'), path.join(dir, 'z.png')];
+  for (const f of safe) writeFile(f, 'keep');
+  fs.symlinkSync(safe[0], path.join(dir, 'link.png'));
+  await m.transcript.appendTurn(cwd, EPIC, {
+    role: 'user',
+    text: ['../x', 'sub/y.png', 'sub', 'link.png', 'missing.png', 'z.png.bak', ''].map((n) => `Attached: ${dir}/${n}`).join('\n'),
+  });
+  const res = await m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
+  expect(res.artifacts.filter((a) => a.kind === 'pasted-image').map((a) => a.path)).toEqual([s.image(MY_IMAGE)]);
+  for (const f of [...safe, path.join(dir, 'link.png')]) expect(fs.existsSync(f), f).toBe(true);
 });
 
 test('refuses a non-human authority and touches nothing', async () => {

@@ -26,7 +26,13 @@
  *      sessions stored both under their chat's id (claudeSessionId).
  *   6. Agent-snapshot refs: the Epic's pinned agents/snapshots/<id>.json when no
  *      other Epic or queue row still references it (agentSnapshot.cjs). writer 'agents'
- *   7. Archived transcript prompt-sessions/transcripts-archive/<epicId>.jsonl.gz,
+ *   7. Pasted images: each file directly inside prompt-sessions/attachments/ that this
+ *      Epic's own texts name (its JSON, index row + events, conversation file) and no
+ *      other session's texts name. They go before the texts that name them, so a purge
+ *      that fails half way still finds them when it runs again.
+ *      The conversation: prompt-sessions/transcripts/<epicId>.jsonl + .md
+ *      (promptSessionTranscript.cjs).
+ *      Archived transcript prompt-sessions/transcripts-archive/<epicId>.jsonl.gz,
  *      the Epic JSON prompt-sessions/<epicId>.json (and any archive JSON whose
  *      session.id is this Epic), and the active-index row + events, leaving only a
  *      content-free tombstone (an ISO time) so a stale renderer cannot resurrect it.
@@ -69,7 +75,8 @@ const PURGE_AUTHORITY_IPC = 'ipc:promptSessions:purge-epic';
 /** Every artifact kind a purge can remove, in purge order. */
 const PURGE_ARTIFACT_KINDS = Object.freeze([
   'cli-transcript', 'run-log', 'history-rows', 'exchange-rows', 'prd-sources', 'plan-records',
-  'artifacts', 'event-log', 'agent-snapshot', 'archived-transcript', 'epic-json', 'index-row',
+  'artifacts', 'event-log', 'agent-snapshot', 'pasted-image', 'conversation', 'archived-transcript',
+  'epic-json', 'index-row',
 ]);
 
 const EPIC_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -253,6 +260,115 @@ function archiveJsons(cwd) {
   return out;
 }
 
+const ATTACHMENT_REF_RE = /prompt-sessions[\\/]attachments[\\/]/g;
+/** What may follow a file name when the text really names a longer file or a sub-folder. */
+const NAME_GOES_ON_RE = /^(?:[\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/u;
+
+/** Regular files directly inside prompt-sessions/attachments/ (no folders, no links), longest name first. */
+function attachmentNames(dir) {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+  return entries.filter((e) => e.isFile()).map((e) => e.name).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Add to `found` every one of `names` that `text` names by its attachments path.
+ * Only listed names are matched, so spaces work and `../x` can never be picked.
+ * `loose` (used to KEEP files) also counts a name that may be part of a longer one.
+ */
+function addNamedAttachments(text, names, found, { loose = false } = {}) {
+  for (const ref of text.matchAll(ATTACHMENT_REF_RE)) {
+    const start = ref.index + ref[0].length;
+    for (const name of names) {
+      if (!text.startsWith(name, start)) continue;
+      if (loose) { found.add(name); continue; }
+      const end = start + name.length;
+      if (NAME_GOES_ON_RE.test(text.slice(end, end + 4))) continue;
+      found.add(name);
+      break;
+    }
+  }
+}
+
+/** Every string inside a parsed JSON value. */
+function stringsIn(value, out = []) {
+  if (typeof value === 'string') out.push(value);
+  else if (value && typeof value === 'object') for (const v of Object.values(value)) stringsIn(v, out);
+  return out;
+}
+
+/** The strings of a JSON text; the text itself when it does not parse. */
+function jsonStrings(raw) {
+  try { return stringsIn(JSON.parse(raw)); } catch { return [raw]; }
+}
+
+/**
+ * The texts of one session file that may name an attachment. A missing file has none;
+ * any other read error rejects, because an unread text could name a shared image.
+ */
+async function attachmentTexts(file) {
+  let raw;
+  try { raw = await fs.promises.readFile(file, 'utf8'); } catch (e) {
+    if (e && e.code === 'ENOENT') return [];
+    throw e;
+  }
+  if (!raw.includes('attachments')) return [];
+  if (file.endsWith('.jsonl')) return raw.split('\n').filter((l) => l.includes('attachments')).flatMap(jsonStrings);
+  return file.endsWith('.json') ? jsonStrings(raw) : [raw];
+}
+
+/** The active index's strings, split into this Epic's (row + events) and everyone else's. */
+function indexTexts(cwd, epicId) {
+  const { activeIndexPath } = require('./epicMint.cjs');
+  const own = [];
+  const others = [];
+  let raw;
+  try { raw = fs.readFileSync(activeIndexPath(cwd), 'utf8'); } catch (e) {
+    if (e && e.code === 'ENOENT') return { own, others };
+    throw e;
+  }
+  let index;
+  try { index = JSON.parse(raw); } catch { return { own, others: [raw] }; }
+  for (const map of [index && index.sessions, index && index.events]) {
+    for (const [id, value] of Object.entries(map || {})) stringsIn(value, id === epicId ? own : others);
+  }
+  return { own, others };
+}
+
+/** Paths of the pasted images only this Epic's texts name. Reads one file at a time; removes nothing. */
+async function collectPastedImages(cwd, epicId, ownJsonFiles, conversationFiles) {
+  const dir = opsPath(cwd, 'prompt-sessions', 'attachments');
+  const names = attachmentNames(dir);
+  if (!names.length) return [];
+
+  const index = indexTexts(cwd, epicId);
+  const mine = new Set();
+  for (const text of index.own) addNamedAttachments(text, names, mine);
+  for (const file of [...ownJsonFiles, ...conversationFiles]) {
+    for (const text of await attachmentTexts(file)) addNamedAttachments(text, names, mine);
+  }
+  if (!mine.size) return [];
+
+  const candidates = [...mine];
+  const shared = new Set();
+  for (const text of index.others) addNamedAttachments(text, candidates, shared, { loose: true });
+  const otherFiles = archiveJsons(cwd).map((a) => a.file).filter((f) => !ownJsonFiles.includes(f));
+  const transcripts = path.dirname(conversationFiles[0]);
+  let transcriptNames = [];
+  try { transcriptNames = fs.readdirSync(transcripts); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
+  const known = new Set(transcriptNames);
+  for (const name of transcriptNames) {
+    // The .md is a rendering of its .jsonl: read it only when it stands alone.
+    const isText = name.endsWith('.jsonl') || (name.endsWith('.md') && !known.has(`${name.slice(0, -3)}.jsonl`));
+    const file = path.join(transcripts, name);
+    if (isText && !conversationFiles.includes(file)) otherFiles.push(file);
+  }
+  for (const file of otherFiles) {
+    for (const text of await attachmentTexts(file)) addNamedAttachments(text, candidates, shared, { loose: true });
+  }
+  return candidates.filter((name) => !shared.has(name)).sort().map((name) => path.join(dir, name));
+}
+
 /** Drop the index row + events, record a content-free tombstone (writer 'epics'). */
 async function purgeIndexRow(cwd, epicId, ledger) {
   const { activeIndexPath, readActiveIndex, withPathLock } = require('./epicMint.cjs');
@@ -319,6 +435,11 @@ async function purgeEpic({ cwd, epicId, authority, dryRun = false } = /** @type 
   const folderIds = sid !== epicId && EPIC_ID_RE.test(sid) ? [epicId, sid] : [epicId];
   const snapshotId = typeof row.agentSnapshotId === 'string' ? row.agentSnapshotId : null;
 
+  const { transcriptPathFor, transcriptMarkdownPathFor } = require('../../promptSessionTranscript.cjs');
+  const conversationFiles = [transcriptPathFor(cwd, epicId), transcriptMarkdownPathFor(cwd, epicId)];
+  // Before anything is removed: a read that fails here stops the purge with every file in place.
+  const pastedImages = await collectPastedImages(cwd, epicId, ownArchives.map((a) => a.file), conversationFiles);
+
   const ledger = makeLedger(isDryRun);
 
   // 1. CLI transcripts — before the index row goes, since the candidate list reads it.
@@ -346,7 +467,10 @@ async function purgeEpic({ cwd, epicId, authority, dryRun = false } = /** @type 
     removeOwned(snapFile, 'agents', 'agent-snapshot', ledger);
   }
 
-  // 7. Archived transcript, Epic JSON(s), index row (epics).
+  // 7. Pasted images, then the texts that name them: conversation, archived
+  //    transcript, Epic JSON(s), index row (epics).
+  for (const file of pastedImages) removeOwned(file, 'epics', 'pasted-image', ledger);
+  for (const file of conversationFiles) removeOwned(file, 'epics', 'conversation', ledger);
   const { sidecarPath } = require('./archivedTranscript.cjs');
   const sidecar = sidecarPath(cwd, epicId);
   removeOwned(sidecar, 'epics', 'archived-transcript', ledger);

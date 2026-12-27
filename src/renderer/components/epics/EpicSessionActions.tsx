@@ -36,6 +36,8 @@ const PURGE_KIND_LABELS: ReadonlyArray<readonly [string, string]> = [
   ['artifacts', 'published file folder'],
   ['event-log', 'event log'],
   ['agent-snapshot', 'agent snapshot'],
+  ['pasted-image', 'pasted image'],
+  ['conversation', 'conversation file'],
   ['archived-transcript', 'archived transcript'],
   ['epic-json', 'session file'],
   ['index-row', 'index row'],

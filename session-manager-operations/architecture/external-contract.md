@@ -698,6 +698,14 @@ The key is `app` + `id`. The answer to every route carries the stored item with 
   list; it does not settle anything in your app.
 - **At most 10 open items per app**, and at most 50 open items in total. A new item over either limit is
   `429` with the reason. Answered and withdrawn items do not count.
+- **The app name prefix `session.` is reserved: do not use it.** Session Manager posts notes for its own
+  sessions under `session.<project>`, where `<project>` is the project's folder name (other characters
+  than those `app` allows become `-`, and the whole name is cut at 40). The route does not refuse a post with
+  this prefix, so keeping clear of it is up to your app. A post under a project's name would take room from
+  that project's own notes.
+- **Session notes share this list.** Each one also carries `epicId` (the session) and `cwd` (its project
+  folder). `GET /admin/needs-you` without `app` returns them too, so pass your `app` to read only your own
+  items. They count toward the limit of 50 open items.
 - Posting the same `app` + `id` again while the item is `open` replaces every caller field: `title`,
   `why`, `link`, `options` and `externalRef` (a left-out field is cleared). It answers `created: false`.
 - `changed` is `true` when the post created the item or any stored field differs after it. An identical

@@ -207,9 +207,16 @@ outcome record the validator is cross-checked against.
 human-only Purge of a completed Epic.
 
 - Code: `src/main/lib/epic/epicPurge.cjs` (`purgeEpic` accepts only `PURGE_AUTHORITY_IPC`, the `epic:purge` IPC
-  handler) removes transcripts, run logs, history rows, the chat's rows in `exchanges.jsonl`, PRDs, outcomes,
-  plan records, published files, the event log and unreferenced snapshots, then writes a content-free `epic_purged` audit record. Retention:
+  handler). Its header is the full list, with the order and the paths. Retention:
   [session-manager-operations/AGENTS.md](../AGENTS.md).
+- It removes the chat's transcripts and folders, its jobs' transcripts, run logs and investigation files,
+  history rows, the chat's rows in `exchanges.jsonl`, the session's notes on Home, PRDs, outcomes, plan records,
+  published files, the event log, an unreferenced agent snapshot, pasted images no other session names, and the
+  conversation, archived transcript and Epic records. It leaves a content-free tombstone and writes a
+  content-free `epic_purged` audit record.
 - Older sessions stored events and published files under their chat's id, so a purge also removes
   `events/<chat id>/` and `artifacts/<chat id>/`.
+- It keeps on purpose: `queue.json` rows (the live scheduler owns that file), git data, usage totals in
+  `history-rollup.jsonl`, the audit log, Tasks, notes and other sessions that mention the session, and
+  transcripts of earlier job attempts whose run record is already gone.
 - Why: an agent-reachable delete is irreversible data loss; deletion stays a human act.

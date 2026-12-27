@@ -9,6 +9,9 @@
  *   1. CLI JSONL (~/.claude/projects/<enc>/<sid>.jsonl + its <sid>/ subagent dir,
  *      every candidate epicTranscriptPath.cjs knows) and a non-Claude agent-CLI
  *      transcript (agentCliSessionStore.transcriptPathFor).
+ *      Chat folders: file-history/<id>/, session-env/<id>/ and tasks/<id>/ in ~/.claude and
+ *      artifact-staging/<id>/ in the app's state folder (schedulerPaths.worktreeBase()),
+ *      for the Epic id and the chat id.
  *      Job transcripts, also under ~/.claude/projects: the whole folder of each job's
  *      worktree (today's place and the earlier one in /tmp, computed, never listed),
  *      and <id>.jsonl + <id>/ of runs and investigations in the project folder. The ids
@@ -22,6 +25,8 @@
  *      answered) in prompt-sessions/exchanges.jsonl and the old global store
  *      (exchanges.cjs removeSessionExchanges). A failure here stops the purge
  *      while the index row still exists, so it can be run again.  writer 'epics'
+ *      Notes on Home: every item linked to the Epic in needs-you.json, in the scheduler
+ *      home (needsYouStore.cjs removeEpicItems). A failure here stops the purge the same way.
  *   4. PRD sources + outcome records: scheduler/epics/<epicId>/ (prdOutcomeRecord.cjs
  *      layout), and plan-records/<epicId>/.                       writer 'scheduler'
  *      Published artifacts: artifacts/<epicId>/ (artifactStore.cjs), pinned
@@ -63,9 +68,15 @@
  * artifacts/counts/total for what it actually removed. Artifact kinds:
  * PURGE_ARTIFACT_KINDS.
  *
- * Not removed: queue.json rows (the live scheduler owns that file in memory —
- * a terminal row ages into history on the next reconcile; a pending row whose
- * PRD source is gone is skipped), and earlier audit-log records (a security trace).
+ * Not removed, on purpose:
+ *   - queue.json rows: the live scheduler owns that file in memory. A terminal row ages
+ *     into history on the next reconcile; a pending row whose PRD source is gone is skipped.
+ *   - git data: commits, branches, refs/sm-*, and records committed under reviews/validation/.
+ *   - usage totals in history-rollup.jsonl.
+ *   - the audit log (a security trace).
+ *   - Tasks, notes and other sessions that mention the session.
+ *   - transcripts of earlier attempts of a job whose run record is already gone: nothing
+ *     names them any more.
  */
 
 const fs = require('node:fs');
@@ -79,8 +90,8 @@ const PURGE_AUTHORITY_IPC = 'ipc:promptSessions:purge-epic';
 
 /** Every artifact kind a purge can remove, in purge order. */
 const PURGE_ARTIFACT_KINDS = Object.freeze([
-  'cli-transcript', 'job-transcript', 'run-log', 'history-rows', 'exchange-rows', 'prd-sources',
-  'plan-records', 'artifacts', 'event-log', 'agent-snapshot', 'pasted-image', 'conversation', 'archived-transcript',
+  'cli-transcript', 'chat-folder', 'job-transcript', 'run-log', 'history-rows', 'exchange-rows', 'home-note',
+  'prd-sources', 'plan-records', 'artifacts', 'event-log', 'agent-snapshot', 'pasted-image', 'conversation', 'archived-transcript',
   'epic-json', 'index-row',
 ]);
 
@@ -213,6 +224,13 @@ async function purgeExchangeRows(cwd, sid, ledger) {
   for (const file of files) ledger.add('exchange-rows', file);
 }
 
+/** Remove the Epic's notes on Home; rejects when that fails, which stops the purge. */
+async function purgeHomeNotes(cwd, epicId, ledger) {
+  const { removeEpicItems } = require('../feedback-remote/needsYouStore.cjs');
+  const { removed, file } = await removeEpicItems({ cwd, epicId, dryRun: ledger.dryRun });
+  if (removed > 0) ledger.add('home-note', file);
+}
+
 /** The scheduler runs dir, or null when there is no scheduler home. */
 function runsDirOrNull() {
   try { return require('../scheduler/schedulerPaths.cjs').runsDir(); } catch { return null; }
@@ -337,6 +355,17 @@ function purgeCliTranscripts(cwd, sid, ledger) {
     const file = require('../agent-cli/agentCliSessionStore.cjs').transcriptPathFor(sid);
     removeOwned(file, null, 'cli-transcript', ledger);
   } catch { /* no agent-cli store / invalid id */ }
+}
+
+/** The folders named after each of `ids` (checked by the caller) in ~/.claude and the app's state folder. */
+function purgeChatFolders(ids, ledger) {
+  const { claudeHome, worktreeBase } = require('../scheduler/schedulerPaths.cjs');
+  const parents = ['file-history', 'session-env', 'tasks'].map((name) => path.join(claudeHome(), name));
+  // Not artifactStore.stagingDirFor: that one creates the folder.
+  parents.push(path.join(worktreeBase(), 'artifact-staging'));
+  for (const id of ids) {
+    for (const parent of parents) removeOwned(path.join(parent, id), null, 'chat-folder', ledger);
+  }
 }
 
 /** Snapshot ids still referenced by any OTHER Epic (index rows, archive JSONs) or queue row. */
@@ -559,13 +588,15 @@ async function purgeEpic({ cwd, epicId, authority, dryRun = false } = /** @type 
 
   // 1. CLI transcripts — before the index row goes, since the candidate list reads it.
   purgeCliTranscripts(cwd, sid, ledger);
+  purgeChatFolders(folderIds, ledger);
   // 1b. Job transcripts — before the run files that name them.
   purgeJobTranscripts(cwd, slugs, jobRuns.sessions, ledger);
 
-  // 2-3. Run logs + history rows (scheduler), exchanges rows (epics).
+  // 2-3. Run logs + history rows (scheduler), exchanges rows (epics), notes on Home.
   purgeRunLogs(slugs, jobRuns, ledger);
   purgeHistoryRows(cwd, epicId, slugs, ledger);
   await purgeExchangeRows(cwd, sid, ledger);
+  await purgeHomeNotes(cwd, epicId, ledger);
 
   // 4. PRD sources + outcome records, plan records (scheduler).
   removeOwned(opsPath(cwd, 'scheduler', 'epics', epicId), 'scheduler', 'prd-sources', ledger);

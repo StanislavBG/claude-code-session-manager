@@ -47,6 +47,7 @@ function freshModules() {
     queueHistory: require('../../scheduler/queueHistory.cjs'),
     jobWorktree: require('../../git/jobWorktree.cjs'),
     encodeCwd: require('../../util/encodeCwd.cjs').encodeCwd,
+    needsYou: require('../../feedback-remote/needsYouStore.cjs'),
   };
 }
 
@@ -73,6 +74,14 @@ afterEach(() => {
   else process.env.SM_WORKTREE_ROOT = savedWorktreeRoot;
   for (const d of [cwd, home, schedHome]) fs.rmSync(d, { recursive: true, force: true });
 });
+
+/** The folders outside the project that carry a session's or its chat's id, in purge order. */
+function chatFolders(...ids) {
+  return ids.flatMap((id) => [
+    ...['file-history', 'session-env', 'tasks'].map((name) => path.join(home, '.claude', name, id)),
+    path.join(process.env.SM_WORKTREE_ROOT, 'artifact-staging', id),
+  ]);
+}
 
 function writeFile(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -141,6 +150,10 @@ async function seed(m) {
   writeFile(m.queueStore.projectQueuePath(cwd), JSON.stringify({
     jobs: [{ slug: SLUG, epicId: EPIC, status: 'completed', cwd }, { slug: OTHER_SLUG, epicId: OTHER, status: 'completed', cwd }],
   }));
+
+  for (const dir of chatFolders(EPIC, CHAT, OTHER, OTHER_CHAT)) writeFile(path.join(dir, 'a.txt'), 'a\n');
+  await m.needsYou.postSessionNote({ cwd, epicId: EPIC, sessionId: CHAT, step: 'my step' });
+  await m.needsYou.postSessionNote({ cwd, epicId: OTHER, sessionId: OTHER_CHAT, step: 'other step' });
 }
 
 /**
@@ -260,6 +273,8 @@ test('dry run lists every artifact kind the real purge removes and leaves every 
   for (const [kind, ns] of [['event-log', 'events'], ['artifacts', 'artifacts']]) {
     expect(listed(kind)).toEqual([m.ops.opsPath(cwd, ns, EPIC), m.ops.opsPath(cwd, ns, CHAT)]);
   }
+  expect(listed('chat-folder')).toEqual(chatFolders(EPIC, CHAT));
+  expect(listed('home-note')).toEqual([m.schedulerPaths.needsYouPath()]);
   // Each path once, also when two runs share a session id.
   expect(listed('job-transcript').sort()).toEqual([...jobs.gone.folders, ...jobs.gone.sessions].sort());
   expect(listed('run-log')).toEqual(expect.arrayContaining(jobs.gone.logs));
@@ -275,10 +290,11 @@ test('dry run lists every artifact kind the real purge removes and leaves every 
   expect(real.counts).toEqual(dry.counts);
   expect([...real.removed].sort()).toEqual(dry.artifacts.map((a) => a.path).sort());
   for (const a of dry.artifacts) {
-    if (['history-rows', 'exchange-rows', 'index-row'].includes(a.kind)) continue; // rewritten, not deleted
+    if (['history-rows', 'exchange-rows', 'home-note', 'index-row'].includes(a.kind)) continue; // rewritten, not deleted
     expect(fs.existsSync(a.path), a.path).toBe(false);
   }
-  for (const p of jobs.stay) expect(fs.existsSync(p), p).toBe(true);
+  for (const p of [...jobs.stay, ...chatFolders(OTHER, OTHER_CHAT)]) expect(fs.existsSync(p), p).toBe(true);
+  expect((await m.needsYou.listNeedsYou()).map((it) => it.title)).toEqual(['other step']);
 });
 
 test('dry run needs no authority; a real purge still refuses without it', async () => {

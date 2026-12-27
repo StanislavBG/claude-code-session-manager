@@ -53,6 +53,7 @@ function freshModules() {
     queueHistory: require('../../scheduler/queueHistory.cjs'),
     jobWorktree: require('../../git/jobWorktree.cjs'),
     encodeCwd: require('../../util/encodeCwd.cjs').encodeCwd,
+    needsYou: require('../../feedback-remote/needsYouStore.cjs'),
   };
 }
 
@@ -79,6 +80,14 @@ afterEach(() => {
   else process.env.SM_WORKTREE_ROOT = savedWorktreeRoot;
   for (const d of [cwd, home, schedHome]) fs.rmSync(d, { recursive: true, force: true });
 });
+
+/** The folders outside the project that carry a session's or its chat's id, in purge order. */
+function chatFolders(...ids) {
+  return ids.flatMap((id) => [
+    ...['file-history', 'session-env', 'tasks'].map((name) => path.join(home, '.claude', name, id)),
+    path.join(process.env.SM_WORKTREE_ROOT, 'artifact-staging', id),
+  ]);
+}
 
 function writeFile(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -172,7 +181,13 @@ async function seed(m, { jobStatus = 'completed', chatId = CHAT } = {}) {
     ],
   }));
 
-  return { image, mine, theirs, cliMain, cliWt, cliSub, cliOther, hist, legacy, runs, exchanges, oldExchanges, otherRow };
+  for (const dir of chatFolders(EPIC, CHAT)) writeFile(path.join(dir, 'sub', 'a.txt'), `${TRANSCRIPT}\n`);
+  for (const dir of chatFolders(OTHER, OTHER_CHAT)) writeFile(path.join(dir, 'a.txt'), 'other\n');
+  // The second note closes the first, so the store holds a closed and an open one.
+  for (const step of [OBJECTIVE, TITLE]) await m.needsYou.postSessionNote({ cwd, epicId: EPIC, sessionId: CHAT, step });
+  const otherNote = await m.needsYou.postSessionNote({ cwd, epicId: OTHER, sessionId: OTHER_CHAT, step: 'other step' });
+
+  return { otherNote, image, mine, theirs, cliMain, cliWt, cliSub, cliOther, hist, legacy, runs, exchanges, oldExchanges, otherRow };
 }
 
 /**
@@ -304,6 +319,13 @@ test('purge removes every artifact and leaves only a content-free audit tombston
   // The transcripts go before the run files that name them.
   expect(order.lastIndexOf('job-transcript')).toBeLessThan(order.indexOf('run-log'));
 
+  // Its notes on Home and the folders named after it are gone; the other session's stay.
+  expect(ofKind('home-note')).toEqual([m.schedulerPaths.needsYouPath()]);
+  expect(await m.needsYou.listNeedsYou()).toEqual([s.otherNote]);
+  expect(ofKind('chat-folder')).toEqual(chatFolders(EPIC, CHAT));
+  for (const dir of chatFolders(EPIC, CHAT)) expect(fs.existsSync(dir), dir).toBe(false);
+  for (const dir of chatFolders(OTHER, OTHER_CHAT)) expect(fs.existsSync(path.join(dir, 'a.txt')), dir).toBe(true);
+
   // Each artifact is gone.
   expect(fs.existsSync(m.ops.opsPath(cwd, 'prompt-sessions', `${EPIC}.json`))).toBe(false);
   expect(fs.existsSync(m.archived.sidecarPath(cwd, EPIC))).toBe(false);
@@ -367,6 +389,56 @@ test('a failed exchanges removal keeps the index row and writes no audit record,
   expect((await run()).ok).toBe(true);
   expect(fs.readFileSync(s.exchanges, 'utf8')).toBe(`${s.otherRow}\n`);
   expect(readIndex().sessions[EPIC]).toBeUndefined();
+});
+
+test('a failed note removal keeps the index row and writes no audit record, so the purge can run again', async () => {
+  const m = freshModules();
+  const s = await seed(m);
+  const store = m.schedulerPaths.needsYouPath();
+  const notes = fs.readFileSync(store);
+  fs.writeFileSync(store, '{ torn');
+  const run = () => m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
+
+  await expect(run()).rejects.toThrow(/corrupt/);
+  const readIndex = () => JSON.parse(fs.readFileSync(m.ops.opsPath(cwd, 'prompt-sessions', 'active-index.json'), 'utf8'));
+  expect(readIndex().sessions[EPIC].claudeSessionId).toBe(CHAT);
+  expect(fs.existsSync(m.schedulerPaths.auditLogPath())).toBe(false);
+  expect(fs.readFileSync(store, 'utf8')).toBe('{ torn');
+
+  fs.writeFileSync(store, notes);
+  expect((await run()).counts['home-note']).toBe(1);
+  expect(await m.needsYou.listNeedsYou()).toEqual([s.otherNote]);
+  expect(readIndex().sessions[EPIC]).toBeUndefined();
+});
+
+test('a session without notes or chat folders lists neither and creates no folder', async () => {
+  const m = freshModules();
+  await seed(m);
+  const store = m.schedulerPaths.needsYouPath();
+  fs.rmSync(store);
+  const parents = [...new Set(chatFolders(EPIC).map((d) => path.dirname(d)))];
+  for (const dir of parents) fs.rmSync(dir, { recursive: true });
+
+  const res = await m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
+  expect(res.counts['home-note']).toBe(0);
+  expect(res.counts['chat-folder']).toBe(0);
+  for (const p of [store, ...parents]) expect(fs.existsSync(p), p).toBe(false);
+});
+
+test.each(['..', '../x'])('the stored chat id %s removes nothing else in the Claude home or the state folder', async (chatId) => {
+  const m = freshModules();
+  await seed(m, { chatId });
+  const claude = path.join(home, '.claude');
+  const base = process.env.SM_WORKTREE_ROOT;
+  for (const dir of [claude, base]) for (const name of ['x', 'y']) writeFile(path.join(dir, name, 'keep.txt'), 'keep\n');
+  const list = () => [claude, base].flatMap((d) => walk(d)).sort();
+  const before = list();
+
+  const res = await m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
+  expect(res.ok).toBe(true);
+  expect(res.artifacts.filter((a) => a.kind === 'chat-folder').map((a) => a.path)).toEqual(chatFolders(EPIC));
+  const own = chatFolders(EPIC).map((d) => d + path.sep);
+  expect(list()).toEqual(before.filter((f) => !own.some((d) => f.startsWith(d))));
 });
 
 test('a stored chat id that is a path removes no folder', async () => {

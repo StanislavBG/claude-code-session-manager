@@ -16,6 +16,7 @@
 const { validateCriteria, CHECK_KINDS } = require('../prd/prdCriteria.cjs');
 const { validateGate, validateFiles } = require('../prd/prdGateFiles.cjs');
 const { validateFixesShape, normalizeRiskTools, normalizePreflightField, PRD_BATCH_MAX } = require('../prd/prdCreate.cjs');
+const { PRD_WORK_TYPES } = require('../prd/workTypeLibrary.cjs');
 const { schemas } = require('../../ipcSchemas.cjs');
 const { isFixPlanSlug } = require('../scheduler/fixPlanSlug.cjs');
 const { MISS_KINDS } = require('../scheduler/validatorVerdictSchema.cjs');
@@ -147,7 +148,11 @@ const REPORT_HANDLER_SCHEMA = {
             },
           },
           agentType: STRING,
-          tag: STRING,
+          tag: {
+            type: 'string',
+            enum: [...PRD_WORK_TYPES],
+            description: 'Leave it out when none of these fits, for example for documentation.',
+          },
           outOfScope: STRINGS,
           disposition: { type: 'string', enum: DISPOSITIONS },
           preflight: STRING,
@@ -294,8 +299,11 @@ function checkSections(obj, where) {
 function checkPrd(v, where) {
   const p = objectOf(v, PRD_REQUIRED, PRD_KEYS, where);
   for (const k of ['title', 'slug', 'goal', 'implementationNotes']) checkText(p[k], `${where}.${k}`);
-  for (const k of ['agentType', 'tag', 'preflight']) if (p[k] !== undefined) checkText(p[k], `${where}.${k}`);
+  for (const k of ['agentType', 'preflight']) if (p[k] !== undefined) checkText(p[k], `${where}.${k}`);
   for (const k of ['dependsOn', 'outOfScope', 'riskTools']) if (p[k] !== undefined) checkTexts(p[k], `${where}.${k}`);
+  if (p.tag !== undefined && !PRD_WORK_TYPES.some((t) => t === p.tag)) {
+    fail(`${where}.tag: not one of ${PRD_WORK_TYPES.join(', ')}`);
+  }
   if (p.disposition !== undefined && !DISPOSITIONS.includes(/** @type {string} */ (p.disposition))) {
     fail(`${where}.disposition: not one of ${DISPOSITIONS.join(', ')}`);
   }

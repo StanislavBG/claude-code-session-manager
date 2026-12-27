@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { REPORT_HANDLER_SCHEMA, parseReportResult } = require('../reportHandlerSchema.cjs');
+const { PRD_WORK_TYPES } = require('../../prd/workTypeLibrary.cjs');
 
 const prd = (over = {}) => ({
   title: 'Fix the retry clamp',
@@ -110,6 +111,24 @@ describe('reportHandlerSchema', () => {
     ['a preflight that needs a shell', { preflight: 'a | b' }, /preflight/],
     ['a malformed risk rule', { riskTools: ['!!'] }, /riskTools/],
   ])('refuses a PRD the API would refuse: %s', (_name, over, pattern) => assert.match(errorOf(handled({ prds: [prd(over)] })), pattern));
+
+  it('offers exactly the tags a PRD may carry, and says when to leave the tag out', () => {
+    const schema = REPORT_HANDLER_SCHEMA.properties.prds.items;
+    assert.deepEqual(schema.properties.tag.enum, [...PRD_WORK_TYPES]);
+    assert.match(schema.properties.tag.description, /leave .*out.*documentation/i);
+    assert.ok(!schema.required.includes('tag'));
+  });
+
+  it.each([...PRD_WORK_TYPES])('accepts the tag %s', (tag) => assert.equal(errorOf(handled({ prds: [prd({ tag })] })), ''));
+
+  it('accepts a PRD without a tag', () => {
+    assert.ok(!Object.hasOwn(prd(), 'tag'));
+    assert.equal(errorOf(handled({ prds: [prd()] })), '');
+  });
+
+  it.each(['docs', 'discussion', '', null])('refuses the tag %j and names the allowed ones', (tag) => {
+    assert.equal(errorOf(handled({ prds: [prd({ tag })] })), `prds[0].tag: not one of ${PRD_WORK_TYPES.join(', ')}`);
+  });
 
   it('accepts a PRD with a mission brief and returns it as given', () => {
     const full = mission({

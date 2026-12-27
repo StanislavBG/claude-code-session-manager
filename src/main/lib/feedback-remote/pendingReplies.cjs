@@ -15,11 +15,12 @@
  * deliverer on tag v<running version> containing every commit.
  * Optional send-progress keys (absent on entries nothing was sent for, and on
  * entries of older apps):
- *   sendStartedAt — a delivery started and did not cleanly fail; until
- *     deliveredAt is set, its text may have reached the asking project.
+ *   sendStartedAt — a delivery started, so its text may have reached the asking
+ *     project. Never removed: a failed attempt can have left its text behind.
  *   sendVersion   — the version '{version}' was filled with, reused by retries.
  *   textLandedAt  — the reply event is on the asking Epic, but its chat refused it.
- * An entry with sendStartedAt or textLandedAt can no longer be replaced.
+ * Once sending has started an entry can never be replaced; a failed one is
+ * tried again with the same text and version until it gives up.
  * A missing or unreadable file reads as empty. Writes go through
  * util/atomicFs.cjs.
  *
@@ -219,7 +220,7 @@ function listPendingForThread(replierCwd, yId) {
 }
 
 /** The entry after one more failed attempt; send progress as markReplyDelivered describes. */
-function failedAttempt(prev, lastError, { clearSendStart, textLanded }) {
+function failedAttempt(prev, lastError, textLanded) {
   const attempts = (Number.isInteger(prev.attempts) && prev.attempts > 0 ? prev.attempts : 0) + 1;
   const now = new Date().toISOString();
   const next = {
@@ -229,10 +230,6 @@ function failedAttempt(prev, lastError, { clearSendStart, textLanded }) {
     gaveUpAt: attempts >= MAX_DELIVERY_ATTEMPTS ? now : (prev.gaveUpAt || null),
   };
   if (textLanded && !next.textLandedAt) next.textLandedAt = now;
-  if (clearSendStart) {
-    delete next.sendStartedAt;
-    if (!next.textLandedAt) delete next.sendVersion;
-  }
   return next;
 }
 
@@ -240,13 +237,12 @@ function failedAttempt(prev, lastError, { clearSendStart, textLanded }) {
  * Record a delivery attempt. result.ok !== false = delivered (deliveredAt +
  * deliveredVersion stamped, lastError cleared); otherwise lastError is set and
  * attempts is incremented; the MAX_DELIVERY_ATTEMPTS-th failure stamps
- * gaveUpAt and the entry is never due again. For a failure,
- * clearSendStart says it is certain this send did not go out, and textLanded
- * that its event is on the asking Epic all the same (textLandedAt); without
- * clearSendStart the result is unknown and sendStartedAt stays.
+ * gaveUpAt and the entry is never due again. For a failure, textLanded says
+ * that the reply event is on the asking Epic all the same (textLandedAt).
+ * sendStartedAt and sendVersion always stay.
  * Returns the updated entry, or null for an unknown id.
  */
-function markReplyDelivered(id, { version, result, clearSendStart = false, textLanded = false } = {}) {
+function markReplyDelivered(id, { version, result, textLanded = false } = {}) {
   const entries = readEntries();
   const idx = entries.findIndex((e) => e.id === id);
   if (idx < 0) return null;
@@ -254,7 +250,7 @@ function markReplyDelivered(id, { version, result, clearSendStart = false, textL
   const prev = entries[idx];
   const next = ok
     ? { ...prev, deliveredAt: new Date().toISOString(), deliveredVersion: str(version), lastError: null }
-    : failedAttempt(prev, str(result.error) || str(result.reason) || 'delivery failed', { clearSendStart, textLanded });
+    : failedAttempt(prev, str(result.error) || str(result.reason) || 'delivery failed', textLanded);
   entries[idx] = next;
   writeEntries(entries);
   return next;

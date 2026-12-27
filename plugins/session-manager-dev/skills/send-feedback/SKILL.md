@@ -226,7 +226,8 @@ feedback_reply({
 - **Waiting reply out of date?** When later work lands before a reply held with
   `deliverWhen` has gone out, send the new text with `deliverWhen` and
   `replaceHeld: true`. It replaces the one waiting reply and uses no extra slot.
-  It is refused once the waiting reply has started to go out.
+  It is refused once the waiting reply has started to go out, also when that
+  attempt failed: the old text is then tried again on its own.
 - **If the asking session is gone** (closed, completed, or its Claude session
   changed), the reply falls back to a new `proposed` session in that project
   that links the one that asked. The result's `delivery` tells you which

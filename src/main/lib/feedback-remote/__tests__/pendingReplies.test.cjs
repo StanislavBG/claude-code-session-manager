@@ -256,9 +256,8 @@ test('markReplySendStarted stamps a waiting entry once; a started or landed entr
   expect(started).toMatchObject({ sendStartedAt: expect.any(String), sendVersion: '0.142.0' });
   expect(ledger.markReplySendStarted(e.id, { version: '0.143.0' })).toEqual(started);
   expect(ledger.replacePendingReply(e.id, entry({ message: 'New.' }))).toBeNull();
-  const landed = ledger.markReplyDelivered(e.id, { result: { ok: false, error: 'x' }, clearSendStart: true, textLanded: true });
-  expect(landed).toMatchObject({ attempts: 1, textLandedAt: expect.any(String), sendVersion: '0.142.0' });
-  expect(landed).not.toHaveProperty('sendStartedAt');
+  const landed = ledger.markReplyDelivered(e.id, { result: { ok: false, error: 'x' }, textLanded: true });
+  expect(landed).toMatchObject({ attempts: 1, textLandedAt: expect.any(String), sendVersion: '0.142.0', sendStartedAt: started.sendStartedAt });
   expect(ledger.replacePendingReply(e.id, entry({ message: 'New.' }))).toBeNull();
   expect(ledger.countPendingForThread('/p/b', 'epic-y')).toBe(1);
 });
@@ -272,13 +271,13 @@ test('markReplySendStarted writes nothing for an unknown, delivered or given-up 
   expect(fs.readFileSync(ledger.ledgerPath(), 'utf8')).toBe(before);
 });
 
-test('a failed attempt keeps the start stamp unless told to clear it; a cleared entry is replaceable', () => {
+test('nothing takes the start stamp back: a failed attempt keeps it, whatever options it is given', () => {
   const e = ledger.addPendingReply(entry());
-  ledger.markReplySendStarted(e.id, { version: '0.142.0' });
+  const { sendStartedAt } = ledger.markReplySendStarted(e.id, { version: '0.142.0' });
   const failed = { result: { ok: false, error: 'x' } };
-  expect(ledger.markReplyDelivered(e.id, failed)).toHaveProperty('sendStartedAt');
-  const cleared = ledger.markReplyDelivered(e.id, { ...failed, clearSendStart: true });
-  expect(cleared).not.toHaveProperty('sendStartedAt');
-  expect(cleared).not.toHaveProperty('sendVersion');
-  expect(ledger.replacePendingReply(e.id, entry({ message: 'New.' }))).toMatchObject({ message: 'New.' });
+  for (const options of [failed, { ...failed, clearSendStart: true }]) {
+    expect(ledger.markReplyDelivered(e.id, options)).toMatchObject({ sendStartedAt, sendVersion: '0.142.0' });
+    expect(ledger.replacePendingReply(e.id, entry({ message: 'New.' }))).toBeNull();
+  }
+  expect(ledger.markReplyDelivered(e.id, { version: '0.142.0', result: { ok: true } })).toMatchObject({ sendStartedAt });
 });

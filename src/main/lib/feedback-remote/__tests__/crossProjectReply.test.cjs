@@ -1284,31 +1284,113 @@ test.each([
   });
 });
 
-test('held send: a clean failure before any text arrived leaves the entry replaceable', async () => {
+test('held send: a failure before any text arrived is not replaceable either; later passes send the same text and version', async () => {
   await withSchedulerHome(async (home) => {
     const { a, b } = await setup({ xOverrides: { status: 'completed' } });
     const d = direct('sent', { openFallback: refusedFallback });
-    await sendFeedbackReply(heldInput(b, 'Old.'), d);
+    await sendFeedbackReply(heldInput(b, 'Old {version}.'), d);
     expect(await deliverDueReplies(v142, d)).toMatchObject({ failed: 1 });
-    expect(readLedger(home)[0]).toMatchObject({ attempts: 1 });
-    expect(readLedger(home)[0].sendStartedAt).toBeUndefined();
-    expect(await sendFeedbackReply(heldInput(b, 'New.', { replaceHeld: true }), d)).toMatchObject({ ok: true });
+    const { sendStartedAt } = readLedger(home)[0];
+    expect(sendStartedAt).toEqual(expect.any(String));
+    await expectReplaceRefused(home, b, d);
+    expect(await deliverDueReplies({ appVersion: '0.143.0' }, d)).toMatchObject({ failed: 1 });
+    expect(readLedger(home)[0]).toMatchObject({ attempts: 2, sendStartedAt, sendVersion: '0.142.0' });
+    await expectReplaceRefused(home, b, d);
     const idx = readActiveIndex(a);
     writeIndex(a, { 'psess-x': { ...idx.sessions['psess-x'], status: 'active' } });
-    expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 1 });
-    expect(sentTexts(d)).toEqual(['New.']);
-    expect(replyTexts(a)).toEqual(['New.']);
+    expect(await deliverDueReplies({ appVersion: '0.143.0' }, d)).toMatchObject({ delivered: 1 });
+    expect(sentTexts(d)).toEqual(['Old 0.142.0.']);
+    expect(replyTexts(a)).toEqual(['Old 0.142.0.']);
   });
 });
 
-test('held send: a clean failure after an unproved start does not make the entry replaceable again', async () => {
+test('held send: a fallback session written before its opening failed keeps the old text the only one', async () => {
   await withSchedulerHome(async (home) => {
-    const { b } = await setup({ xOverrides: { status: 'completed' } });
-    const d = direct('sent', { openFallback: refusedFallback });
+    const { a, b } = await setup({ xOverrides: { status: 'completed' } });
+    const d = direct(); // the real openReplyFallbackSession and ensureEpic
+    await sendFeedbackReply(heldInput(b, 'Old text.'), d);
+    // The asking project's scheduler/epics path is a plain file: ensureEpic throws after its index write.
+    const epicsPath = opsPath(a, 'scheduler', 'epics');
+    fs.mkdirSync(path.dirname(epicsPath), { recursive: true });
+    fs.writeFileSync(epicsPath, '');
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 0, failed: 1 });
+    expect(fallbackEpics(a)).toHaveLength(1);
+    const replaced = await sendFeedbackReply(heldInput(b, 'New text.', { replaceHeld: true }), d);
+    fs.rmSync(epicsPath);
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 1, failed: 0 });
+    const asking = JSON.stringify(readActiveIndex(a));
+    expect(asking).toContain('Old text.');
+    expect(asking).not.toContain('New text.');
+    expect(fallbackEpics(a)).toHaveLength(1);
+    expect(replaced).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/already started to go out.*will be tried again/) });
+    expect(readLedger(home)).toHaveLength(1);
+  });
+});
+
+const isReceipt = (e) => e.notice === 'cross-project-reply-sent';
+const failReceipts = (how) => async (cwd, id, text, meta) => {
+  if (meta.notice === 'cross-project-reply-sent') return how();
+  return require('../../../promptSessionEvents.cjs').appendResponseEventWithReason(cwd, id, text, meta);
+};
+const noReceipt = failReceipts(() => ({ ok: false, reason: 'error' }));
+const markFails = () => { throw new Error('disk full'); };
+
+test.each([
+  ['open', 'asking session', 'event-only'],
+  ['archived', 'asking session', 'event-only'],
+  ['open', 'new fallback', 'fallback'],
+  ['archived', 'reused fallback', 'fallback'],
+])('held send: %s replying Epic, proved by an event on the %s: one receipt is written', async (state, where, delivery) => {
+  await withSchedulerHome(async (home) => {
+    const { a, b } = await setup(where === 'asking session' ? {} : { xOverrides: { status: 'completed' } });
+    const d = direct('sent', { appendEvent: noReceipt, markReplyDelivered: markFails });
+    if (where === 'reused fallback') await sendFeedbackReply(input(b, { message: 'Earlier.' }), d);
+    await sendFeedbackReply(heldInput(b, 'Old {version}.'), d);
+    const [{ id }] = readLedger(home);
+    if (state === 'archived') closeY(b);
+    await deliverDueReplies(v142, d);
+    d.calls.length = 0;
+    const receipts = () => (state === 'archived' ? archivedReceipts(b) : events(b, 'psess-y').filter(isReceipt));
+    expect(receipts()).toEqual([]);
+
+    delete d.appendEvent;
+    // The receipt lands but the mark fails once more: the pass after it must not add a second one.
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 1, markError: 'disk full' });
+    delete d.markReplyDelivered;
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 1 });
+    expect(d.calls).toHaveLength(0);
+    expect(receipts()).toHaveLength(1);
+    const { reply } = receipts()[0];
+    expect(reply).toMatchObject({
+      fromCwd: b, fromEpicId: 'psess-y', outcome: 'done', heldReplyId: id, delivery, toEpicId: 'psess-x',
+      hash: require('node:crypto').createHash('sha256').update('done\nOld 0.142.0.').digest('hex'),
+      ...(delivery === 'fallback' ? { fallbackEpicId: fallbackEpics(a)[0].id } : {}),
+    });
+    expect(!!reply.reused).toBe(where === 'reused fallback');
+    expect(readLedger(home)[0].deliveredAt).toEqual(expect.any(String));
+    expect(await sendClosedSessionReply({ cwd: b, epicId: 'psess-y', results: [] }, d)).toEqual({ ok: true, skipped: 'already-replied' });
+    if (state === 'open') {
+      expect(await sendFeedbackReply(input(b, { message: 'Next.' }), d)).toMatchObject({ ok: true, repliesUsed: 2 });
+    }
+  });
+});
+
+test.each([
+  ['is refused', noReceipt],
+  ['throws', failReceipts(() => { throw new Error('boom'); })],
+])('held send: proved by an event but the receipt write %s: marked delivered, nothing sent again', async (_name, appendEvent) => {
+  await withSchedulerHome(async (home) => {
+    const { a, b } = await setup();
+    const d = direct('sent', { appendEvent: noReceipt, markReplyDelivered: markFails });
     await sendFeedbackReply(heldInput(b, 'Old.'), d);
-    patchLedger(home, { sendStartedAt: '2026-01-01T00:00:00.000Z' });
-    expect(await deliverDueReplies(v142, d)).toMatchObject({ failed: 1 });
-    await expectReplaceRefused(home, b, d);
+    await deliverDueReplies(v142, d);
+    delete d.markReplyDelivered;
+    d.appendEvent = appendEvent;
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 1, failed: 0 });
+    expect(readLedger(home)[0].deliveredAt).toEqual(expect.any(String));
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ due: 0 });
+    expect(sentTexts(d)).toEqual(['Old.']);
+    expect(replyTexts(a)).toEqual(['Old.']);
   });
 });
 

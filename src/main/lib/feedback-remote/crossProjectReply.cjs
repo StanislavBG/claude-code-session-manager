@@ -32,6 +32,10 @@
  * route or tool) sends one 'done' from its late check results, and a receipt
  * on a closed Y goes to its archive (allowArchived; never set for X).
  *
+ * A held reply (deliverWhen) may be replaced only until its sending starts; from
+ * then on it is never replaceable, also after a failed attempt (see
+ * deliverDueReplies).
+ *
  * Single-writer law: every write goes through promptSessionEvents.cjs's
  * appendResponseEventWithReason (writer 'scheduler', the existing
  * active-index.json delegation). Reads use epicMint.cjs's readActiveIndex.
@@ -433,7 +437,7 @@ async function sendFeedbackReply(input, deps = {}) {
       }
       const old = waiting[0];
       if (pendingReplies.isSendStarted(old)) {
-        return bad(409, 'the waiting reply has already started to go out, so it can no longer be replaced');
+        return bad(409, 'the waiting reply already started to go out and will be tried again if it did not arrive, so it can no longer be replaced');
       }
       const built = old ? replacePendingReply(old.id, heldEntry(old.sentAtScheduling)) : null;
       if (!built) {
@@ -860,18 +864,21 @@ function resolveThread(src) {
  * failure gives up (gaveUpAt) and is audited GAVE_UP_SCHEDULED_AUDIT. Each
  * entry is re-read, sent and marked inside one hold of the thread lock, so a
  * replaceHeld call lands wholly before (the old entry is skipped, counted as
- * waiting; the new one goes next pass) or wholly after (it is refused). A pass
+ * waiting; the new one goes next pass) or wholly after (refused if the send started). A pass
  * started while another is still running in this process returns
  * { skipped: true } and sends nothing. The pass never throws.
  *
  * ONE TEXT ONLY. The ledger records sendStartedAt just before the first append
  * or send (a failed write: nothing is sent, no attempt is spent), and from then
- * on replaceHeld is refused. Only a clean not-ok result of a first start takes
- * the stamp back; when the asking chat refused a reply whose event is already on
- * the asking Epic, textLandedAt keeps the refusal and retries skip that event.
- * An entry found with sendStartedAt set (the delivered mark failed, or the app
- * exited) is marked delivered without sending when findDeliveryProof finds its
- * id. No proof can be read once both Epics are out of their active indexes, or
+ * on replaceHeld is refused for good: nothing takes the stamp back, because a
+ * failed attempt can have left its text behind (a fallback session that was
+ * written and then failed to finish opening). A failed entry is tried again with
+ * the same text until it gives up. textLandedAt (the asking chat refused a reply
+ * whose event is on the asking Epic) only tells retries to skip that event.
+ * An entry found with sendStartedAt set (an attempt failed, the delivered mark
+ * failed, or the app exited) is marked delivered without sending when
+ * findDeliveryProof finds its id; when that proof is only an event in the asking
+ * project, the missing receipt is written on the replying Epic. No proof can be read once both Epics are out of their active indexes, or
  * when the replying one is and the chat had refused this reply before: it is
  * then sent again. That is accepted: it is the same old text (sendVersion keeps
  * '{version}' the same too), and two different texts stay impossible.
@@ -946,15 +953,12 @@ async function runDueRepliesPass({ appVersion } = {}, deps = {}) {
     const { gone, startError, result, ok, marked, markError } = await withThreadLock(lockKey, async () => {
       let sentResult;
       // What this pass did, filled in by deliverOneDueReply even when it throws.
-      const progress = { started: false, startError: null, held: null };
-      let threw = false;
-      let current = entry;
+      const progress = { startError: null, held: null };
       try {
-        current = entry && listDue(appVersion).find((e) => e && e.id === entry.id);
+        const current = entry && listDue(appVersion).find((e) => e && e.id === entry.id);
         if (entry && !current) return { gone: true };
         sentResult = await deliverOneDueReply(current, version, deps, progress);
       } catch (e) {
-        threw = true;
         sentResult = { ok: false, error: e && e.message ? e.message : String(e) };
       }
       if (progress.startError) return { startError: progress.startError };
@@ -964,8 +968,6 @@ async function runDueRepliesPass({ appVersion } = {}, deps = {}) {
         out.marked = markDelivered(entry.id, {
           version,
           result: sentOk ? sentResult : { ...(sentResult || {}), ok: false, error: (sentResult && (sentResult.error || sentResult.reason)) || 'delivery failed' },
-          // An earlier start with no proof stays unknown, whatever this attempt says.
-          clearSendStart: progress.started && !threw && !current.sendStartedAt,
           textLanded: !!(progress.held && progress.held.textLanded),
         });
       } catch (e) {
@@ -1026,31 +1028,82 @@ async function runDueRepliesPass({ appVersion } = {}, deps = {}) {
 }
 
 /**
- * findDeliveryProof(entry) → { ok: true, alreadyDelivered: true, delivery? } | null.
+ * findDeliveryProof(entry) → { receipt: true, delivery? }
+ *   | { receipt: false, delivery, fallbackEpicId?, reused? } | null.
  * Whether an entry whose send started did arrive: a receipt on the replying
  * Epic, or a reply event or fallback notice in the asking project, that carries
  * this entry's id. Same text or hash is no proof — an earlier live reply can
  * have it. With textLandedAt the reply event on the asking Epic is no proof
- * either: it is there, but the chat refused it.
+ * either: it is there, but the chat refused it. Without a receipt, `delivery` is
+ * what the event shows: 'fallback' when it names or sits on a fallback Epic,
+ * else 'event-only' (nothing shows whether the asking chat was prompted).
  */
 function findDeliveryProof(entry) {
   const mine = (e) => !!(e && e.reply && e.reply.heldReplyId === entry.id);
   const receipt = readReceipts(entry.replierCwd, entry.yId).find(mine);
   if (receipt) {
     const { delivery } = receipt.reply;
-    return { ok: true, alreadyDelivered: true, ...(delivery ? { delivery } : {}) };
+    return { receipt: true, ...(delivery ? { delivery } : {}) };
   }
   const refusedOn = entry.textLandedAt ? entry.thread.epicId : null;
-  const landed = Object.entries(readActiveIndex(entry.targetCwd).events).some(([epicId, list]) => Array.isArray(list)
-    && list.some((e) => mine(e)
-      && (e.notice === FALLBACK_NOTICE || (e.notice === REPLY_NOTICE && epicId !== refusedOn))));
-  return landed ? { ok: true, alreadyDelivered: true } : null;
+  const found = Object.entries(readActiveIndex(entry.targetCwd).events)
+    .flatMap(([epicId, list]) => (Array.isArray(list) ? list.filter(mine).map((event) => ({ epicId, event })) : []));
+  const notice = found.find(({ event }) => event.notice === FALLBACK_NOTICE);
+  const replies = found.filter(({ event }) => event.notice === REPLY_NOTICE);
+  // A reply event off the asking Epic sits on a fallback Epic that was already open.
+  const inFallback = replies.find(({ epicId }) => epicId !== entry.thread.epicId);
+  if (notice || inFallback) {
+    const fallbackEpicId = inFallback ? inFallback.epicId : notice.event.reply.fallbackEpicId;
+    return {
+      receipt: false,
+      delivery: 'fallback',
+      ...(fallbackEpicId ? { fallbackEpicId } : {}),
+      ...(inFallback ? { reused: true } : {}),
+    };
+  }
+  return replies.some(({ epicId }) => epicId !== refusedOn) ? { receipt: false, delivery: 'event-only' } : null;
+}
+
+/**
+ * Writes the receipt a proved entry is missing on its replying Epic (the cap
+ * and sendClosedSessionReply count receipts). Best effort: the reply did
+ * arrive, so a failed write is only reported, never a reason to send again.
+ */
+async function appendProvedReceipt({ entry, proof, message, eventMode, releaseField, appendEvent }) {
+  const { replierCwd, yId, thread, outcome, id } = entry;
+  const { delivery, fallbackEpicId, reused } = proof;
+  const project = path.basename(entry.targetCwd);
+  let receipt;
+  try {
+    receipt = await appendEvent(replierCwd, yId,
+      `Reply to ${thread.epicId ? `${thread.epicId} in ` : ''}${project} was found there after its result was lost (${outcome}, ${delivery}).`,
+      {
+        notice: RECEIPT_NOTICE,
+        allowInactive: true,
+        allowArchived: true,
+        reply: {
+          fromCwd: replierCwd, fromEpicId: yId, outcome,
+          referencePaths: Array.isArray(entry.referencePaths) ? entry.referencePaths : [],
+          hash: replyHash(outcome, message),
+          delivery,
+          ...(thread.epicId ? { toEpicId: thread.epicId } : {}),
+          ...(fallbackEpicId ? { fallbackEpicId } : {}),
+          ...(reused ? { reused: true } : {}),
+          ...(eventMode ? { reason: EVENT_MODE_REASON } : {}),
+          ...releaseField,
+          heldReplyId: id,
+        },
+      });
+  } catch (e) {
+    receipt = { ok: false, reason: (e && e.message) || String(e) };
+  }
+  return receiptFields(receipt);
 }
 
 /**
  * Sends one due entry. The caller holds the entry's thread lock and passes
- * `progress`, which records whether the send started (or why it could not) and
- * the `held` object deliverAuthorizedReply updates — readable after a throw.
+ * `progress`, which records why the send could not start (startError) and the
+ * `held` object deliverAuthorizedReply updates — readable after a throw.
  */
 async function deliverOneDueReply(entry, runningVersion, deps, progress) {
   if (!entry || typeof entry !== 'object') return { ok: false, error: 'ill-shaped ledger entry' };
@@ -1061,18 +1114,23 @@ async function deliverOneDueReply(entry, runningVersion, deps, progress) {
   }
   const eventMode = thread.mode === 'event';
   if (!eventMode && !nonEmpty(thread.epicId)) return { ok: false, error: 'ledger entry has no asking Epic' };
-  if (entry.sendStartedAt) {
-    const proof = findDeliveryProof(entry);
-    if (proof) return proof;
-  }
   // A retry of a started reply repeats the text of its first attempt.
   const version = nonEmpty(entry.sendVersion) ? entry.sendVersion : runningVersion;
   const message = String(entry.message ?? '').split('{version}').join(version);
+  const commits = Array.isArray(entry.commits) && entry.commits.length ? entry.commits.slice() : null;
+  const releaseField = commits ? { release: { version, commits } } : {};
+  const proof = entry.sendStartedAt ? findDeliveryProof(entry) : null;
+  if (proof) {
+    const { receipt, ...fields } = proof;
+    const written = receipt ? {} : await appendProvedReceipt({
+      entry, proof, message, eventMode, releaseField, appendEvent: deps.appendEvent || defaultAppendEvent,
+    });
+    return { ok: true, alreadyDelivered: true, ...fields, ...written };
+  }
   const unfilled = replyClaims.findUnfilledPlaceholders(message);
   if (unfilled.length) {
     return { ok: false, error: `message still holds unfilled placeholder ${unfilled.join(', ')} — not sent` };
   }
-  const commits = Array.isArray(entry.commits) && entry.commits.length ? entry.commits.slice() : null;
   const outcome = entry.outcome;
   const referencePaths = Array.isArray(entry.referencePaths) ? entry.referencePaths : [];
   const legacy = thread.legacy === true;
@@ -1104,14 +1162,13 @@ async function deliverOneDueReply(entry, runningVersion, deps, progress) {
     progress.startError = (e && e.message) || String(e);
   }
   if (progress.startError) return { ok: false, error: progress.startError };
-  progress.started = true;
   progress.held = { id: entry.id, textLanded: !!entry.textLandedAt };
   return deliverAuthorizedReply({
     replierCwd, yId, y, rt, legacy, eventMode,
     threadField: legacy ? { thread: 'legacy' } : {},
     targetCwd, message, outcome, referencePaths,
     hash: replyHash(outcome, message), sent, held: progress.held,
-    ...(commits ? { release: { version, commits } } : {}),
+    ...releaseField,
     ...(entry.asksLiveCheck === true ? { asksLiveCheck: true } : {}),
   }, { ...deps, appendEvent });
 }

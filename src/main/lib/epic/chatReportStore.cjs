@@ -16,6 +16,7 @@
  * 'sent' and 'noted' are final, so a report is settled exactly once. Every
  * read-modify-write here is synchronous: no other caller in the process can
  * interleave.
+ * removeForSession deletes all of one session's entries, for a purge.
  */
 
 const crypto = require('node:crypto');
@@ -37,7 +38,7 @@ function isOpen(e) {
   return e.state === 'handling' || e.state === 'applying';
 }
 
-const { readEntries, writeEntries } = createGuardedEntriesStore({
+const { readEntries, writeEntries, removeEntries } = createGuardedEntriesStore({
   name: 'chatReportStore', filePath: chatReportsPath, isEntry,
 });
 
@@ -212,6 +213,17 @@ function prune({ now = Date.now() } = {}) {
   return removed;
 }
 
+/**
+ * Delete every entry, in any state, whose epicId or sessionId is in `ids`.
+ * Throws, and changes nothing, when the store file is unusable.
+ * @param {{ ids: Iterable<string>, dryRun?: boolean }} opts
+ * @returns {{ removed: number, file: string }}
+ */
+function removeForSession({ ids, dryRun }) {
+  const wanted = new Set(ids);
+  return removeEntries((e) => wanted.has(e.epicId) || wanted.has(e.sessionId), { dryRun });
+}
+
 module.exports = {
   open,
   openNoted,
@@ -227,4 +239,5 @@ module.exports = {
   ackNotes,
   orphans,
   prune,
+  removeForSession,
 };

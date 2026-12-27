@@ -19,6 +19,7 @@
  *   one, restore() puts it back.
  * - defer() only stores: a message the usage hold stopped, or one whose first send, made
  *   without begin, got no answer (reason 'unconfirmed-send').
+ * - removeForSession() deletes all of one session's entries, for a purge.
  *
  * Store: schedulerPaths.heldSchedulerTurnsPath() — { version: 1, entries: [] }.
  * Each entry: { id, tabId, kind, prompt, sessionId, cwd, heldAt, holdReason, holdDetail,
@@ -102,7 +103,7 @@ function isEntry(e) {
     && typeof e.tabId === 'string' && typeof e.prompt === 'string';
 }
 
-const { readEntries, writeEntries } = createGuardedEntriesStore({
+const { readEntries, writeEntries, removeEntries } = createGuardedEntriesStore({
   name: 'heldSchedulerTurns', filePath: heldSchedulerTurnsPath, isEntry,
 });
 
@@ -265,6 +266,27 @@ function restore(entry) {
   if (findSame(entries, entry.tabId, entry.kind, entry.prompt)) return;
   entries.push(entry);
   writeEntries(entries);
+}
+
+/**
+ * Delete every entry whose tabId or sessionId is in `ids`, also one whose send is in
+ * flight: its finish() then finds nothing to change. Throws, and changes nothing, when the
+ * store file is unusable. Known limit: an entry that scheduler.cjs holds between take()
+ * and restore() is not in the store, so it is not removed and restore() can put it back.
+ * @param {{ ids: Iterable<string>, dryRun?: boolean }} opts
+ * @returns {{ removed: number, file: string }}
+ */
+function removeForSession({ ids, dryRun }) {
+  // An entry without a session has sessionId null, which must never match.
+  const wanted = new Set([...ids].filter(textOrNull));
+  const matched = [];
+  const result = removeEntries((e) => {
+    const isMatch = wanted.has(e.tabId) || wanted.has(e.sessionId);
+    if (isMatch) matched.push(e.id);
+    return isMatch;
+  }, { dryRun });
+  if (dryRun !== true) for (const id of matched) marksBefore.delete(id);
+  return result;
 }
 
 /**
@@ -647,6 +669,7 @@ module.exports = {
   cancel,
   take,
   restore,
+  removeForSession,
   mayHaveRun,
   due,
   defer,

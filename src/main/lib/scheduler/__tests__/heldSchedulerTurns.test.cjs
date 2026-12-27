@@ -964,3 +964,70 @@ describe('store before send', () => {
     });
   });
 });
+
+describe('removeForSession', () => {
+  const raw = () => fs.readFileSync(storeFile(), 'utf8');
+  const entries = () => JSON.parse(raw()).entries;
+  afterEach(() => { assert.equal(fs.existsSync(`${storeFile()}.corrupt`), false); });
+
+  it('removes by tabId or sessionId and leaves other sessions unchanged', () => {
+    const m = freshModule();
+    m.defer({ tabId: 't1', prompt: 'a', hold: HOLD });
+    m.defer({ tabId: 't9', prompt: 'b', sessionId: 's1', hold: HOLD });
+    const kept = [
+      m.defer({ tabId: 't2', prompt: 'a', sessionId: 's2', hold: HOLD }),
+      m.defer({ tabId: 't3', prompt: 'no session id', hold: HOLD }),
+    ];
+    const file = storeFile();
+    assert.deepEqual(m.removeForSession({ ids: ['t1', null, undefined] }), { removed: 1, file });
+    assert.deepEqual(m.removeForSession({ ids: ['s1'] }), { removed: 1, file });
+    assert.deepEqual(entries(), kept);
+  });
+
+  it('removes a message whose send is in flight; a later finish does not bring it back', () => {
+    for (const result of [
+      { disposition: 'queued' },
+      { disposition: 'refused', reason: 'terminal-attached' },
+      { disposition: 'held', reason: 'usage' },
+      { disposition: 'unconfirmed', reason: 'timeout', requestId: 'rq-1' },
+      undefined,
+    ]) {
+      const m = freshModule();
+      const { id } = m.begin({ tabId: 't1', prompt: 'a' });
+      assert.equal(m.removeForSession({ ids: ['t1'] }).removed, 1);
+      m.finish(id, result);
+      assert.deepEqual(entries(), []);
+    }
+  });
+
+  it('a dry run keeps the marks of a send in flight', () => {
+    const m = freshModule();
+    const { id } = m.begin({ tabId: 't1', prompt: 'a' });
+    const before = raw();
+    assert.equal(m.removeForSession({ ids: ['t1'], dryRun: true }).removed, 1);
+    assert.equal(raw(), before);
+    m.finish(id, { disposition: 'refused', reason: 'terminal-attached' });
+    assert.equal(entries()[0].mayHaveRun, false);
+  });
+
+  it('an empty ids list and no match write nothing', () => {
+    const m = freshModule();
+    m.defer({ tabId: 't1', prompt: 'a', hold: HOLD });
+    fs.writeFileSync(storeFile(), JSON.stringify(JSON.parse(raw())));
+    const before = raw();
+    assert.equal(m.removeForSession({ ids: [] }).removed, 0);
+    assert.equal(m.removeForSession({ ids: ['nope'] }).removed, 0);
+    assert.equal(raw(), before);
+  });
+
+  it('a missing file removes nothing; a corrupt one throws, is named and stays as it was', () => {
+    const m = freshModule();
+    assert.deepEqual(m.removeForSession({ ids: ['t1'] }), { removed: 0, file: storeFile() });
+    assert.equal(fs.existsSync(storeFile()), false);
+    for (const bad of ['{not json', '{"version":1}']) {
+      fs.writeFileSync(storeFile(), bad);
+      assert.throws(() => m.removeForSession({ ids: ['t1'] }), (err) => err.message.includes(storeFile()));
+      assert.equal(raw(), bad);
+    }
+  });
+});

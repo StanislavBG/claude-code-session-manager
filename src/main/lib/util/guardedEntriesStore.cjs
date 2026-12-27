@@ -6,6 +6,7 @@
  * store file without losing a bad one. A file that exists but cannot be read or
  * parsed, or has no entries array, reads as empty, is copied to <file>.corrupt
  * (replacing an older copy) and is logged once, before a write replaces it.
+ * removeEntries deletes matching entries; it throws on a bad file instead.
  * Everything is synchronous, so a caller's read-modify-write cannot interleave.
  */
 
@@ -79,7 +80,48 @@ function createGuardedEntriesStore({ name, filePath, isEntry }) {
     writeJsonAtomicSync(file, { version: 1, entries });
   }
 
-  return { readEntries, writeEntries };
+  /**
+   * The entries for a removal: a bad file throws, so a purge never reports success
+   * over text it did not delete, and no copy of that text is made.
+   * @param {string} file
+   * @returns {T[]}
+   */
+  function readEntriesStrict(file) {
+    let text;
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch (err) {
+      const { code, message } = /** @type {NodeJS.ErrnoException} */ (err);
+      if (code === 'ENOENT') return [];
+      throw new Error(`${name}: ${file} cannot be read (${code ?? message})`);
+    }
+    let data;
+    // The parser's own message quotes the file's text, so it is left out.
+    try { data = JSON.parse(text); } catch { throw new Error(`${name}: ${file} is not valid JSON`); }
+    if (!Array.isArray(data?.entries)) throw new Error(`${name}: ${file} has no entries array`);
+    return data.entries.filter(isEntry);
+  }
+
+  /**
+   * Delete the entries that match. Writes only when one matches and dryRun is not true.
+   * Throws, and changes nothing, when the file exists but is unusable.
+   * @param {(e: T) => boolean} match
+   * @param {{ dryRun?: boolean }} [opts]
+   * @returns {{ removed: number, file: string }} removed: the matches, also in a dry run
+   */
+  function removeEntries(match, { dryRun = false } = {}) {
+    const file = filePath();
+    const entries = readEntriesStrict(file);
+    const left = entries.filter((e) => !match(e));
+    const removed = entries.length - left.length;
+    if (removed > 0 && dryRun !== true) {
+      badFile = null; // the file was just read as good, so the write must not move it aside
+      writeEntries(left);
+    }
+    return { removed, file };
+  }
+
+  return { readEntries, writeEntries, removeEntries };
 }
 
 module.exports = { createGuardedEntriesStore };

@@ -276,3 +276,56 @@ describe('orphans and prune', () => {
     assert.deepEqual(left, ['handling', 'applying']);
   });
 });
+
+describe('removeForSession', () => {
+  const raw = () => fs.readFileSync(chatReportsPath(), 'utf8');
+  const entries = () => JSON.parse(raw()).entries;
+  afterEach(() => { assert.equal(fs.existsSync(`${chatReportsPath()}.corrupt`), false); });
+
+  it('removes every state by epicId or sessionId and leaves other sessions unchanged', () => {
+    for (const s of ['handling', 'applying', 'sent', 'noted']) openOne(s, { sessionId: 'other-chat' });
+    store.claim('applying');
+    store.markSent('sent');
+    store.markNoted('noted', 'n');
+    openOne('by-session', { epicId: 'e9' });
+    const kept = openOne('kept', { epicId: 'e2', sessionId: 's2' });
+    const file = chatReportsPath();
+    assert.deepEqual(store.removeForSession({ ids: ['e1'] }), { removed: 4, file });
+    assert.deepEqual(store.removeForSession({ ids: ['x', 's1'] }), { removed: 1, file });
+    assert.deepEqual(entries(), [kept]);
+  });
+
+  it('a dry run, an empty ids list and no match write nothing', () => {
+    openOne('h1');
+    // Compact text and an invalid entry: any write would change both.
+    fs.writeFileSync(chatReportsPath(), JSON.stringify({ version: 1, entries: [...entries(), { epicId: 'e1' }] }));
+    const before = raw();
+    const count = (opts) => store.removeForSession(opts).removed;
+    assert.equal(count({ ids: ['e1'], dryRun: true }), 1);
+    assert.equal(count({ ids: [] }), 0);
+    assert.equal(count({ ids: ['nope'] }), 0);
+    assert.equal(raw(), before);
+    assert.equal(count({ ids: ['e1'] }), 1, 'the invalid entry is dropped but not counted');
+    assert.deepEqual(entries(), []);
+  });
+
+  it('a missing file removes nothing and is not created', () => {
+    assert.deepEqual(store.removeForSession({ ids: ['e1'] }), { removed: 0, file: chatReportsPath() });
+    assert.equal(fs.existsSync(chatReportsPath()), false);
+  });
+
+  it('throws on a bad file, names it, and changes nothing', () => {
+    for (const bad of ['private text', '', '[]', 'null', '{"entries":{}}']) {
+      fs.writeFileSync(chatReportsPath(), bad);
+      for (const dryRun of [false, true]) {
+        assert.throws(() => store.removeForSession({ ids: ['e1'], dryRun }),
+          (err) => err.message.includes(chatReportsPath()) && !err.message.includes('private'));
+      }
+      assert.equal(raw(), bad);
+    }
+    const read = vi.spyOn(fs, 'readFileSync').mockImplementation(() => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); });
+    assert.throws(() => store.removeForSession({ ids: ['e1'] }), (err) => err.message.includes(chatReportsPath()));
+    read.mockRestore();
+    assert.equal(raw(), '{"entries":{}}');
+  });
+});

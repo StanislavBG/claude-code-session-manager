@@ -85,6 +85,10 @@ puts the work order back in the queue up to two more times, half an hour apart, 
 the work behind it can run. The Session that wrote it gets one short message saying what
 happened.</aside>
 
+<p>A plan with nothing left to run is hidden, so the page shows live work first. To see those plans
+again, press <strong>Show N finished plans</strong> below the plans, where N is how many there are.
+<strong>Hide finished plans</strong> puts them away again.</p>
+
 <h2>When work waits on a step only you can take</h2>
 
 <p>Some work needs a person first — say, signing in to a service. A work order can carry a small
@@ -103,6 +107,27 @@ work starts by itself. A reset of that work order checks again right away.</p>
 <aside class="manual-note"><strong>Good to know:</strong> a held project counts as waiting, not
 stuck, so no alarms fire. And if a run fails because the step is missing again, the work order
 goes back on hold instead of into Needs review.</aside>
+
+<h2>The Waiting list, and Sessions that close by themselves</h2>
+
+<p>Some work can't start until something happens outside the app, such as a new release going live.
+The Scheduler lists that work under <strong>Waiting</strong>, above the plans. Each row says what it
+<strong>Waits for</strong>, how long it has waited, and its <strong>last date</strong>. Work that
+depends on it sits right below it. Click a row to open its Session.</p>
+
+<p>The last date is the end of the wait. If the plan sets none, the wait lasts 30 days. When it runs
+out, the Scheduler stops that work and everything behind it, and tells the Session.</p>
+
+<p>A Session can close by itself while its work still waits. Once everything else is done and checked,
+and nothing needs your answer, there is nothing left to do in it. The waiting work stays in the queue
+and runs when its time comes.</p>
+
+<ol class="manual-steps">
+  <li><strong>If the late work passes its check,</strong> the result is saved with the Session, which
+  stays closed.</li>
+  <li><strong>If it fails its check, or its last date passes,</strong> the same Session reopens. It
+  gets a report of what went wrong, so it can plan a fix.</li>
+</ol>
 
 <h2>A second opinion before a big plan runs</h2>
 

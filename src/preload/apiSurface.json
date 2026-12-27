@@ -2716,6 +2716,13 @@
  },
  {
   "ns": "promptSessions",
+  "method": "onReopened",
+  "channel": "promptSessions:reopened",
+  "kind": "on",
+  "remote": "read"
+ },
+ {
+  "ns": "promptSessions",
   "method": "mergeActiveIndex",
   "channel": "promptSessions:merge-active-index",
   "kind": "invoke",

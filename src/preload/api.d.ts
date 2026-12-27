@@ -4287,6 +4287,9 @@ export interface SessionManagerAPI {
      *  from notifyOriginatingTab) — lets an already-hydrated Epic pick it up
      *  live instead of waiting for a restart. */
     onEventAppended: (handler: (e: PromptSessionEventAppendedPayload) => void) => () => void;
+    /** Fires when main reopened a completed Epic (lib/epic/epicReopen.cjs
+     *  reopenEpicWithReason), carrying the session + events now on disk. */
+    onReopened: (handler: (e: PromptSessionReopenedPayload) => void) => () => void;
     /** Main-side read-merge-write of a cwd's active-index.json
      *  (lib/epic/activeIndexMerge.cjs) — persistActiveIndex sends only its own
      *  in-memory contribution for the cwd; disk stays main's truth, merged
@@ -4372,6 +4375,14 @@ export type EpicRefreshAgentSnapshotResult =
 export type PromptSessionsReopenResult =
   | { ok: true; session: PromptSession; events: PromptSessionEvent[]; alreadyOpen: boolean }
   | { ok: false; code: 'not_found' | 'transcript_missing' | 'invalid_session_id' | 'restore_failed' | 'write_failed'; message: string };
+
+/** 'promptSessions:reopened' broadcast (main/promptSessionEvents.cjs broadcastEpicReopened). */
+export interface PromptSessionReopenedPayload {
+  cwd: string;
+  epicId: string;
+  session: PromptSession;
+  events: PromptSessionEvent[];
+}
 
 // ─────────────────────────────────── PromptSessions active-index merge
 export interface PromptSessionsMergeActiveIndexPayload {

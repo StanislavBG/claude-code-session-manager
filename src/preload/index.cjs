@@ -778,6 +778,13 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.on('promptSession:event-appended', listener);
       return () => ipcRenderer.removeListener('promptSession:event-appended', listener);
     },
+    /** Fires when main reopened a completed Epic (lib/epic/epicReopen.cjs
+     *  reopenEpicWithReason), carrying the session + events now on disk. */
+    onReopened: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('promptSessions:reopened', listener);
+      return () => ipcRenderer.removeListener('promptSessions:reopened', listener);
+    },
     /** Main-side read-merge-write of a cwd's active-index.json
      *  (lib/epic/activeIndexMerge.cjs) — replaces persistActiveIndex's old
      *  renderer-side read-merge-write. Payload carries only this renderer's

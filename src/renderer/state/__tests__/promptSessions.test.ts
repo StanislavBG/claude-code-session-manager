@@ -41,6 +41,7 @@ function installWindowApiMock() {
     },
     promptSessions: {
       onEventAppended: vi.fn(),
+      onReopened: vi.fn(),
       // Read-tier channels delegate to the config.* mocks below so the many
       // tests that stage disk state via api.config.readJson/listDir keep
       // describing "what is on disk" without caring which channel reads it.
@@ -648,6 +649,64 @@ describe('promptSessions.ts', () => {
       const out = await usePromptSessions.getState().reopenEpic(active.id)
       expect(out.id).toBe(active.id)
       expect((api.promptSessions as any).reopen).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('promptSessions:reopened broadcast', () => {
+    const at = (n: number) => `2026-01-01T00:00:0${n}.000Z`
+    const ev = (id: string, promptSessionId: string, n: number) => ({
+      id, promptSessionId, kind: 'response' as const, causedByEventId: null, at: at(n), text: id,
+    })
+
+    async function setup() {
+      const api = installWindowApiMock()
+      const { usePromptSessions } = await import('../promptSessions')
+      expect(api.promptSessions.onReopened).toHaveBeenCalledTimes(1)
+      const fire = api.promptSessions.onReopened.mock.calls[0][0] as (p: unknown) => void
+      const base = await usePromptSessions.getState().createPromptSession('/proj', 'Ship the feature')
+      return { api, usePromptSessions, fire, base }
+    }
+
+    it('moves a completed session back to active, keeping an event only the store has', async () => {
+      const { api, usePromptSessions, fire, base } = await setup()
+      const id = base.id
+      usePromptSessions.setState({
+        sessions: { [id]: { ...base, status: 'completed', completedAt: at(3) } },
+        events: { [id]: [ev('shared', id, 1), ev('store-only', id, 2)] },
+      })
+      api.promptSessions.mergeActiveIndex.mockClear()
+      const session = { ...base, status: 'active', completedAt: null }
+      fire({ cwd: '/proj', epicId: id, session, events: [ev('shared', id, 1), ev('reopened', id, 4)] })
+
+      expect(usePromptSessions.getState().sessions[id]).toEqual(session)
+      expect(usePromptSessions.getState().events[id].map((e) => e.id)).toEqual(['shared', 'store-only', 'reopened'])
+      expect(api.promptSessions.mergeActiveIndex).not.toHaveBeenCalled()
+    })
+
+    it('adds a session the store does not hold, with its events', async () => {
+      const { usePromptSessions, fire, base } = await setup()
+      const session = { ...base, id: 'unknown-1', status: 'active' }
+      fire({ cwd: '/proj', epicId: 'unknown-1', session, events: [ev('a', 'unknown-1', 1)] })
+
+      expect(usePromptSessions.getState().sessions['unknown-1']).toEqual(session)
+      expect(usePromptSessions.getState().events['unknown-1'].map((e) => e.id)).toEqual(['a'])
+      expect(usePromptSessions.getState().sessions[base.id]).toBe(base)
+    })
+
+    it('keeps the row of an already active session and only adds missing events', async () => {
+      const { usePromptSessions, fire, base } = await setup()
+      const id = base.id
+      const row: PromptSession = { ...base, status: 'active', goalText: 'Renamed here' }
+      const shared = ev('shared', id, 1)
+      usePromptSessions.setState({ sessions: { [id]: row }, events: { [id]: [shared] } })
+      fire({
+        cwd: '/proj', epicId: id, session: { ...base, status: 'active' },
+        events: [{ ...shared, text: 'from disk' }, ev('new', id, 2)],
+      })
+
+      expect(usePromptSessions.getState().sessions[id]).toBe(row)
+      expect(usePromptSessions.getState().events[id].map((e) => e.id)).toEqual(['shared', 'new'])
+      expect(usePromptSessions.getState().events[id][0]).toBe(shared)
     })
   })
 

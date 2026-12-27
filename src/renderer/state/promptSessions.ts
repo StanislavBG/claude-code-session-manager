@@ -448,6 +448,10 @@ interface PromptSessionsState {
    *  already present (e.g. a `prd_created` this tab already appended
    *  optimistically via chat.ts's appendPrdCreatedEvent). */
   mergeAppendedEvent: (cwd: string, promptSessionId: string, event: PromptSessionEvent) => void
+  /** Applies main's promptSessions:reopened broadcast: the row becomes the
+   *  payload's session, also when it was completed or unknown here. A row that
+   *  is already active keeps its in-memory state. Events merge by id either way. */
+  applyReopened: (payload: { cwd: string; epicId: string; session: PromptSession; events: PromptSessionEvent[] }) => void
 }
 
 let seq = 0
@@ -1295,6 +1299,20 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
       toast.info(`${summary} — ${title}`)
     }
   },
+  // Main already wrote active-index.json and the status mirror — no persistActiveIndex here.
+  applyReopened: ({ cwd, epicId, session, events }) => {
+    const current = get().sessions[epicId]
+    if (current && current.cwd !== cwd) return
+    const existing = get().events[epicId] ?? []
+    const existingIds = new Set(existing.map((e) => e.id))
+    const missing = events.filter((e) => !existingIds.has(e.id))
+    const keepRow = current?.status === 'active'
+    if (keepRow && missing.length === 0) return
+    set({
+      sessions: keepRow ? get().sessions : { ...get().sessions, [epicId]: session },
+      events: { ...get().events, [epicId]: capEvents([...existing, ...missing].sort(compareEventsChainAware)) },
+    })
+  },
 }))
 
 // ─── one-time global IPC subscription ──────────────────────────────────────
@@ -1306,6 +1324,10 @@ if (typeof window !== 'undefined' && window.api?.promptSessions) {
   window.api.promptSessions.onEventAppended(({ cwd, promptSessionId, event }) => {
     usePromptSessions.getState().mergeAppendedEvent(cwd, promptSessionId, event)
   })
+  // The remote web app may be paired with a build that lacks this channel.
+  if (typeof window.api.promptSessions.onReopened === 'function') {
+    window.api.promptSessions.onReopened((payload) => usePromptSessions.getState().applyReopened(payload))
+  }
 }
 
 /** Test-only — clears in-memory session/event state between tests that

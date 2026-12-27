@@ -661,7 +661,7 @@ describe('runEpicSettle on a closed session', () => {
   });
 
   test('an old parked row, refutation, expiry and finding stay closed after a passing check', async () => {
-    const { deps } = closedDeps([
+    const { deps, calls } = closedDeps([
       verdict('9-old', 'refuted', 10, 'PRD 9-old: refuted — no test'),
       checkin('8-old', 11, { outcome: 'failed' }),
       checkin('12-x', 40), verdict('12-x', 'verified', 45),
@@ -673,13 +673,15 @@ describe('runEpicSettle on a closed session', () => {
       verdictFiles: [finding('old', 14, 'Critical')],
     });
     expectClean(deps, await run(deps));
+    expect(calls).toEqual(['clean', 'event']);
   });
 
   test('a digest newer than the close moves the floor', async () => {
-    const { deps } = closedDeps([digestEvent(42), checkin('12-x', 43), verdict('12-x', 'verified', 45)], {
+    const { deps, calls } = closedDeps([digestEvent(42), checkin('12-x', 43), verdict('12-x', 'verified', 45)], {
       jobs: [row('10-parked', 'needs_review', { finishedAt: at(41) })],
     });
     expectClean(deps, await run(deps));
+    expect(calls).toEqual(['clean', 'event']);
   });
 
   test('a cancelled-only change is recorded without reopening', async () => {
@@ -723,6 +725,7 @@ describe('runEpicSettle on a closed session', () => {
     const { digestKey } = first.deps.appendResponseEvent.mock.calls[0][3];
     const { deps } = closedDeps([...refuted(10), digestEvent(20, digestKey), ...refuted(40)]);
     expectReopened(deps, await run(deps), 'check 12-x failed: no test');
+    expect(deps.appendResponseEvent.mock.calls[0][3].digestKey).toBe(digestKey);
   });
 
   test('uncovered work gets one sweep validator without reopening', async () => {

@@ -398,6 +398,54 @@ test('clearSessionNotes withdraws only the open notes of that session', async ()
   expect(readFile().items.find((i) => i.id === mine.id).status).toBe('withdrawn');
 });
 
+test("the session's note and the app's note stay open together, each replaced only by its own kind", async () => {
+  const question = await store.postSessionNote(note());
+  expect(question.from).toBe('session');
+  // the same text from the app is still its own note
+  const same = await store.postSessionNote(note({ from: 'app' }));
+  expect(same.from).toBe('app');
+  expect(await openItems()).toEqual([question, same]);
+  const app = await store.postSessionNote(note({ from: 'app', step: 'Not delivered' }));
+  expect(await openItems()).toEqual([question, app]);
+  const next = await store.postSessionNote(note({ step: 'Next question' }));
+  expect(await openItems()).toEqual([app, next]);
+});
+
+test.each([['session'], ['app']])('Done on the %s note leaves the other one open', async (from) => {
+  const notes = [await store.postSessionNote(note()), await store.postSessionNote(note({ from: 'app' }))];
+  const done = notes.find((n) => n.from === from);
+  await store.answerNeedsYou({ app: done.app, id: done.id, answer: store.DONE_ANSWER });
+  expect(await openItems()).toEqual(notes.filter((n) => n !== done));
+});
+
+test("clearSessionNotes withdraws one kind with 'from', both without it", async () => {
+  await store.postSessionNote(note());
+  const app = await store.postSessionNote(note({ from: 'app' }));
+  expect(await store.clearSessionNotes({ sessionId: SESSION, from: 'session' })).toBe(1);
+  expect(await openItems()).toEqual([app]);
+  await store.postSessionNote(note());
+  expect(await store.clearSessionNotes({ sessionId: SESSION })).toBe(2);
+  expect(await openItems()).toEqual([]);
+});
+
+test("a stored note without 'from' loads and counts as the session's", async () => {
+  await store.postSessionNote(note());
+  const file = readFile();
+  delete file.items[0].from;
+  fs.writeFileSync(paths.needsYouPath(), JSON.stringify(file));
+  const app = await store.postSessionNote(note({ from: 'app' }));
+  expect(await openItems()).toEqual([file.items[0], app]);
+  const next = await store.postSessionNote(note({ step: 'New' }));
+  expect(await openItems()).toEqual([app, next]);
+});
+
+test("an unknown 'from' is refused, and an outside post cannot set it", async () => {
+  await expect(store.postSessionNote(note({ from: 'owner' }))).rejects.toThrow();
+  await expect(store.clearSessionNotes({ sessionId: SESSION, from: 'owner' })).rejects.toThrow();
+  const { item } = await store.postNeedsYou(base({ from: 'app' }));
+  expect(item).not.toHaveProperty('from');
+});
+
 test('clearSessionNotes writes nothing when none matches', async () => {
   expect(await store.clearSessionNotes({ sessionId: SESSION })).toBe(0);
   expect(filesUnderTmp()).toEqual([]);

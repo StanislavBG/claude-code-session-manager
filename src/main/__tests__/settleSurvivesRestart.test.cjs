@@ -485,6 +485,27 @@ test('a digest refused 5 times on an open session leaves one note with its first
   expect(notes[0].why.length).toBeLessThanOrEqual(1000);
 });
 
+test("a digest refused 5 times leaves the session's own open question on the list", async () => {
+  openSession({ events: [verdictEvent('refuted')] });
+  const question = await needsYouStore.postSessionNote({ cwd, epicId: EPIC, sessionId: SID, step: 'Which plan do you want?' });
+  await failFiveTimes({ send: vi.fn(async () => REFUSED) });
+  expect(await openNotes()).toEqual([
+    question,
+    expect.objectContaining({ from: 'app', title: expect.stringContaining('could not be delivered') }),
+  ]);
+});
+
+test("a failed reopen leaves the session's own open question on the list", async () => {
+  closeSession({ transcript: false, events: [verdictEvent('refuted')] });
+  const question = await needsYouStore.postSessionNote({ cwd, epicId: EPIC, sessionId: SID, step: 'Which plan do you want?' });
+  pendingSettles.add({ cwd, epicId: EPIC });
+  await rearm({ send: vi.fn() });
+  expect(await openNotes()).toEqual([
+    question,
+    expect.objectContaining({ from: 'app', why: expect.stringContaining('could not be reopened') }),
+  ]);
+});
+
 test('a session whose file stays unreadable still gets a note for its stored message', async () => {
   const { rows, send, prompt } = await refusedExpiredDigest();
   for (const f of [activeIndexPath(cwd), epicMirrorPath(cwd, EPIC)]) fs.writeFileSync(f, '{ torn');

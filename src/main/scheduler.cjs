@@ -5808,9 +5808,9 @@ function clipLine(text, max) {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
-/** Post a session's Needs you note and tell the window. Rejects when it cannot be posted. */
+/** Post the app's Needs you note on a session (its own note stays) and tell the window. Rejects when it cannot be posted. */
 async function postSettleNote(note) {
-  await needsYouStore.postSessionNote(note);
+  await needsYouStore.postSessionNote({ ...note, from: 'app' });
   if (mainWindow) sendIfAlive(mainWindow, 'needsYou:changed', {});
 }
 
@@ -7119,7 +7119,7 @@ let reviewNoticeFlushPending = null;
  * notice can be sent again. Returns true when it is open. A reopen that fails
  * leaves a Needs you note instead. A session with no archive, or a group with
  * only cancelled rows, is left alone. `unreopened` is the pass's Map of what
- * each session's note already says: a session keeps one open note, so the note
+ * each session's note already says: a session keeps one open app note, so the note
  * for a second cause must repeat the first. Rejects only when the note cannot
  * be posted.
  */

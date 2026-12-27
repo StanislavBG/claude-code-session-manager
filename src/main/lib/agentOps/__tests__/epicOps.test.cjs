@@ -140,10 +140,28 @@ describe('epic.needs_you', () => {
     const s = setup();
     const r = await s.set('epic.needs_you', { clear: true });
     expect(r.body.result).toEqual({ cleared: 1 });
-    expect(s.calls).toEqual([['clearSessionNotes', { sessionId: 'own' }], ['changed']]);
+    expect(s.calls).toEqual([['clearSessionNotes', { sessionId: 'own', from: 'session' }], ['changed']]);
     const none = setup({ epicImpl: { clearSessionNotes: async () => 0 } });
     expect((await none.set('epic.needs_you', { clear: true })).body.result).toEqual({ cleared: 0 });
     expect(none.calls).toEqual([]);
+  });
+  test("a new step and a clear leave the app's note about the session open", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'epic-needs-you-'));
+    vi.stubEnv('SM_SCHEDULER_HOME', home);
+    try {
+      const store = require('../../feedback-remote/needsYouStore.cjs');
+      const s = setup({ epicImpl: { postSessionNote: store.postSessionNote, clearSessionNotes: store.clearSessionNotes } });
+      const titles = async () => (await store.listNeedsYou({ status: 'open' })).map((i) => i.title);
+      await store.postSessionNote({ cwd: '/p', epicId: 'own', sessionId: 'own', step: 'From the app', from: 'app' });
+      await s.set('epic.needs_you', { step: 'one' });
+      await s.set('epic.needs_you', { step: 'two' });
+      expect(await titles()).toEqual(['From the app', 'two']);
+      expect((await s.set('epic.needs_you', { clear: true })).body.result).toEqual({ cleared: 1 });
+      expect(await titles()).toEqual(['From the app']);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
   test('works when no refresh callback is wired', async () => {
     const s = setup({ onNeedsYouChanged: undefined });

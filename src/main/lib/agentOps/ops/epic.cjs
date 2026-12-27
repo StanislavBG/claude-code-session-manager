@@ -168,7 +168,7 @@ const ops = [
     name: 'epic.needs_you',
     kind: 'set',
     humanQuote: false,
-    summary: "For a turn nobody watches: put one step only the owner can do on Home's Needs you list ({ step, why? }), or take it back ({ clear: true }). One note per session: a new one replaces it, and the owner's next chat message in this session or Done on Home clears it.",
+    summary: "For a turn nobody watches: put one step only the owner can do on Home's Needs you list ({ step, why? }), or take it back ({ clear: true }). One note per session: a new one replaces it (the app's own notes about the session stay), and the owner's next chat message in this session or Done on Home clears it.",
     args: needsYouArgs,
     run: async (/** @type {any} */ args, /** @type {any} */ ctx) => {
       const I = impl(ctx);
@@ -176,7 +176,7 @@ const ops = [
       const sessionId = ctx.originClaudeSessionId;
       const changed = () => { if (typeof ctx.deps?.onNeedsYouChanged === 'function') ctx.deps.onNeedsYouChanged(); };
       if (args.clear) {
-        const cleared = await I.clearSessionNotes({ sessionId });
+        const cleared = await I.clearSessionNotes({ sessionId, from: 'session' });
         if (cleared > 0) changed();
         return { cleared };
       }

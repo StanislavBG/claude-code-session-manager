@@ -16,7 +16,8 @@
  * item + one job.confirmation_requested Epic event, deduped by tool + digest.
  *
  * Session notes (app 'session.<project>') name a step only the owner can do:
- * at most one open note per session, and never an Epic event.
+ * at most one open note per session from the session itself and one from the app
+ * (`from`), and never an Epic event.
  */
 
 const fsp = require('node:fs/promises');
@@ -83,6 +84,10 @@ const NeedsYouPostSchema = z.object({
 
 const KeySchema = z.object({ app: AppSchema, id: refSchema('id', true) });
 
+/** Who wrote a session note: the session's own agent, or the app about that session. */
+const NoteFromSchema = z.enum(['session', 'app']);
+/** @typedef {z.infer<typeof NoteFromSchema>} NoteFrom */
+
 const StoredItemSchema = z.object({
   app: AppSchema,
   id: z.string().min(1),
@@ -98,6 +103,8 @@ const StoredItemSchema = z.object({
   answeredAt: z.string().nullable(),
   epicId: EpicIdSchema.optional(),
   cwd: CwdSchema.optional(),
+  // Session notes only, set by postSessionNote; a note without it counts as 'session'.
+  from: NoteFromSchema.optional(),
 });
 
 /** @typedef {z.infer<typeof StoredItemSchema>} NeedsYouItem */
@@ -454,10 +461,11 @@ function sessionApp(cwd) {
   return `${SESSION_APP_PREFIX}${project}`.slice(0, MAX_APP_LENGTH);
 }
 
-/** The open notes of one session, whatever project each was posted for. */
-function openSessionNotes(items, sessionId) {
+/** The open notes of one session, whatever project each was posted for; `from` keeps one kind. */
+function openSessionNotes(items, sessionId, from) {
   return items.filter((it) => it.status === 'open'
-    && it.app.startsWith(SESSION_APP_PREFIX) && it.id.startsWith(`${sessionId}:`));
+    && it.app.startsWith(SESSION_APP_PREFIX) && it.id.startsWith(`${sessionId}:`)
+    && (from === undefined || (it.from ?? 'session') === from));
 }
 
 function withdrawAll(notes, now) {
@@ -468,22 +476,24 @@ function withdrawAll(notes, now) {
 }
 
 /**
- * Keep one open note per session: a step only the owner can do. Another text
- * replaces the open note in one write; the same step and why writes nothing.
+ * Keep one open note per session and `from`: a step only the owner can do. Another
+ * text replaces the open note with the same `from` in one write, never the other
+ * one; the same step and why writes nothing.
  * A refused post throws before the write, so the old note stays open. The id
  * carries the time because a closed item keeps its id for RETENTION_MS.
- * @param {{ cwd: string, epicId: string, sessionId: string, step: string, why?: string }} args
+ * @param {{ cwd: string, epicId: string, sessionId: string, step: string, why?: string, from?: NoteFrom }} args
  * @returns {Promise<NeedsYouItem>}
  */
-async function postSessionNote({ cwd, epicId, sessionId, step, why }) {
+async function postSessionNote({ cwd, epicId, sessionId, step, why, from = 'session' }) {
   const sid = SessionIdSchema.parse(sessionId);
+  const author = NoteFromSchema.parse(from);
   const data = NeedsYouPostSchema.parse({
     app: sessionApp(CwdSchema.parse(cwd)), id: `${sid}:${Date.now()}`, title: step, why, epicId, cwd,
   });
   const filePath = needsYouPath();
   return serialize(async () => {
     const items = await loadForWrite(filePath);
-    const current = openSessionNotes(items, sid);
+    const current = openSessionNotes(items, sid, author);
     const same = current.find((it) => it.title === data.title && it.why === (data.why ?? ''));
     if (same) return same;
     const nowMs = Date.now();
@@ -492,7 +502,7 @@ async function postSessionNote({ cwd, epicId, sessionId, step, why }) {
     assertRoomFor(items, data.app);
     let stamp = nowMs;
     while (items.some((it) => it.id === `${sid}:${stamp}`)) stamp++;
-    const item = newOpenItem({ ...data, id: `${sid}:${stamp}` }, now);
+    const item = { ...newOpenItem({ ...data, id: `${sid}:${stamp}` }, now), from: author };
     items.push(item);
     await writeStore(filePath, items);
     return item;
@@ -500,18 +510,19 @@ async function postSessionNote({ cwd, epicId, sessionId, step, why }) {
 }
 
 /**
- * Withdraw every open note of one session. Runs on every owner message, so it
+ * Withdraw the open notes of one session: both kinds, or only those of `from`. Runs on every owner message, so it
  * reads with readStore (which never sets a corrupt file aside) and writes only
  * when a note matched.
- * @param {{ sessionId: string }} args
+ * @param {{ sessionId: string, from?: NoteFrom }} args
  * @returns {Promise<number>} how many were withdrawn
  */
-async function clearSessionNotes({ sessionId }) {
+async function clearSessionNotes({ sessionId, from }) {
   const sid = SessionIdSchema.parse(sessionId);
+  const author = NoteFromSchema.optional().parse(from);
   const filePath = needsYouPath();
   return serialize(async () => {
     const { items } = await readStore(filePath);
-    const notes = openSessionNotes(items, sid);
+    const notes = openSessionNotes(items, sid, author);
     if (notes.length === 0) return 0;
     withdrawAll(notes, new Date().toISOString());
     await writeStore(filePath, items);

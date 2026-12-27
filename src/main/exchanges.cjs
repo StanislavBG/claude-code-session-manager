@@ -12,6 +12,8 @@
  * store (~/.claude/knowledge-log/exchanges/<encodeCwd(cwd)>.jsonl) — migrating
  * them would require the same unsafe cwd-decoding this store is meant to
  * avoid, so they are simply left behind; only new exchanges land here.
+ * removeSessionExchanges does cover that old store: removing a chat's rows
+ * takes them out of both files.
  *
  * Record shape (contract for PRDs 324 + 325):
  *   { ts, sessionId, cwd, prompt, result, summary, degraded?, promptId? }
@@ -27,14 +29,43 @@
  */
 
 const fsp = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const { opsPath, assertOpsWrite } = require('./lib/opsOwnership.cjs');
 const { summarize } = require('./lib/summarize.cjs');
+const { writeTextAtomic } = require('./lib/util/atomicFs.cjs');
+const { encodeCwd } = require('./lib/util/encodeCwd.cjs');
 
 const EXCHANGES_WRITER = 'epics';
 
 function exchangesFilePath(cwd) {
   return opsPath(cwd, 'prompt-sessions', 'exchanges.jsonl');
+}
+
+/** The old global store: never written to, except to remove a chat's rows. */
+function oldStoreFilePath(cwd) {
+  return path.join(os.homedir(), '.claude', 'knowledge-log', 'exchanges', `${encodeCwd(cwd)}.jsonl`);
+}
+
+/** filePath -> the last queued step. An append during a rewrite would be lost at the rename. */
+const queues = new Map();
+
+/**
+ * Run `fn` once every earlier step on the same file has settled. A failed step
+ * rejects for its own caller only.
+ *
+ * @template T
+ * @param {string} filePath
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+function inFileQueue(filePath, fn) {
+  const run = (queues.get(filePath) ?? Promise.resolve()).then(fn);
+  const settled = run.then(() => {}, () => {}).then(() => {
+    if (queues.get(filePath) === settled) queues.delete(filePath);
+  });
+  queues.set(filePath, settled);
+  return run;
 }
 
 /**
@@ -69,8 +100,83 @@ async function recordExchange({ sessionId, cwd, prompt, result, promptId }) {
 
   const line = JSON.stringify(record) + '\n';
 
-  await fsp.mkdir(path.dirname(filePath), { recursive: true });
-  await fsp.appendFile(filePath, line, { encoding: 'utf8' });
+  await inFileQueue(filePath, async () => {
+    await fsp.mkdir(path.dirname(filePath), { recursive: true });
+    await fsp.appendFile(filePath, line, { encoding: 'utf8' });
+  });
+}
+
+/** True when an NDJSON line is a row of this chat. Not valid JSON → false. */
+function isRowOf(line, sessionId) {
+  try {
+    return JSON.parse(line.toString('utf8'))?.sessionId === sessionId;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Rewrite one log without a chat's rows. Works on bytes, so the kept lines are
+ * never re-encoded. Only a missing file counts as empty; any other error rejects.
+ *
+ * @param {string} filePath
+ * @param {string} sessionId
+ * @param {boolean} dryRun
+ * @returns {Promise<number>} rows removed
+ */
+async function removeRowsFromFile(filePath, sessionId, dryRun) {
+  let raw;
+  try {
+    raw = await fsp.readFile(filePath);
+  } catch (e) {
+    if (e?.code === 'ENOENT') return 0;
+    throw e;
+  }
+
+  const kept = [];
+  let removed = 0;
+  for (let start = 0; start < raw.length;) {
+    const nl = raw.indexOf(0x0a, start);
+    const end = nl === -1 ? raw.length : nl + 1;
+    const line = raw.subarray(start, end);
+    if (isRowOf(line, sessionId)) removed += 1;
+    else kept.push(line);
+    start = end;
+  }
+
+  if (removed > 0 && !dryRun) {
+    const { mode } = await fsp.stat(filePath);
+    await writeTextAtomic(filePath, Buffer.concat(kept), { mode: mode & 0o777 });
+  }
+  return removed;
+}
+
+/**
+ * Remove every row of one chat from the project's log and from the old global
+ * store. Rejects on any error but a missing file, so a caller never reports a
+ * removal that did not happen. The two files are rewritten one after the other:
+ * after a rejection the first may already be done, and a second call finishes.
+ *
+ * @param {{ cwd: string, sessionId: string, dryRun?: boolean }} opts
+ * @returns {Promise<{ removed: number, files: string[] }>} rows removed and the
+ *   paths that changed (with `dryRun`: that would change)
+ */
+async function removeSessionExchanges({ cwd, sessionId, dryRun = false }) {
+  if (typeof sessionId !== 'string' || !sessionId.trim()) {
+    throw new Error('removeSessionExchanges: sessionId is required');
+  }
+  const logPath = exchangesFilePath(cwd);
+  assertOpsWrite(logPath, EXCHANGES_WRITER);
+
+  let removed = 0;
+  const files = [];
+  for (const filePath of [logPath, oldStoreFilePath(cwd)]) {
+    const count = await inFileQueue(filePath, () => removeRowsFromFile(filePath, sessionId, dryRun));
+    if (count === 0) continue;
+    removed += count;
+    files.push(filePath);
+  }
+  return { removed, files };
 }
 
 // Match kg.cjs MAX_TAIL_BYTES — prevents a huge log from blocking the main thread.
@@ -241,6 +347,7 @@ function _resetAwaitingInputCache() {
 
 module.exports = {
   recordExchange,
+  removeSessionExchanges,
   listExchanges,
   formatAskedResult,
   resultAwaitsInput,

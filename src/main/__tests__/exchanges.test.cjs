@@ -334,3 +334,172 @@ describe('awaitingInputSessions', () => {
     });
   });
 });
+
+describe('removeSessionExchanges', () => {
+  const realReadFile = fsp.readFile;
+  const realRename = fsp.rename;
+  const realHome = process.env.HOME;
+  let home;
+  let cwd;
+  let log;
+  let mod;
+
+  const row = (sessionId, result = 'r') =>
+    JSON.stringify({ ts: '2026-01-01T00:00:00.000Z', sessionId, cwd: '/x', prompt: 'p', result, summary: 's' });
+  const oldStorePath = () => path.join(
+    home, '.claude', 'knowledge-log', 'exchanges', `${cwd.replace(/[^a-zA-Z0-9]/g, '-')}.jsonl`,
+  );
+  function write(file, content) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
+
+  beforeEach(() => {
+    stubSummarize(async () => ({ summary: 'ok', model: 'm' }));
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'exchanges-home-'));
+    process.env.HOME = home;
+    cwd = mkTmpProject();
+    log = exchangesLogPath(cwd);
+    mod = require('../exchanges.cjs');
+  });
+  afterEach(() => {
+    fsp.readFile = realReadFile;
+    fsp.rename = realRename;
+    if (realHome === undefined) delete process.env.HOME;
+    else process.env.HOME = realHome;
+  });
+
+  test('removes only the rows of that chat; everything else stays byte for byte', async () => {
+    // Invalid JSON, odd spacing, a blank line, CRLF, invalid UTF-8, a mention
+    // of the id outside sessionId, JSON that is no object, a torn last line.
+    const keepA = Buffer.from(`${row('other', 'talks about gone')}\n{not json "sessionId":"gone"\n\n`);
+    const keepB = Buffer.concat([
+      Buffer.from('{ "sessionId" : "other",  "x": "é" }\r\nnull\n"gone"\n'),
+      Buffer.from([0x7b, 0xff, 0xfe, 0x0a]),
+      Buffer.from('{"sessionId":"gone","torn'),
+    ]);
+    write(log, Buffer.concat([
+      Buffer.from(`${row('gone')}\n`), keepA, Buffer.from(`${row('gone', 'é')}\n`), keepB,
+    ]));
+    fs.chmodSync(log, 0o600);
+
+    const res = await mod.removeSessionExchanges({ cwd, sessionId: 'gone' });
+
+    assert.deepEqual(res, { removed: 2, files: [log] });
+    assert.ok(fs.readFileSync(log).equals(Buffer.concat([keepA, keepB])));
+    assert.equal(fs.statSync(log).mode & 0o777, 0o600, 'permissions are kept');
+    assert.deepEqual(fs.readdirSync(path.dirname(log)), ['exchanges.jsonl'], 'no tmp file left');
+  });
+
+  test('removes a matching last row that has no newline', async () => {
+    write(log, `${row('other')}\n${row('gone')}`);
+    assert.equal((await mod.removeSessionExchanges({ cwd, sessionId: 'gone' })).removed, 1);
+    assert.equal(fs.readFileSync(log, 'utf8'), `${row('other')}\n`);
+  });
+
+  test('no matching row writes nothing', async () => {
+    write(log, `${row('other')}\n`);
+    const { ino } = fs.statSync(log);
+    assert.deepEqual(await mod.removeSessionExchanges({ cwd, sessionId: 'gone' }), { removed: 0, files: [] });
+    assert.equal(fs.statSync(log).ino, ino);
+  });
+
+  test('missing files are nothing to remove and are not created', async () => {
+    assert.deepEqual(await mod.removeSessionExchanges({ cwd, sessionId: 'gone' }), { removed: 0, files: [] });
+    assert.equal(fs.existsSync(path.dirname(log)), false);
+    assert.equal(fs.existsSync(oldStorePath()), false);
+  });
+
+  test('also removes the rows in the old store; dryRun answers the same and writes nothing', async () => {
+    const content = `${row('gone')}\n${row('other')}\n`;
+    write(log, content);
+    write(oldStorePath(), `${row('gone')}\n${content}`);
+    const inos = [log, oldStorePath()].map((f) => fs.statSync(f).ino);
+
+    const dry = await mod.removeSessionExchanges({ cwd, sessionId: 'gone', dryRun: true });
+    assert.equal(dry.removed, 3);
+    assert.deepEqual([...dry.files].sort(), [log, oldStorePath()].sort());
+    assert.equal(fs.readFileSync(log, 'utf8'), content);
+    assert.deepEqual([log, oldStorePath()].map((f) => fs.statSync(f).ino), inos);
+
+    assert.deepEqual(await mod.removeSessionExchanges({ cwd, sessionId: 'gone' }), dry);
+    assert.equal(fs.readFileSync(log, 'utf8'), `${row('other')}\n`);
+    assert.equal(fs.readFileSync(oldStorePath(), 'utf8'), `${row('other')}\n`);
+  });
+
+  test('a read error other than ENOENT rejects, for either file', async () => {
+    const content = `${row('gone')}\n`;
+    write(log, content);
+    write(oldStorePath(), content);
+    for (const bad of [log, oldStorePath()]) {
+      fsp.readFile = async (p, ...rest) => {
+        if (p === bad) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        return realReadFile(p, ...rest);
+      };
+      await assert.rejects(mod.removeSessionExchanges({ cwd, sessionId: 'gone', dryRun: true }), /denied/);
+      await assert.rejects(mod.removeSessionExchanges({ cwd, sessionId: 'gone' }), /denied/);
+      assert.equal(fs.readFileSync(bad, 'utf8'), content);
+      write(oldStorePath(), content);
+    }
+  });
+
+  test('a write error rejects, leaves the file unchanged and does not block the queue', async () => {
+    const content = `${row('gone')}\n`;
+    write(log, content);
+    fsp.rename = async () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
+    await assert.rejects(mod.removeSessionExchanges({ cwd, sessionId: 'gone' }), /disk full/);
+    assert.equal(fs.readFileSync(log, 'utf8'), content);
+    fsp.rename = realRename;
+    await mod.recordExchange({ sessionId: 'later', cwd, prompt: 'p', result: 'r' });
+    assert.equal((await mod.removeSessionExchanges({ cwd, sessionId: 'gone' })).removed, 1);
+    assert.equal(JSON.parse(fs.readFileSync(log, 'utf8')).sessionId, 'later');
+  });
+
+  test('a missing or empty sessionId is refused', async () => {
+    const content = `{"ts":"t"}\n{"sessionId":""}\n{"sessionId":null}\n`;
+    write(log, content);
+    for (const sessionId of [undefined, null, '', '  ', 42]) {
+      await assert.rejects(mod.removeSessionExchanges({ cwd, sessionId }), /sessionId/);
+    }
+    assert.equal(fs.readFileSync(log, 'utf8'), content);
+  });
+
+  test('a row recorded between the read and the rename is kept', async () => {
+    write(log, `${row('gone')}\n${row('other')}\n`);
+    let recording;
+    fsp.readFile = async (p, ...rest) => {
+      const data = await realReadFile(p, ...rest);
+      if (p === log && !recording) {
+        recording = mod.recordExchange({ sessionId: 'new', cwd, prompt: 'p', result: 'r' });
+        // Give an unqueued append ample time to land before the rename.
+        await Promise.race([recording, new Promise((r) => { setTimeout(r, 200); })]);
+      }
+      return data;
+    };
+    const res = await mod.removeSessionExchanges({ cwd, sessionId: 'gone' });
+    assert.ok(recording, 'the append was forced into the removal');
+    await recording;
+    assert.equal(res.removed, 1);
+    const ids = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l).sessionId);
+    assert.deepEqual(ids, ['other', 'new']);
+  });
+
+  test('the rewrite asserts the single-writer law', async () => {
+    const ops = require('../lib/opsOwnership.cjs');
+    const realAssert = ops.assertOpsWrite;
+    const content = `${row('gone')}\n`;
+    write(log, content);
+    const calls = [];
+    ops.assertOpsWrite = (...args) => { calls.push(args); throw new Error('not the owner'); };
+    try {
+      delete require.cache[require.resolve('../exchanges.cjs')];
+      const fresh = require('../exchanges.cjs');
+      await assert.rejects(fresh.removeSessionExchanges({ cwd, sessionId: 'gone' }), /not the owner/);
+    } finally {
+      ops.assertOpsWrite = realAssert;
+      delete require.cache[require.resolve('../exchanges.cjs')];
+    }
+    assert.deepEqual(calls, [[log, 'epics']]);
+    assert.equal(fs.readFileSync(log, 'utf8'), content);
+  });
+});

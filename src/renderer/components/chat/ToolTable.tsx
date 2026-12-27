@@ -10,9 +10,12 @@ export interface ToolTableRow {
   ref?: TranscriptEventRef
 }
 
+/** Limits page size only (a result can be one huge line); the visible cut is the cell's CSS `truncate`. */
+const RESULT_GLANCE_MAX_CHARS = 500
+
 function resultGlance(s: string): string {
   const line = s.split('\n').find((l) => l.trim()) ?? ''
-  return line.length > 80 ? line.slice(0, 80) : line
+  return line.slice(0, RESULT_GLANCE_MAX_CHARS)
 }
 
 /** Maps chat tool traces to ToolTable rows; `arg` is the full call argument, never the label. */
@@ -29,7 +32,7 @@ export function toolRowsFromTraces(traces: ToolUseTrace[]): ToolTableRow[] {
 }
 
 const ROW_CLASS =
-  'grid w-full grid-cols-[minmax(0,130px)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-[7px] text-left text-[13px]'
+  'grid w-full grid-cols-[minmax(0,min(130px,24cqw))_minmax(0,1fr)_auto] items-center gap-3 px-3 py-[7px] text-left text-[13px]'
 
 /** Opened 'Used N tools' table: one row per call, optional output sub-row. Presentational. */
 export function ToolTable({
@@ -46,7 +49,7 @@ export function ToolTable({
       {rows.map((row) => {
         const cells = (
           <>
-            <span className="truncate font-semibold">{row.name}</span>
+            <span className="truncate font-semibold" title={row.name}>{row.name}</span>
             <span
               data-testid="chat-tool-row-arg"
               className="min-w-0 truncate whitespace-nowrap font-mono text-[12px]"

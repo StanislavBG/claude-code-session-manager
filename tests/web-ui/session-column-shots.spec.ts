@@ -129,8 +129,15 @@ async function expectMenuOnTop(page: Page, where: string) {
   await expect(menu).toHaveCount(0)
 }
 
-/** The reply's tool table is as wide as its text, and a long result leaves room for the call. */
-async function expectToolTable(page: Page, where: string) {
+/** The full tool results of session-column-entry.tsx, in row order. */
+const SAMPLE_RESULTS = [
+  'export function rows(season) { return season.baskets.map((basket) => weigh(basket, season.scale)) }',
+  'src/report/page.ts:42: const weights = await loadWeights(season.id, { fresh: true, units: "kg" })',
+  '12 passed',
+]
+
+/** The reply's tool table is as wide as its text, a long result leaves room for the call, and only CSS cuts a result. */
+async function expectToolTable(page: Page, width: number, where: string) {
   const turn = page.getByTestId('chat-turn-assistant').filter({ hasText: 'Weights are read twice' })
   await turn.getByRole('button', { name: /Used 3 tools/ }).click()
   await expect(turn.getByTestId('chat-tool-table')).toBeVisible()
@@ -140,11 +147,27 @@ async function expectToolTable(page: Page, where: string) {
       text: w(t.querySelector('.prose-chat')!),
       table: w(t.querySelector('[data-testid="chat-tool-table"]')!),
       results: Array.from(t.querySelectorAll('[data-testid="chat-tool-row-result"]')).map(w),
+      args: Array.from(t.querySelectorAll('[data-testid="chat-tool-row-arg"]')).map(w),
+      resultCells: Array.from(t.querySelectorAll('[data-testid="chat-tool-row-result"]')).map((el) => ({
+        text: el.textContent, scroll: el.scrollWidth, client: el.clientWidth,
+      })),
     }
   })
   expect(m.table, `${where}: tool table vs text body ${m.text}`).toBeGreaterThanOrEqual(0.9 * m.text)
   expect(m.results).toHaveLength(3)
   for (const r of m.results) expect(r, `${where}: tool result vs table ${m.table}`).toBeLessThanOrEqual(0.4 * m.table + 1)
+  expect(m.args).toHaveLength(3)
+  for (const a of m.args) expect(a, `${where}: tool call vs table ${m.table}`).toBeGreaterThanOrEqual(0.2 * m.table - 1)
+  expect(m.resultCells.map((c) => c.text), `${where}: full result text`).toEqual(SAMPLE_RESULTS)
+  if (width >= 2560) {
+    for (const c of m.resultCells) expect(c.scroll, `${where}: result not truncated: ${c.text}`).toBeLessThanOrEqual(c.client + 1)
+  }
+}
+
+/** Every line of the sample title shows without scrolling. */
+async function expectWholeTitle(page: Page, where: string) {
+  const t = await page.getByTestId('epic-detail-title').evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }))
+  expect(t.scroll, `${where}: title has no hidden lines`).toBeLessThanOrEqual(t.client + 1)
 }
 
 async function shoot(page: Page, scheme: 'light' | 'dark', name: string) {
@@ -179,7 +202,8 @@ test('active session: feed, composer, PRDs and Runs share one column', async () 
   for (const { width, scheme } of RUNS) {
     const where = `active ${width} ${scheme}`
     const { ctx, page } = await open(width, scheme, 'active', errors)
-    await expectToolTable(page, where)
+    await expectWholeTitle(page, where)
+    await expectToolTable(page, width, where)
     const cols = [await edges(page, 'epic-feed-wrap'), await edges(page, 'epic-composer-column')]
     await expectInsideBar(page, 'epic-composer', where)
     await expectMenuOnTop(page, where)

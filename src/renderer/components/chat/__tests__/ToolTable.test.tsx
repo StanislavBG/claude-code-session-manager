@@ -37,7 +37,9 @@ describe('ToolTable', () => {
     expect(els[0].textContent).toContain('Read')
     expect(els[0].textContent).toContain('chat.ts')
     expect(els[0].textContent).toContain('120 lines')
-    expect(els[0].className).toContain('grid-cols-[minmax(0,130px)_minmax(0,1fr)_auto]')
+    expect(els[0].className).toContain('grid-cols-[minmax(0,min(130px,24cqw))_minmax(0,1fr)_auto]')
+    expect(els[0].firstElementChild!.textContent).toBe('Read')
+    expect(els[0].firstElementChild!.getAttribute('title')).toBe('Read')
   })
 
   it('caps the result at a share of the table width, and keeps an empty cell when there is no result', () => {
@@ -52,7 +54,7 @@ describe('ToolTable', () => {
 
   it('truncates a long arg and keeps the full text in title', () => {
     render({ rows, showOutputs: false })
-    const arg = host.querySelectorAll('[data-testid="chat-tool-row"]')[1].querySelector(`[title]`)!
+    const arg = host.querySelectorAll('[data-testid="chat-tool-row-arg"]')[1]
     expect(arg.getAttribute('title')).toBe(LONG)
     expect(arg.className).toContain('truncate')
     expect(arg.className).toContain('font-mono')
@@ -105,8 +107,14 @@ describe('toolRowsFromTraces', () => {
     const rows = toolRowsFromTraces([
       { id: 't1', kind: 'tool', label: 'Bash', result: '\n' + long + '\nsecond', ref },
     ])
-    expect(rows[0].result).toBe('y'.repeat(80))
+    expect(rows[0].result).toBe(long)
     expect(rows[0].output).toBe('\n' + long + '\nsecond')
     expect(rows[0].ref).toEqual(ref)
+  })
+  it('bounds a huge first line to 500 characters and keeps the full output', () => {
+    const huge = 'z'.repeat(5_000)
+    const [row] = toolRowsFromTraces([{ id: 't1', kind: 'tool', label: 'Bash', result: huge }])
+    expect(row.result).toBe('z'.repeat(500))
+    expect(row.output).toBe(huge)
   })
 })

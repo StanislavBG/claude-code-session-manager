@@ -369,7 +369,7 @@ describe('EpicDetail (PRD 827)', () => {
     const el = mount(createElement(EpicDetail, { promptSession: session }))
 
     const h1 = el.querySelector('[data-testid="epic-detail-title"]') as HTMLElement
-    expect(h1.className).toContain('max-h-')
+    expect(h1.className.split(' ')).toContain('max-h-[max(2.6em,15vh)]')
     expect(h1.className).toContain('overflow-y-auto')
     expect(h1.className).toContain('font-serif')
     expect(h1.getAttribute('title')).toBe(title)

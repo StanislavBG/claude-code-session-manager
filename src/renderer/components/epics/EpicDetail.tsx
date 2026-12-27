@@ -189,7 +189,7 @@ function EpicTitle({ epicId, title, goal }: { epicId: string; title: string; goa
     return (
       <div className="group flex min-w-0 flex-1 items-start gap-1.5">
         <h1
-          className="m-0 min-w-0 flex-1 max-h-[2.6em] overflow-y-auto overscroll-contain font-serif text-2xl font-semibold leading-tight text-fg"
+          className="m-0 min-w-0 flex-1 max-h-[max(2.6em,15vh)] overflow-y-auto overscroll-contain font-serif text-2xl font-semibold leading-tight text-fg"
           title={title}
           data-testid="epic-detail-title"
         >

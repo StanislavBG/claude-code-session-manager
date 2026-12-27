@@ -560,7 +560,7 @@ describe('runEpicSettle with untried preflight rows', () => {
 
   test('a throwing check: preflight-error, logged, never an exception', async () => {
     const { deps } = mk(() => 'held', { checkPreflight: vi.fn(async () => { throw new Error('boom'); }) });
-    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, deps)).toEqual({ action: 'none', reason: 'preflight-error' });
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, deps)).toEqual({ action: 'none', reason: 'preflight-error', error: 'boom' });
     expect(deps.log.error).toHaveBeenCalled();
     expect(deps.sendPrompt).not.toHaveBeenCalled();
   });
@@ -788,7 +788,9 @@ describe('runEpicSettle on a closed session', () => {
     ['a throw', async () => { throw new Error('no transcript'); }],
   ])('a reopen that fails (%s) is reported and recorded without a mark, then tried again', async (_name, reopen) => {
     const { deps } = closedDeps([checkin('12-x', 40), verdict('12-x', 'refuted', 45, 'x — no test')], { reopenSession: vi.fn(reopen) });
-    expect(await run(deps)).toEqual({ action: 'reopen-failed' });
+    expect(await run(deps)).toEqual({
+      action: 'reopen-failed', error: 'check 12-x failed: no test. It could not be reopened (no transcript)',
+    });
     expect(deps.onReopenFailed).toHaveBeenCalledWith({
       cwd: '/c', epicId: EPIC, reason: 'check 12-x failed: no test', digest: expect.stringContaining('REFUTED (1)'),
     });
@@ -943,7 +945,7 @@ describe('runEpicSettle with sendEpicReport', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const begin = vi.spyOn(heldSchedulerTurns, 'begin').mockImplementation(() => { throw new Error('disk full'); });
     const { deps, res } = await settleWith({ cold: false, answer: async () => answer });
-    expect(res).toEqual({ action: 'digest-undelivered' });
+    expect(res).toEqual({ action: 'digest-undelivered', error: answer.reason });
     expect(deps.appendResponseEvent).toHaveBeenCalledTimes(1);
     const [, , text, meta] = deps.appendResponseEvent.mock.calls[0];
     expect(text).toContain(`not delivered (${answer.reason})`);
@@ -971,7 +973,7 @@ describe('runEpicSettle with sendEpicReport', () => {
 
   test('a stored digest that is finally refused: not delivered is recorded, the window stays closed', async () => {
     const { res, deps } = await settleWith({ cold: false, answer: async () => ({ disposition: 'refused', reason: 'completed' }) });
-    expect(res).toEqual({ action: 'digest-undelivered' });
+    expect(res).toEqual({ action: 'digest-undelivered', error: 'completed' });
     const events = eventsOf(deps);
     expect(events).toEqual([
       { text: expect.any(String), meta: MARK },

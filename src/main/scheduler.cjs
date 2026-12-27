@@ -228,6 +228,13 @@ function planReviewSectionsText(sections) {
     .map((x) => x.it.text).filter(Boolean).join('\n\n');
 }
 
+/** A session's title: its own, else the first paragraph of its goal, else ''. */
+function sessionTitle(session) {
+  const own = typeof session?.title === 'string' ? session.title.trim() : '';
+  if (own) return own;
+  return typeof session?.goalText === 'string' ? session.goalText.trim().split(/\n\s*\n/)[0].trim() : '';
+}
+
 /**
  * readEpicGoalForPlanReview(cwd, epicId, deps) — the Epic goal block a
  * plan-review PRD carries: title, then the opening prompt clipped on a whole
@@ -239,8 +246,7 @@ function readEpicGoalForPlanReview(cwd, epicId, deps = {}) {
     const sessions = readActiveIndex(cwd).sessions;
     const sess = sessions && Object.prototype.hasOwnProperty.call(sessions, epicId) ? sessions[epicId] : null;
     if (!sess) return '';
-    const title = typeof sess.title === 'string' && sess.title.trim() ? sess.title.trim()
-      : (typeof sess.goalText === 'string' ? sess.goalText.trim().split(/\n\s*\n/)[0].trim() : '');
+    const title = sessionTitle(sess);
     let objective = '';
     const sectionsText = planReviewSectionsText(sess.sections);
     if (sectionsText || typeof sess.openingPrompt === 'string') {
@@ -1994,7 +2000,7 @@ function heartbeatTick(deps = {}) {
     const run = deps.recoverOrphanReports ?? recoverOrphanReports;
     Promise.resolve(run()).catch(() => {});
   });
-  guard('pending-settles', () => (deps.rearmPendingSettles ?? rearmPendingSettles)());
+  guard('pending-settles', () => (deps.rearmPendingSettles ?? rearmPendingSettles)({ cause: 'retry' }));
   guard('auto-close-sweep', () => startAutoCloseSweepIfDue(s, deps));
   return entry;
 }
@@ -5802,17 +5808,56 @@ function clipLine(text, max) {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+/** Post a session's Needs you note and tell the window. Rejects when it cannot be posted. */
+async function postSettleNote(note) {
+  await needsYouStore.postSessionNote(note);
+  if (mainWindow) sendIfAlive(mainWindow, 'needsYou:changed', {});
+}
+
 /** Leave one Needs you note on a closed session that could not be reopened. Rejects when it cannot be posted. */
 async function noteSessionNotReopened({ cwd, epicId, step, what, error }) {
   // A closed session is not in the active index, so its chat id comes from the archive.
   const sessionId = readArchivedEpic(cwd, epicId)?.session.claudeSessionId;
   if (!sessionId) throw new Error(`no archived chat session id for ${epicId}`);
-  await needsYouStore.postSessionNote({
+  await postSettleNote({
     cwd, epicId, sessionId,
     step: clipLine(step, 200),
     why: `${clipLine(what, 600)}. The session could not be reopened: ${clipLine(error || 'it is still closed', 300)}`,
   });
-  if (mainWindow) sendIfAlive(mainWindow, 'needsYou:changed', {});
+}
+
+const NOTE_WHY_MAX = 1000; // needsYouStore's limit
+
+/**
+ * Tell the owner that a session's settle runs were given up: one Needs you note, or one event
+ * on the session when the note cannot be posted. `message` is the stored message it never got.
+ * Never throws.
+ */
+async function noteSettleGivenUp({ cwd, epicId, result, message }) {
+  let text = '';
+  try {
+    const session = readActiveIndex(cwd).sessions[epicId] ?? readArchivedEpic(cwd, epicId)?.session;
+    const what = message ? 'a message about its results could not be delivered' : 'its finished work could not be judged';
+    const step = `"${clipLine(sessionTitle(session) || epicId, 100)}": ${what}`;
+    const reason = clipLine(result.error || result.reason || result.action, 400);
+    let why = `The app tried ${pendingSettles.MAX_ATTEMPTS} times and stopped. Last error: ${reason}`;
+    if (message) {
+      why += '\nThe message starts:\n';
+      why += message.prompt.trim().slice(0, NOTE_WHY_MAX - why.length);
+    }
+    text = `${step}. ${why}`;
+    // An unreadable session file gives no chat id; the note is then kept under the session's own id.
+    await postSettleNote({ cwd, epicId, sessionId: session?.claudeSessionId || epicId, step, why });
+  } catch (e) {
+    console.error('[scheduler] Needs you note of a given-up settle not posted', epicId, e?.message ?? e);
+    const fallback = text || `The results of this session could not be handled: ${result.error || result.reason || result.action}`;
+    try {
+      const isRecorded = await appendResponseEventIfKnown(cwd, epicId, fallback, { allowArchived: true });
+      if (!isRecorded) console.error('[scheduler] given-up settle not recorded on the session either', epicId);
+    } catch (err) {
+      console.error('[scheduler] given-up settle not recorded on the session either', epicId, err?.message ?? err);
+    }
+  }
 }
 
 /** The checks a clean settle found passed, as sendClosedSessionReply takes them. */
@@ -5894,9 +5939,10 @@ function owedReplyPrompt({ session, results, cancelled, error }) {
 /**
  * Live deps for epicValidationHook.runEpicSettle on one Epic. `overrides` replaces any
  * of them, plus what they call: `reopenDeps` (reopenEpicWithReason's deps), `reportDeps`
- * (sendEpicReport's) and `sendReply`.
+ * (sendEpicReport's) and `sendReply`. `onReopenNoted()` is called once the owner has a
+ * Needs you note about a failed reopen.
  */
-function epicSettleDeps({ cwd }, { reopenDeps, reportDeps, sendReply, ...overrides } = {}) {
+function epicSettleDeps({ cwd }, { reopenDeps, reportDeps, sendReply, onReopenNoted, ...overrides } = {}) {
   const loadJobs = overrides.loadJobs || (async () => (await readQueue()).jobs || []);
   const loadHistory = overrides.loadHistory || (() => queueHistory.readHistory({ limit: 500 }));
   const readClosedSession = overrides.readClosedSession || readArchivedEpic;
@@ -5915,7 +5961,10 @@ function epicSettleDeps({ cwd }, { reopenDeps, reportDeps, sendReply, ...overrid
     }
   };
 
-  const noteReopenFailed = (note) => noteSessionNotReopened({ ...note, error: reopenError });
+  const noteReopenFailed = async (note) => {
+    await noteSessionNotReopened({ ...note, error: reopenError });
+    onReopenNoted?.();
+  };
 
   const onReopenFailed = ({ cwd: root, epicId, reason }) => noteReopenFailed({
     cwd: root, epicId,
@@ -6015,10 +6064,11 @@ const SETTLE_RETRY_RESULTS = new Set([
 async function runPendingSettle({ cwd, epicId, token }, settleDeps) {
   /** @type {{ prompt: string, needsChat: boolean, digestKey?: string, onlyPassedChecks?: boolean } | undefined} */
   let undelivered;
+  let isReopenNoted = false;
   const result = await epicValidationHook.runEpicSettle(
     { cwd, epicId, undelivered: pendingSettles.undeliveredFor({ cwd, epicId }) },
     {
-      ...epicSettleDeps({ cwd }, settleDeps),
+      ...epicSettleDeps({ cwd }, { ...settleDeps, onReopenNoted: () => { isReopenNoted = true; } }),
       // At once, not only when the run ends: an app stop in between neither loses nor repeats it.
       keepUndelivered: (message) => {
         undelivered = message ?? undefined;
@@ -6026,11 +6076,11 @@ async function runPendingSettle({ cwd, epicId, token }, settleDeps) {
       },
     },
   );
-  const hasMessage = pendingSettles.undeliveredFor({ cwd, epicId }) !== null;
+  const message = undelivered ?? pendingSettles.undeliveredFor({ cwd, epicId });
   // Turned off is no attempt: the message waits until settle runs are on again.
-  if (hasMessage && result.reason === 'disabled') return;
+  if (message && result.reason === 'disabled') return;
   // The session's file is there but is no readable archive (yet), so the session is not gone.
-  const isUnreadable = hasMessage && result.reason === 'epic-not-active' && fs.existsSync(epicMirrorPath(cwd, epicId));
+  const isUnreadable = message && result.reason === 'epic-not-active' && fs.existsSync(epicMirrorPath(cwd, epicId));
   if (!isUnreadable && !SETTLE_RETRY_RESULTS.has(result.reason) && !SETTLE_RETRY_RESULTS.has(result.action)) {
     pendingSettles.done({ cwd, epicId, token });
     return;
@@ -6038,6 +6088,8 @@ async function runPendingSettle({ cwd, epicId, token }, settleDeps) {
   const { gaveUp } = pendingSettles.retryLater({ cwd, epicId, token, undelivered });
   if (gaveUp) {
     console.error(`[scheduler] settle of ${epicId} (${cwd}) given up after ${pendingSettles.MAX_ATTEMPTS} attempts:`, result.reason || result.action);
+    // The note of a failed reopen already says what is wrong; another one would replace it.
+    if (!isReopenNoted) await noteSettleGivenUp({ cwd, epicId, result, message });
   }
 }
 
@@ -6087,14 +6139,19 @@ function armSettleAfterCancel(rows, scheduleSettle = defaultScheduleSettle) {
 /**
  * Arm the settle run again for every pendingSettles entry that is due: after a restart, an
  * hour after a failed run, or when a run was asked for while another was in flight. An
- * entry whose timer or run exists is left alone.
- * @param {{ now?: number, settleDeps?: object, delayMs?: number }} [opts] `now` in epoch
- *   milliseconds; `settleDeps` overrides epicSettleDeps; `delayMs` replaces the settle delay.
+ * entry whose timer or run exists is left alone. Each armed entry writes one
+ * 'settle_rearmed' audit event.
+ * @param {{ now?: number, settleDeps?: object, delayMs?: number, cause?: 'boot' | 'retry' }} [opts]
+ *   `now` in epoch milliseconds; `settleDeps` overrides epicSettleDeps; `delayMs` replaces the
+ *   settle delay; `cause` is 'boot' for the call after boot, 'retry' for the heartbeat.
  */
-function rearmPendingSettles({ now = Date.now(), settleDeps, delayMs } = {}) {
-  for (const { cwd, epicId, token } of pendingSettles.due(now)) {
+function rearmPendingSettles({ now = Date.now(), settleDeps, delayMs, cause = 'retry' } = {}) {
+  for (const { cwd, epicId, token, attempts, undelivered } of pendingSettles.due(now)) {
     if (epicValidationHook.isSettleActive({ cwd, epicId })) continue;
+    // Turned off, a stored message stays due: arming it would write an event on every heartbeat.
+    if (undelivered && process.env.SM_EPIC_VALIDATION_DISABLE === '1') continue;
     armPendingSettle({ cwd, epicId, token }, { settleDeps, delayMs });
+    appendAuditEvent('settle_rearmed', { cwd, epicId, attempts, cause });
   }
 }
 
@@ -19030,7 +19087,7 @@ async function init() {
     // whose hold has since cleared (never rejects).
     drainHeldSchedulerTurns();
     recoverOrphanReports();
-    rearmPendingSettles();
+    rearmPendingSettles({ cause: 'boot' });
   } catch (e) {
     console.error('[scheduler] boot phase failed — starting timers anyway:', e?.message);
     try {

@@ -284,7 +284,7 @@ test('whether a reply is owed cannot be read: stays closed and is judged again l
   vi.spyOn(console, 'error').mockImplementation(() => {});
   closeSession({ source: asked });
   const { results, send } = await cancelCheck({ sendReply: async () => ({ ok: false, error: 'disk full' }) });
-  expect(results).toEqual([{ action: 'none', reason: 'closed-clean-failed' }]);
+  expect(results).toEqual([{ action: 'none', reason: 'closed-clean-failed', error: 'could not tell whether a reply is owed: disk full' }]);
   expect(index().sessions[EPIC]).toBeUndefined();
   expect(send).not.toHaveBeenCalled();
 });

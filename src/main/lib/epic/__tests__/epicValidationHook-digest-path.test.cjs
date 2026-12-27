@@ -253,7 +253,7 @@ describe('runEpicSettle findings collection', () => {
   it('treats a rejected send as not delivered', async () => {
     const d = deps([checkin('0001-a', 1), verdictEv('0001-a', 2)], []);
     d.sendPrompt = vi.fn(() => Promise.reject(new Error('boom')));
-    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, d)).toEqual({ action: 'digest-undelivered' });
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, d)).toEqual({ action: 'digest-undelivered', error: 'boom' });
   });
 });
 

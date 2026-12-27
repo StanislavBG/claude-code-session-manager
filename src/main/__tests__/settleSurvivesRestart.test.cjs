@@ -21,10 +21,11 @@ const pendingSettles = require('../lib/epic/pendingSettles.cjs');
 const { encodeCwd } = require('../lib/util/encodeCwd.cjs');
 const needsYouStore = require('../lib/feedback-remote/needsYouStore.cjs');
 const heldSchedulerTurns = require('../lib/scheduler/heldSchedulerTurns.cjs');
-const { pendingSettlesPath } = require('../lib/scheduler/schedulerPaths.cjs');
+const { auditLogPath, pendingSettlesPath } = require('../lib/scheduler/schedulerPaths.cjs');
 const scheduler = require('../scheduler.cjs');
 
 const EPIC = 'epic-1';
+const TITLE = 'Ship the login page';
 const SID = 'sid-abc';
 const CHECK = '7-live-check';
 const HOUR = 60 * 60_000;
@@ -64,7 +65,7 @@ function closeSession({ transcript = true, source, events = [] } = {}) {
   fs.mkdirSync(path.dirname(activeIndexPath(cwd)), { recursive: true });
   fs.writeFileSync(activeIndexPath(cwd), JSON.stringify({ sessions: {}, events: {}, tombstones: {} }));
   fs.writeFileSync(epicMirrorPath(cwd, EPIC), JSON.stringify({
-    session: { id: EPIC, cwd, claudeSessionId: SID, status: 'completed', completedAt: ago(10), tag: 't', agentType: 'a', ...(source ? { source } : {}) },
+    session: { id: EPIC, cwd, claudeSessionId: SID, goalText: TITLE, status: 'completed', completedAt: ago(10), tag: 't', agentType: 'a', ...(source ? { source } : {}) },
     events: [{ id: 'e1', promptSessionId: EPIC, kind: 'prompt', at: ago(20) }, ...events],
     status: 'completed',
     archivedAt: ago(10),
@@ -365,13 +366,18 @@ test('a reopen for a stored message that fails keeps the message and leaves one 
   expect(entries()).toEqual([]);
 });
 
-/** An open session whose digest says only that a check passed; the user closes it during the send. */
-async function refusedCleanDigest({ rows = [], ...overrides } = {}) {
-  closeSession({ events: [verdictEvent('verified')] });
+/** The session closeSession describes, still open. */
+function openSession(opts) {
+  closeSession(opts);
   const { session, events } = readJson(epicMirrorPath(cwd, EPIC));
   fs.writeFileSync(activeIndexPath(cwd), JSON.stringify({
     sessions: { [EPIC]: { ...session, status: 'active', completedAt: null } }, events: { [EPIC]: events }, tombstones: {},
   }));
+}
+
+/** An open session whose digest says only that a check passed; the user closes it during the send. */
+async function refusedCleanDigest({ rows = [], ...overrides } = {}) {
+  openSession({ events: [verdictEvent('verified')] });
   pendingSettles.add({ cwd, epicId: EPIC });
   const send = vi.fn(async () => { closeByHand(); return REFUSED; });
   await rearm({ send, rows, ...overrides });
@@ -429,4 +435,105 @@ test('the heartbeat re-arms once per beat; a throw does not stop it', () => {
   beat(step);
   expect(step).toHaveBeenCalledTimes(1);
   expect(() => beat(() => { throw new Error('boom'); })).not.toThrow();
+});
+
+// ---------------------------------------------------------------------------
+// Giving up tells the owner
+// ---------------------------------------------------------------------------
+
+const openNotes = async () => (await needsYouStore.listNeedsYou({})).filter((i) => i.status === 'open');
+
+/** Run the session's entry until it is given up. */
+async function failFiveTimes(opts) {
+  pendingSettles.add({ cwd, epicId: EPIC });
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    expect(entries()).toMatchObject([{ attempts: attempt - 1 }]);
+    expect(await rearm({ ...opts, now: inAnHour() })).toBe(true);
+  }
+  expect(entries()).toEqual([]);
+}
+const queueDown = async () => { throw new Error('queue.json is locked'); };
+
+test('a REFUTED check on a closed session whose queue read fails 5 times leaves one note', async () => {
+  closeSession({ events: [verdictEvent('refuted')] });
+  const win = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn() } };
+  scheduler.attachWindow(win);
+  try {
+    await failFiveTimes({ send: vi.fn(), loadJobs: queueDown });
+  } finally {
+    scheduler.attachWindow(null);
+  }
+  const notes = await openNotes();
+  expect(notes).toMatchObject([{ epicId: EPIC, cwd, why: expect.stringContaining('queue.json is locked') }]);
+  expect(notes[0].id.startsWith(`${SID}:`)).toBe(true);
+  expect(notes[0].title).toContain(TITLE);
+  expect(notes[0].title).toContain('could not be judged');
+  expect(win.webContents.send.mock.calls.filter(([channel]) => channel === 'needsYou:changed')).toHaveLength(1);
+});
+
+test('a digest refused 5 times on an open session leaves one note with its first lines', async () => {
+  openSession({ events: [verdictEvent('refuted')] });
+  const send = vi.fn(async () => REFUSED);
+  await failFiveTimes({ send });
+  expect(send).toHaveBeenCalledTimes(5);
+  const notes = await openNotes();
+  expect(notes).toHaveLength(1);
+  expect(notes[0].title).toContain(TITLE);
+  expect(notes[0].title).toContain('could not be delivered');
+  expect(notes[0].why).toContain('completed');
+  expect(notes[0].why).toContain(send.mock.calls[0][1].slice(0, 200));
+  expect(notes[0].why.length).toBeLessThanOrEqual(1000);
+});
+
+test('a session whose file stays unreadable still gets a note for its stored message', async () => {
+  const { rows, send, prompt } = await refusedExpiredDigest();
+  for (const f of [activeIndexPath(cwd), epicMirrorPath(cwd, EPIC)]) fs.writeFileSync(f, '{ torn');
+  for (let attempt = 2; attempt <= 5; attempt += 1) await rearm({ send, rows, now: inAnHour() });
+  expect(entries()).toEqual([]);
+  expect(await openNotes()).toMatchObject([{ epicId: EPIC, why: expect.stringContaining(prompt.slice(0, 200)) }]);
+});
+
+test('an owed reply that cannot be sent and 5 failed reopens leave one note, the one that names the reply', async () => {
+  closeSession({ transcript: false, source, events: [verdictEvent('verified')] });
+  await failFiveTimes({ send: vi.fn(), sendReply: async () => ({ ok: false, error: 'reply limit reached' }) });
+  expect(await openNotes()).toMatchObject([{
+    title: 'A closed session still owes a reply to another project', why: expect.stringContaining('reply limit reached'),
+  }]);
+  // Never replaced by another one meanwhile.
+  expect(await needsYouStore.listNeedsYou({})).toHaveLength(1);
+});
+
+test.each([
+  ['a queue that cannot be read', { loadJobs: queueDown }, {}, 'queue.json is locked'],
+  ['a failed reopen', {}, { transcript: false }, 'could not be reopened'],
+])('a note that cannot be posted after %s is logged and becomes one event', async (_name, overrides, session, reason) => {
+  closeSession({ events: [verdictEvent('refuted')], ...session });
+  vi.spyOn(needsYouStore, 'postSessionNote').mockRejectedValue(new Error('store is full'));
+  await failFiveTimes({ send: vi.fn(), ...overrides });
+  expect(errors.mock.calls.some((c) => /note.*not posted/.test(String(c[0])) && c.includes('store is full'))).toBe(true);
+  const events = readArchivedEpic(cwd, EPIC).events.filter((e) => (e.text || '').includes(TITLE));
+  expect(events).toMatchObject([{ kind: 'response', text: expect.stringContaining(reason) }]);
+});
+
+test('each re-armed entry writes one audit event that says whether a boot or a retry armed it', async () => {
+  const rearmed = () => (fs.existsSync(auditLogPath()) ? fs.readFileSync(auditLogPath(), 'utf8').trim().split('\n') : [])
+    .map((l) => JSON.parse(l)).filter((e) => e.kind === 'settle_rearmed');
+  closeSession({ events: [verdictEvent('refuted')] });
+  pendingSettles.add({ cwd, epicId: EPIC });
+  scheduler.rearmPendingSettles({ cause: 'boot' });
+  scheduler.rearmPendingSettles({ cause: 'boot' }); // its timer exists: not armed again
+  expect(rearmed()).toMatchObject([{ cwd, epicId: EPIC, attempts: 0, cause: 'boot' }]);
+
+  restart();
+  pendingSettles.retryLater({ ...entries()[0] });
+  scheduler.rearmPendingSettles({ cause: 'boot' }); // not due when the app started
+  expect(rearmed()).toHaveLength(1);
+  const later = inAnHour();
+  vi.spyOn(Date, 'now').mockReturnValue(later);
+  scheduler.heartbeatTick({
+    readQueueSync: () => ({ jobs: [], paused: null, unreadable: true }),
+    drainHeldSchedulerTurns: () => {}, recoverOrphanReports: () => {},
+  });
+  expect(rearmed()).toHaveLength(2);
+  expect(rearmed()[1]).toMatchObject({ cwd, epicId: EPIC, attempts: 1, cause: 'retry' });
 });

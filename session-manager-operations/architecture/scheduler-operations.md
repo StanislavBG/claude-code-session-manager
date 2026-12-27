@@ -282,7 +282,9 @@ The scheduler never prompts the planning session per finished PRD. Instead:
   (`pendingSettles.cjs`) until it reaches a final answer. What is left runs again after a restart, and a
   failed run is retried every hour, at most 5 attempts in all. An entry keeps its session from
   closing by itself. A message that could not be delivered is stored in it; the retry reopens a
-  closed session to deliver it, unless the message reports only passed checks.
+  closed session to deliver it, unless the message reports only passed checks. Giving up leaves a
+  Needs you note with the last error and the message's first lines; a failed reopen has its own note.
+  Each re-armed run writes a `settle_rearmed` audit event, `cause` `boot` or `retry`.
 - **Sweep.** Completed non-validator PRDs since the last digest (24-hour horizon) with no
   VERIFIED/REFUTED verdict get one scheduler-queued headless validator, slug
   `validate-sweep-<yyyymmddhhmmss>` (stamp has seconds), at most 25 PRDs each. Its budget is

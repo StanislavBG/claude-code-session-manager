@@ -8,6 +8,7 @@ import path from 'node:path';
 const require = createRequire(import.meta.url);
 const { runAutoCloseSweep, defaultReaders, _resetForTests } = require('../autoCloseSweep.cjs');
 const { captureAndCarryBaseDiff } = require('../../git/gitWorktree.cjs');
+const pendingSettles = require('../pendingSettles.cjs');
 const { appendEpicEvent } = require('../epicEventLog.cjs');
 
 const NOW = 1_800_000_000_000;
@@ -429,6 +430,30 @@ describe('defaultReaders', () => {
       cwd = path.join(dir, 'gone');
       await expect(clean(['src.txt'])).rejects.toThrow();
     });
+  });
+
+  it('reportsInFlight counts a stored settle entry of this session in this project only', async () => {
+    const prevHome = process.env.SM_SCHEDULER_HOME;
+    process.env.SM_SCHEDULER_HOME = dir;
+    try {
+      const run = async () => {
+        _resetForTests();
+        const w = one({ readers: { reportsInFlight: defaultReaders.reportsInFlight } });
+        const { kept } = await runAutoCloseSweep(w.deps);
+        return { ids: w.ids(), reasons: kept.map((k) => k.reason) };
+      };
+      const closes = { ids: ['e1'], reasons: [] };
+      pendingSettles.add({ cwd: B, epicId: 'e1' });
+      pendingSettles.add({ cwd: A, epicId: 'e2' });
+      expect(await run()).toEqual(closes);
+      const token = pendingSettles.add({ cwd: A, epicId: 'e1' });
+      expect(await run()).toEqual({ ids: [], reasons: ['a report or scheduler turn is still on its way'] });
+      pendingSettles.done({ cwd: A, epicId: 'e1', token });
+      expect(await run()).toEqual(closes);
+    } finally {
+      if (prevHome === undefined) delete process.env.SM_SCHEDULER_HOME;
+      else process.env.SM_SCHEDULER_HOME = prevHome;
+    }
   });
 
   it('statusChanges reads only status changes from the event log', async () => {

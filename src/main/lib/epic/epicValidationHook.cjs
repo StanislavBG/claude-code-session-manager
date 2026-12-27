@@ -305,9 +305,11 @@ const _rowInEpic = (r, epicId) => r && (r.epicId === epicId || r.sourcePromptId 
  * `onReopenFailed({ cwd, epicId, reason, digest })` gets the digest that could not be sent.
  * `checkPreflight(row)` runs one untried row's preflight and records its hold; when it throws,
  * the reason is 'preflight-error'.
- * `undelivered` { prompt, needsChat, digestKey? } is a message an earlier run could not deliver:
- * an open session gets it before anything is judged. `keepUndelivered(message)` is told about
- * every message that could not be delivered, and gets null once the earlier one was.
+ * `undelivered` { prompt, needsChat, digestKey?, onlyPassedChecks? } is a message an earlier run
+ * could not deliver: the session gets it before anything is judged, and is reopened for it when
+ * closed. With onlyPassedChecks a closed session stays closed and its archive records that.
+ * `keepUndelivered(message)` is told about every message that could not be delivered, and gets
+ * null once the earlier one was delivered or recorded.
  * An error of `onClosedClean` may carry such a message as `undelivered`.
  */
 async function runEpicSettle({ cwd, epicId, undelivered } = {}, deps = {}) {
@@ -353,7 +355,49 @@ async function runEpicSettle({ cwd, epicId, undelivered } = {}, deps = {}) {
     };
     let state = await readState();
     if (!state) return { action: 'none', reason: 'epic-not-active' };
-    if (undelivered && !state.closed) {
+
+    /**
+     * Reopen the closed session of `state` and read it again. Null when that failed: then
+     * onReopenFailed was told, with the digest `buildPrompt()` gives, and the archive has a line.
+     */
+    const reopen = async (reason, buildPrompt) => {
+      let error = null;
+      let reopened = null;
+      try {
+        const res = await reopenSession({ cwd, epicId, reason });
+        if (res === false || (res && res.ok === false)) error = res.message || res.error || res.reason || 'refused';
+        else reopened = await readState();
+      } catch (e) {
+        error = e && e.message ? e.message : String(e);
+      }
+      if (reopened && !reopened.closed) return reopened;
+      const why = oneLine(error || 'the session is still closed');
+      try { (log || console).error('[epicValidationHook] reopen failed', epicId, why); } catch { /* noop */ }
+      try {
+        if (typeof onReopenFailed === 'function') {
+          await onReopenFailed({ cwd, epicId, reason, digest: await buildPrompt() });
+        }
+      } catch (e) {
+        try { (log || console).error('[epicValidationHook] onReopenFailed failed', epicId, e); } catch { /* noop */ }
+      }
+      const text = `Checked after the session closed: ${reason}. It could not be reopened (${why})`;
+      // Each retry ends here again: the same line right after itself says nothing new.
+      if (state.events.at(-1)?.text !== text) await appendResponseEvent(cwd, epicId, text, { allowArchived: true });
+      return null;
+    };
+
+    if (undelivered && state.closed && undelivered.onlyPassedChecks === true) {
+      const recorded = await appendResponseEvent(
+        cwd, epicId, 'A plan digest was not delivered before the session closed. It reported only passed checks, so the session stays closed',
+        { allowArchived: true },
+      );
+      if (recorded === false) return { action: 'digest-undelivered' };
+      keepUndelivered(null);
+    } else if (undelivered) {
+      if (state.closed) {
+        state = await reopen('a message about its results is still owed', () => undelivered.prompt);
+        if (!state) return { action: 'reopen-failed' };
+      }
       if (!await sendUndelivered({ cwd, epicId, undelivered }, { sendPrompt, log })) return { action: 'digest-undelivered' };
       keepUndelivered(null);
       state = await readState();
@@ -463,6 +507,7 @@ async function runEpicSettle({ cwd, epicId, undelivered } = {}, deps = {}) {
 
     const buildDigest = async () => {
       let findings = [];
+      let areFindingsKnown = true;
       try {
         const sinceMs = newestDigest ? Date.parse(newestDigest.at) : null;
         findings = collectFindings(
@@ -471,9 +516,15 @@ async function runEpicSettle({ cwd, epicId, undelivered } = {}, deps = {}) {
           { keepUndated: state.closed },
         );
       } catch (e) {
+        areFindingsKnown = false;
         try { (log || console).error('[epicValidationHook] readVerdictFiles failed', epicId, e); } catch { /* noop */ }
       }
-      return buildSettledDigest(settle, { epicId, notValidatedReason, cwd, findings });
+      const { refuted, failed, parked, cancelled, waitExpired, uncovered } = settle;
+      return {
+        prompt: buildSettledDigest(settle, { epicId, notValidatedReason, cwd, findings }),
+        onlyPassedChecks: areFindingsKnown
+          && [findings, refuted, failed, parked, cancelled, waitExpired, uncovered].every((l) => l.length === 0),
+      };
     };
 
     if (state.closed) {
@@ -497,35 +548,13 @@ async function runEpicSettle({ cwd, epicId, undelivered } = {}, deps = {}) {
       const reason = news.length
         ? news[0].reason
         : `PRD ${settle.uncovered[0].slug} was not checked: ${oneLine(notValidatedReason)}`;
-      let error = null;
-      let reopened = null;
-      try {
-        const res = await reopenSession({ cwd, epicId, reason });
-        if (res === false || (res && res.ok === false)) error = res.message || res.error || res.reason || 'refused';
-        else reopened = await readState();
-      } catch (e) {
-        error = e && e.message ? e.message : String(e);
-      }
-      if (!reopened || reopened.closed) {
-        const why = oneLine(error || 'the session is still closed');
-        try { (log || console).error('[epicValidationHook] reopen failed', epicId, why); } catch { /* noop */ }
-        try {
-          if (typeof onReopenFailed === 'function') {
-            await onReopenFailed({ cwd, epicId, reason, digest: await buildDigest() });
-          }
-        } catch (e) {
-          try { (log || console).error('[epicValidationHook] onReopenFailed failed', epicId, e); } catch { /* noop */ }
-        }
-        const text = `Checked after the session closed: ${reason}. It could not be reopened (${why})`;
-        // Each retry ends here again: the same line right after itself says nothing new.
-        if (state.events.at(-1)?.text !== text) await appendResponseEvent(cwd, epicId, text, { allowArchived: true });
-        return { action: 'reopen-failed' };
-      }
+      const reopened = await reopen(reason, async () => (await buildDigest()).prompt);
+      if (!reopened) return { action: 'reopen-failed' };
       if (!reopened.settle.settled) return { action: 'none', reason: 'not-settled' };
       settle = reopened.settle;
     }
 
-    const prompt = await buildDigest();
+    const { prompt, onlyPassedChecks } = await buildDigest();
     const mark = { outcome: 'digest', digestKey: settle.digestKey };
     const counts = `${settle.verified.length} verified, ${settle.refuted.length} refuted, ${settle.uncovered.length} not validated`;
     // The mark closes the settle window. A sender that stores the digest first calls
@@ -551,7 +580,7 @@ async function runEpicSettle({ cwd, epicId, undelivered } = {}, deps = {}) {
       // The held-turn store does not keep this digest, so the caller does. Never stored:
       // no mark, so a later settle can also report the same verdicts and findings again.
       // Stored, then finally refused: the mark stays.
-      keepUndelivered({ prompt, needsChat, ...(recorded ? {} : { digestKey: settle.digestKey }) });
+      keepUndelivered({ prompt, needsChat, onlyPassedChecks, ...(recorded ? {} : { digestKey: settle.digestKey }) });
       await appendResponseEvent(cwd, epicId, `Plan digest not delivered (${sent.reason || sent.disposition})`, {});
       return { action: 'digest-undelivered' };
     }
@@ -579,7 +608,7 @@ async function runEpicSettle({ cwd, epicId, undelivered } = {}, deps = {}) {
   }
 }
 
-/** Send a kept message to its open session. False when it could not be delivered again. */
+/** Send a kept message to its session, which is open. False when it could not be delivered again. */
 async function sendUndelivered({ epicId, undelivered: { prompt, needsChat } }, { sendPrompt, log }) {
   let sent;
   try {

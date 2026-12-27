@@ -280,7 +280,9 @@ The scheduler never prompts the planning session per finished PRD. Instead:
   pending or running PRD, the Epic is settled.
 - **Pending settle runs.** Each armed run is also kept in `pending-settles.json` in the scheduler home
   (`pendingSettles.cjs`) until it reaches a final answer. What is left runs again after a restart, and a
-  failed run is retried every hour, at most 5 attempts in all.
+  failed run is retried every hour, at most 5 attempts in all. An entry keeps its session from
+  closing by itself. A message that could not be delivered is stored in it; the retry reopens a
+  closed session to deliver it, unless the message reports only passed checks.
 - **Sweep.** Completed non-validator PRDs since the last digest (24-hour horizon) with no
   VERIFIED/REFUTED verdict get one scheduler-queued headless validator, slug
   `validate-sweep-<yyyymmddhhmmss>` (stamp has seconds), at most 25 PRDs each. Its budget is

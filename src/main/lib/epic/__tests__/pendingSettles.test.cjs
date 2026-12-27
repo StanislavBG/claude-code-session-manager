@@ -122,6 +122,17 @@ describe('retryLater', () => {
   });
 });
 
+describe('onlyPassedChecks', () => {
+  it('is stored only when true, and survives a new add', () => {
+    store.add(A);
+    store.setUndelivered({ ...A, undelivered: { ...MESSAGE, onlyPassedChecks: true } });
+    store.add(A);
+    assert.deepEqual(store.undeliveredFor(A), { ...MESSAGE, onlyPassedChecks: true });
+    store.setUndelivered({ ...A, undelivered: { ...MESSAGE, onlyPassedChecks: false } });
+    assert.deepEqual(store.undeliveredFor(A), MESSAGE);
+  });
+});
+
 describe('the store file', () => {
   it('reads as empty when missing or corrupt, and add works again', () => {
     assert.deepEqual(store.due(T0), []);

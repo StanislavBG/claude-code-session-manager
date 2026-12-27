@@ -107,9 +107,12 @@ const defaultReaders = {
     return items.filter((it) => it.epicId === epicId).length;
   },
 
-  reportsInFlight(epicId, claudeSessionId) {
+  /** Held turns, a report with a fresh job, and a result not judged and told yet. */
+  reportsInFlight(epicId, claudeSessionId, cwd) {
     const held = require('../scheduler/heldSchedulerTurns.cjs').entriesFor(epicId).length;
-    return held + (require('./chatReportStore.cjs').findOpenForSession(claudeSessionId) ? 1 : 0);
+    return held
+      + (require('./chatReportStore.cjs').findOpenForSession(claudeSessionId) ? 1 : 0)
+      + (require('./pendingSettles.cjs').has({ cwd, epicId }) ? 1 : 0);
   },
 
   /** Same rule as the Complete button's warning (useCompleteSession.tsx). */
@@ -255,7 +258,7 @@ async function judge({ key, cwd, epicId, waits }, { jobs, now, idleMs, isTabBusy
     (async () => readers.links(cwd, epicId))(),
     (async () => readers.awaitingInput(cwd))(),
     (async () => readers.openNotes(epicId))(),
-    (async () => readers.reportsInFlight(epicId, claudeSessionId))(),
+    (async () => readers.reportsInFlight(epicId, claudeSessionId, cwd))(),
     (async () => readers.waitingScripts(cwd, epicId))(),
     (async () => (otherCli ? newestTime(events.map((e) => e.at)) : readers.transcriptMtime(cwd, session)))(),
     (async () => readers.worktreeClean(session, cwd))(),

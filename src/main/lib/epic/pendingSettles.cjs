@@ -10,8 +10,9 @@
  * - addedAt, dueAt: epoch milliseconds. An entry is dropped 30 days after its last add.
  * - token: new on every add. done and retryLater ignore any other token, so a run that
  *   ends after a newer add leaves the newer entry alone.
- * - undelivered { prompt, needsChat, digestKey? }: a message the session still has to get.
- *   digestKey is there while no digest event records that message yet.
+ * - undelivered { prompt, needsChat, digestKey?, onlyPassedChecks? }: a message the session
+ *   still has to get. digestKey is there while no digest event records that message yet.
+ *   onlyPassedChecks (true or absent) marks a digest that need not reopen a closed session.
  *
  * Every read-modify-write is synchronous. A failed write is logged, never thrown: the
  * in-memory timer still judges the session while the app runs.
@@ -48,8 +49,12 @@ function save(entries) {
   }
 }
 
-function storedMessage({ prompt, needsChat, digestKey }) {
-  return { prompt, needsChat, ...(digestKey ? { digestKey } : {}) };
+function storedMessage({ prompt, needsChat, digestKey, onlyPassedChecks }) {
+  return {
+    prompt, needsChat,
+    ...(digestKey ? { digestKey } : {}),
+    ...(onlyPassedChecks === true ? { onlyPassedChecks } : {}),
+  };
 }
 
 const isSame = (e, { cwd, epicId }) => e.cwd === cwd && e.epicId === epicId;

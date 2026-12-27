@@ -14,11 +14,13 @@ const config = require('../config.cjs');
 const { activeIndexPath } = require('../lib/epic/epicMint.cjs');
 const { epicMirrorPath } = require('../lib/epic/epicStatusMirror.cjs');
 const { readArchivedEpic } = require('../lib/epic/archivedEpicEvents.cjs');
+const { runAutoCloseSweep, _resetForTests: resetSweep } = require('../lib/epic/autoCloseSweep.cjs');
 const { __resetCacheForTests } = require('../lib/epic/epicTranscriptPath.cjs');
 const { isSettleActive, __resetSettleForTests } = require('../lib/epic/epicValidationHook.cjs');
 const pendingSettles = require('../lib/epic/pendingSettles.cjs');
 const { encodeCwd } = require('../lib/util/encodeCwd.cjs');
 const needsYouStore = require('../lib/feedback-remote/needsYouStore.cjs');
+const heldSchedulerTurns = require('../lib/scheduler/heldSchedulerTurns.cjs');
 const { pendingSettlesPath } = require('../lib/scheduler/schedulerPaths.cjs');
 const scheduler = require('../scheduler.cjs');
 
@@ -39,6 +41,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   __resetCacheForTests();
+  resetSweep();
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-settle-restart-'));
   process.env.SM_SCHEDULER_HOME = home;
   cwd = path.join(home, 'project');
@@ -230,6 +233,191 @@ test('SM_EPIC_VALIDATION_DISABLE=1 leaves no entry behind', async () => {
   expect(entries()).toEqual([]);
   armFromJob();
   expect(entries()).toEqual([]);
+});
+
+// ---------------------------------------------------------------------------
+// The session closes while a refused message still waits for its retry
+// ---------------------------------------------------------------------------
+
+const MIN = 60_000;
+const expiredWait = () => ({
+  slug: '9-later', epicId: EPIC, cwd, status: 'failed', cancelledAt: ago(1), waitExpiredAt: ago(1), finishedAt: ago(1),
+  error: 'waited for a release',
+});
+const waiting = () => ({
+  slug: '10-validate-store', epicId: EPIC, cwd, status: 'pending', agentType: 'validator', dependsOn: [],
+  preflightHold: { since: ago(60) }, heldReason: 'waiting on the store',
+});
+
+/** The real sweep 40 minutes from now; only what needs a window, a transcript time or git is stubbed. */
+async function sweep(rows) {
+  const sendToRenderer = vi.fn();
+  const quietSince = Date.now();
+  const { kept } = await runAutoCloseSweep({
+    loadJobs: () => rows, sendToRenderer, isTabBusy: () => false, now: () => quietSince + 40 * MIN, env: {}, log: () => {},
+    readers: { waitingScripts: () => 0, transcriptMtime: () => quietSince, worktreeClean: () => true },
+  });
+  return { requests: sendToRenderer.mock.calls.map(([, r]) => r), reasons: kept.map((k) => k.reason) };
+}
+
+/** What Complete leaves on disk. */
+function closeByHand() {
+  const { sessions, events } = index();
+  const at = new Date().toISOString();
+  fs.writeFileSync(epicMirrorPath(cwd, EPIC), JSON.stringify({
+    session: { ...sessions[EPIC], status: 'completed', completedAt: at }, events: events[EPIC], status: 'completed', archivedAt: at,
+  }));
+  fs.writeFileSync(activeIndexPath(cwd), JSON.stringify({ sessions: {}, events: {}, tombstones: {} }));
+}
+const isOpen = () => index().sessions[EPIC]?.status === 'active';
+const reopenNotices = (events) => events.filter((e) => e.notice === 'session-reopened').map((e) => e.text);
+const refuseOnce = () => vi.fn(async () => ({ disposition: 'sent' })).mockResolvedValueOnce(REFUSED);
+
+/** An expired wait reopened the session, and its digest was refused. Returns what the retry needs. */
+async function refusedExpiredDigest() {
+  closeSession();
+  pendingSettles.add({ cwd, epicId: EPIC });
+  const rows = [expiredWait(), waiting()];
+  const send = refuseOnce();
+  await rearm({ send, rows });
+  const prompt = send.mock.calls[0][1];
+  expect(prompt).toContain('waited for a release');
+  expect(isOpen()).toBe(true);
+  expect(index().events[EPIC].filter((e) => e.outcome === 'digest')).toHaveLength(1);
+  expect(entries()).toMatchObject([{ attempts: 1, undelivered: { prompt } }]);
+  expect(entries()[0].undelivered).not.toHaveProperty('onlyPassedChecks');
+  return { rows, send, prompt };
+}
+
+test('the sweep keeps a session open until its refused digest was delivered', async () => {
+  const { rows, send, prompt } = await refusedExpiredDigest();
+  expect(await sweep(rows)).toEqual({ requests: [], reasons: ['a report or scheduler turn is still on its way'] });
+
+  await rearm({ send, rows, now: inAnHour() });
+  expect(send.mock.calls.map((c) => c[1])).toEqual([prompt, prompt]);
+  expect(entries()).toEqual([]);
+  // The window took it; it counts as on its way until the chat's process starts.
+  heldSchedulerTurns.removeSent(EPIC, prompt);
+  expect(await sweep(rows)).toEqual({
+    requests: [expect.objectContaining({ action: 'complete-waiting', cwd, epicId: EPIC })], reasons: [],
+  });
+});
+
+test('closed by hand before the retry: reopened, and the message arrives once', async () => {
+  const { rows, send, prompt } = await refusedExpiredDigest();
+  closeByHand();
+  await rearm({ send, rows, now: inAnHour() });
+  expect(isOpen()).toBe(true);
+  expect(reopenNotices(index().events[EPIC])).toEqual([expect.any(String), expect.stringContaining('still owed')]);
+  expect(send.mock.calls.map((c) => c[1])).toEqual([prompt, prompt]);
+  expect(entries()).toEqual([]);
+
+  pendingSettles.add({ cwd, epicId: EPIC });
+  await rearm({ send, rows });
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+test('closed by hand and a new job result before the retry: the message stays and arrives once', async () => {
+  const { rows, send, prompt } = await refusedExpiredDigest();
+  closeByHand();
+  pendingSettles.add({ cwd, epicId: EPIC });
+  expect(entries()).toMatchObject([{ attempts: 0, undelivered: { prompt } }]);
+  await rearm({ send, rows });
+  expect(send.mock.calls.map((c) => c[1])).toEqual([prompt, prompt]);
+  expect(entries()).toEqual([]);
+});
+
+test("a refused 'REPLY OWED' prompt reopens a session that was closed by hand", async () => {
+  closeSession({ source, events: [verdictEvent('verified')] });
+  pendingSettles.add({ cwd, epicId: EPIC });
+  const sendReply = vi.fn(async () => ({ ok: false, error: 'reply limit reached' }));
+  const send = refuseOnce();
+  await rearm({ send, sendReply });
+  closeByHand();
+  await rearm({ send, sendReply, now: inAnHour() });
+  expect(isOpen()).toBe(true);
+  const [first, second, ...more] = send.mock.calls.map((c) => c[1]);
+  expect(first).toContain('REPLY OWED');
+  expect(second).toBe(first);
+  expect(more).toEqual([]);
+  expect(sendReply).toHaveBeenCalledTimes(1);
+  expect(entries()).toEqual([]);
+});
+
+test('a reopen for a stored message that fails keeps the message and leaves one note', async () => {
+  const { rows, send, prompt } = await refusedExpiredDigest();
+  closeByHand();
+  const transcript = path.join(home, '.claude', 'projects', encodeCwd(cwd), `${SID}.jsonl`);
+  const bytes = fs.readFileSync(transcript);
+  fs.rmSync(transcript);
+  __resetCacheForTests();
+  await rearm({ send, rows, now: inAnHour() });
+  expect(isOpen()).toBe(false);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(entries()).toMatchObject([{ attempts: 2, undelivered: { prompt } }]);
+  const notes = (await needsYouStore.listNeedsYou({})).filter((i) => i.status === 'open');
+  expect(notes).toMatchObject([{ epicId: EPIC, title: expect.stringContaining('still owed') }]);
+
+  fs.writeFileSync(transcript, bytes);
+  __resetCacheForTests();
+  await rearm({ send, rows, now: inAnHour() });
+  expect(send.mock.calls.map((c) => c[1])).toEqual([prompt, prompt]);
+  expect(entries()).toEqual([]);
+});
+
+/** An open session whose digest says only that a check passed; the user closes it during the send. */
+async function refusedCleanDigest({ rows = [], ...overrides } = {}) {
+  closeSession({ events: [verdictEvent('verified')] });
+  const { session, events } = readJson(epicMirrorPath(cwd, EPIC));
+  fs.writeFileSync(activeIndexPath(cwd), JSON.stringify({
+    sessions: { [EPIC]: { ...session, status: 'active', completedAt: null } }, events: { [EPIC]: events }, tombstones: {},
+  }));
+  pendingSettles.add({ cwd, epicId: EPIC });
+  const send = vi.fn(async () => { closeByHand(); return REFUSED; });
+  await rearm({ send, rows, ...overrides });
+  expect(send).toHaveBeenCalledTimes(1);
+  return send;
+}
+
+test('a clean digest refused during a close by hand is recorded on the archive, not reopened for', async () => {
+  const send = await refusedCleanDigest();
+  expect(entries()).toMatchObject([{ attempts: 1, undelivered: { onlyPassedChecks: true } }]);
+  await rearm({ send, now: inAnHour() });
+  expect(isOpen()).toBe(false);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(entries()).toEqual([]);
+  const { events } = readArchivedEpic(cwd, EPIC);
+  expect(events.filter((e) => /only passed checks/.test(e.text || ''))).toHaveLength(1);
+  expect(reopenNotices(events)).toEqual([]);
+});
+
+test.each([
+  ['a validator finding', { readVerdictFiles: () => [{ prd: CHECK, at: ago(1), findings: [{ severity: 'Minor', text: 'typo' }] }] }],
+  ['findings that cannot be read', { readVerdictFiles: () => { throw new Error('EIO'); } }],
+])('a digest of passed checks with %s has to be delivered', async (_name, overrides) => {
+  await refusedCleanDigest(overrides);
+  expect(entries()).toHaveLength(1);
+  expect(entries()[0].undelivered).not.toHaveProperty('onlyPassedChecks');
+});
+
+test('a stored message is dropped when the session is gone, but not while its file cannot be read', async () => {
+  const { rows, send } = await refusedExpiredDigest();
+  const files = [activeIndexPath(cwd), epicMirrorPath(cwd, EPIC)];
+  for (const f of files) fs.writeFileSync(f, '{ torn');
+  await rearm({ send, rows, now: inAnHour() });
+  expect(entries()).toMatchObject([{ attempts: 2, undelivered: expect.any(Object) }]);
+  for (const f of files) fs.rmSync(f);
+  await rearm({ send, rows, now: inAnHour() });
+  expect(entries()).toEqual([]);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+test('SM_EPIC_VALIDATION_DISABLE=1 does not drop a stored message', async () => {
+  const { rows, send } = await refusedExpiredDigest();
+  const before = entries();
+  process.env.SM_EPIC_VALIDATION_DISABLE = '1';
+  await rearm({ send, rows, now: inAnHour() });
+  expect(entries()).toEqual(before);
 });
 
 test('the heartbeat re-arms once per beat; a throw does not stop it', () => {

@@ -144,6 +144,7 @@ const epicValidationHook = require('./lib/epic/epicValidationHook.cjs');
 const pendingSettles = require('./lib/epic/pendingSettles.cjs');
 const { reopenEpicWithReason } = require('./lib/epic/epicReopen.cjs');
 const { readArchivedEpic } = require('./lib/epic/archivedEpicEvents.cjs');
+const { epicMirrorPath } = require('./lib/epic/epicStatusMirror.cjs');
 const prdCreate = require('./lib/prd/prdCreate.cjs');
 const { mcpReachWarnings } = require('./lib/prd/prdMcpReachWarnings.cjs');
 const { resolveProjectContext } = require('./lib/projectRootResolve.cjs');
@@ -6012,7 +6013,7 @@ const SETTLE_RETRY_RESULTS = new Set([
  * or keep it for a retry. `settleDeps` overrides epicSettleDeps.
  */
 async function runPendingSettle({ cwd, epicId, token }, settleDeps) {
-  /** @type {{ prompt: string, needsChat: boolean, digestKey?: string } | undefined} */
+  /** @type {{ prompt: string, needsChat: boolean, digestKey?: string, onlyPassedChecks?: boolean } | undefined} */
   let undelivered;
   const result = await epicValidationHook.runEpicSettle(
     { cwd, epicId, undelivered: pendingSettles.undeliveredFor({ cwd, epicId }) },
@@ -6025,7 +6026,12 @@ async function runPendingSettle({ cwd, epicId, token }, settleDeps) {
       },
     },
   );
-  if (!SETTLE_RETRY_RESULTS.has(result.reason) && !SETTLE_RETRY_RESULTS.has(result.action)) {
+  const hasMessage = pendingSettles.undeliveredFor({ cwd, epicId }) !== null;
+  // Turned off is no attempt: the message waits until settle runs are on again.
+  if (hasMessage && result.reason === 'disabled') return;
+  // The session's file is there but is no readable archive (yet), so the session is not gone.
+  const isUnreadable = hasMessage && result.reason === 'epic-not-active' && fs.existsSync(epicMirrorPath(cwd, epicId));
+  if (!isUnreadable && !SETTLE_RETRY_RESULTS.has(result.reason) && !SETTLE_RETRY_RESULTS.has(result.action)) {
     pendingSettles.done({ cwd, epicId, token });
     return;
   }

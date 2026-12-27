@@ -169,6 +169,45 @@ describe('wait fields at call time', () => {
     });
   });
 
+  describe('a repeated scheduler_create_prd', () => {
+    // The app found the PRD already there and echoes what that file holds.
+    const repeat = (held, asked) => {
+      reply = () => ({ ok: true, alreadyExisted: true, fileEcho: true, ...row({ slug: 'held', ...held }, 0) });
+      return call('scheduler_create_prd', prd(asked));
+    };
+
+    it.each([[WAIT], [HELD], [{}]])('is a normal success when the file holds the same %j', async (fields) => {
+      const r = await repeat(fields, fields);
+      expect(r.isError).toBeUndefined();
+      expect(textOf(r)).toContain('PRD file written');
+      expect(textOf(r)).not.toContain('differs');
+    });
+
+    it.each([
+      ['another preflight', { ...WAIT, preflight: 'test -f b.txt' }, WAIT, 'preflight'],
+      ['no preflight', {}, HELD, 'preflight'],
+      ['a preflight that was not asked for', HELD, {}, 'preflight'],
+      ['another waitsFor', { ...WAIT, waitsFor: 'a reply' }, WAIT, 'waitsFor'],
+      ['no waitUntil', { ...WAIT, waitUntil: null }, WAIT, 'waitUntil'],
+      ['nothing', {}, WAIT, 'preflight, waitsFor, waitUntil'],
+    ])('names the field when the file holds %s', async (_what, held, asked, fields) => {
+      const r = await repeat(held, asked);
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toContain('900-held.md');
+      expect(textOf(r)).toContain(`differs from this call in: ${fields}.`);
+      expect(textOf(r)).toContain('scheduler_update_prd');
+      expect(textOf(r)).not.toContain('WITHOUT');
+    });
+
+    it.each([[WAIT], [HELD], [{}]])('is a success with a note when an older app does not say what the file holds (%j)', async (asked) => {
+      reply = () => ({ ok: true, alreadyExisted: true, ...row({ slug: 'held' }, 0) });
+      const r = await call('scheduler_create_prd', prd(asked));
+      expect(r.isError).toBeUndefined();
+      expect(textOf(r)).toContain('Check the PRD');
+      expect(textOf(r)).not.toContain('WITHOUT');
+    });
+  });
+
   describe('scheduler_update_prd', () => {
     it('passes the fields on, and a blank value to clear one', async () => {
       expect((await update({ waitsFor: 'a reply', waitUntil: '' })).isError).toBeUndefined();

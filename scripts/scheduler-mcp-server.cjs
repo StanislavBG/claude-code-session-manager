@@ -1862,10 +1862,16 @@ function checkEntryWaits(entries) {
 
 // True when the app's echo of a written PRD lacks the wait fields asked for. A
 // missing key counts: that app does not know them, whatever version it reports.
-// A repeat of an earlier create wrote nothing, so its echo says nothing.
 function lostWaitFields(echo, wait) {
-  if (!wait || !echo || echo.alreadyExisted) return false;
+  if (!wait || !echo) return false;
   return (echo.waitsFor ?? null) !== wait.waitsFor || (echo.waitUntil ?? null) !== wait.waitUntil;
+}
+
+// A repeated create wrote nothing: the app echoes what the existing file holds.
+// Returns the names of the fields that differ from the ones this call asked for.
+function existingPrdDiffs(echo, preflight, wait) {
+  const asked = { preflight, waitsFor: wait?.waitsFor, waitUntil: wait?.waitUntil };
+  return Object.keys(asked).filter((k) => (echo[k] ?? null) !== (asked[k] ?? null));
 }
 
 // Advisory only: a PRD with a preflight that does not say what it waits for.
@@ -2380,12 +2386,22 @@ async function handleCallTool(request) {
         return errorResult(`scheduler_create_prd: the app wrote ${result?.filename ?? 'the PRD'} WITHOUT its mission loop, so it will run as an ordinary job. `
           + 'Cancel that PRD now with scheduler_cancel_job.');
       }
-      if (result?.ok !== false && single.expected.size && Object.prototype.hasOwnProperty.call(result ?? {}, 'preflight')
+      const repeated = result?.ok !== false && result?.alreadyExisted === true;
+      if (repeated && result.fileEcho === true) {
+        const diffs = existingPrdDiffs(result, single.expected.get(0), singleWait.expected.get(0));
+        if (diffs.length) {
+          const held = diffs.map((k) => `${k} ${result[k] == null ? 'not set' : JSON.stringify(result[k])}`).join(', ');
+          return errorResult(`scheduler_create_prd: nothing was written, because ${result.filename ?? 'this PRD'} already exists in this Epic. `
+            + `The existing PRD differs from this call in: ${diffs.join(', ')}. It holds: ${held}. `
+            + 'To change it, use scheduler_update_prd.');
+        }
+      }
+      if (!repeated && result?.ok !== false && single.expected.size && Object.prototype.hasOwnProperty.call(result ?? {}, 'preflight')
         && result.preflight !== single.expected.get(0)) {
         return errorResult(`scheduler_create_prd: the app wrote ${result.filename ?? 'the PRD'} WITHOUT its preflight, so it will run unheld. `
           + 'Set it now with scheduler_update_prd (preflight), or cancel that PRD.');
       }
-      if (result?.ok !== false && lostWaitFields(result, singleWait.expected.get(0))) {
+      if (!repeated && result?.ok !== false && lostWaitFields(result, singleWait.expected.get(0))) {
         return errorResult(`scheduler_create_prd: the app wrote ${result?.filename ?? 'the PRD'} WITHOUT its waitsFor and waitUntil; its preflight still holds it. `
           + 'Restart Session Manager into a newer build, then set them with scheduler_update_prd.');
       }
@@ -2396,6 +2412,10 @@ async function handleCallTool(request) {
         ? ' — PRD file written; the queue row is derived on the next scheduler reconcile pass, not by this call.'
         : '';
       let text = JSON.stringify(result) + note;
+      if (repeated && result.fileEcho !== true) {
+        text += '\nThis PRD already existed, and the running app is too old to say which preflight, waitsFor and waitUntil it holds. '
+          + 'Check the PRD with scheduler_get_prd.';
+      }
       // Warnings (PRD 1403 sizing + gate-and-files-in-PRD-body absent/none-gate
       // warnings) are advisory only — never block the write, just surfaced
       // here so the authoring session can decide to split or re-queue before

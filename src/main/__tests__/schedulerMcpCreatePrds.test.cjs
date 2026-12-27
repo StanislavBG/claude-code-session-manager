@@ -203,7 +203,7 @@ describe('scheduler_create_prd zod details', () => {
   });
 
   it('returns successful creates (incl. alreadyExisted) as non-errors', async () => {
-    for (const r0 of [{ ok: true, filename: '7-solo.md' }, { ok: true, alreadyExisted: true, filename: '7-solo.md' }]) {
+    for (const r0 of [{ ok: true, filename: '7-solo.md' }, { ok: true, alreadyExisted: true, fileEcho: true, filename: '7-solo.md' }]) {
       reply = r0;
       const r = await handleCallTool({ params: { name: 'scheduler_create_prd', arguments: prd('solo') } });
       expect(r.isError).toBeUndefined();

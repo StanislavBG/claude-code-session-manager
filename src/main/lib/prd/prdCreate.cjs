@@ -981,11 +981,11 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
       const dup = names.find((n) => n.endsWith('.md') && n.slice(0, -3).replace(/^\d+-/, '') === slug);
       if (dup) {
         let existingTitle = null;
-        let existingMission = false;
+        let existing = {};
         try {
           const text = await fsp.readFile(path.join(dir, dup), 'utf8');
+          existing = parsePrdFile(text).frontmatter;
           existingTitle = splitFrontmatter(text).fm.title ?? null;
-          existingMission = Boolean(parsePrdFile(text).frontmatter.mission);
         } catch { /* unreadable — treat as different */ }
         if (existingTitle !== null && String(existingTitle).trim() === String(input.title ?? '').trim()) {
           const existingSlug = dup.slice(0, -3);
@@ -1003,8 +1003,12 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
             epicId: input.sourcePromptId,
             enqueued: enqueuedExisting,
             note: 'PRD was not written again: this Epic already has that file with the same title, which usually means an earlier call\'s response was lost, so treat it as created.',
-            // What the file on disk holds, not what this call sent.
-            mission: existingMission,
+            // What the file on disk holds, not what this call sent; fileEcho tells the MCP server so.
+            fileEcho: true,
+            mission: Boolean(existing.mission),
+            preflight: existing.preflight ?? null,
+            waitsFor: existing.waitsFor ?? null,
+            waitUntil: existing.waitUntil ?? null,
             warnings: [],
           };
         }
@@ -1660,7 +1664,7 @@ function registerAdminRoute(adminHttp, remote) {
     // Mirror createPrd()'s own honest shape verbatim — never re-add a
     // 'status' field here. See createPrd's return above for why.
     sendJson(res, 200, {
-      ...(result.alreadyExisted ? { alreadyExisted: true } : {}),
+      ...(result.alreadyExisted ? { alreadyExisted: true, fileEcho: result.fileEcho === true } : {}),
       nn: result.nn,
       filename: result.filename,
       prdPath: result.prdPath ?? null,

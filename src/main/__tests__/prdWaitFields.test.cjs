@@ -8,10 +8,11 @@
 
 'use strict';
 
-import { test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { Readable } = require('node:stream');
 
 let tmpHome;
 let originalHome;
@@ -121,6 +122,43 @@ test('createPrd without the fields, or with blank ones, writes no key', async ()
   const p = path.join(cwd, r.filename);
   expect(fs.readFileSync(p, 'utf8')).not.toMatch(/^wait(sFor|Until):/m);
   expect(await readBack(p)).toEqual({ preflight: null, waitsFor: null, waitUntil: null });
+});
+
+describe('a repeated create', () => {
+  // Through the admin route, so the answer is what the MCP server receives.
+  async function repeat(fields) {
+    let handler;
+    prdCreate.registerAdminRoute({
+      registerRoute(_method, route, fn) { if (route === '/admin/scheduler/create-prd') handler = fn; },
+    }, { async allocateParallelGroup() { throw new Error('a repeat must not write'); } });
+    let status;
+    let out;
+    await handler(Readable.from([Buffer.from(JSON.stringify({
+      title: 'widget', slug: 'widget', goal: 'g', cwd, acceptanceCriteria: ['a'], implementationNotes: 'n',
+      sourcePromptId: 'test-epic-1', ...fields,
+    }))]), { writeHead(s) { status = s; }, end(b) { out = b; } });
+    return { status, body: JSON.parse(out) };
+  }
+
+  test('answers with the fields the existing file holds, not the ones sent', async () => {
+    writePrd(`preflight: "${PREFLIGHT}"\nwaitsFor: ${JSON.stringify(WAITS_FOR)}\nwaitUntil: ${day(5)}\n`);
+    const { status, body } = await repeat({ preflight: 'test -f other.txt', waitsFor: 'x', waitUntil: day(9) });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ alreadyExisted: true, fileEcho: true, preflight: PREFLIGHT, waitsFor: WAITS_FOR, waitUntil: day(5) });
+  });
+
+  test('answers null for each field the existing file lacks', async () => {
+    writePrd();
+    const { body } = await repeat({ preflight: PREFLIGHT, waitsFor: 'x' });
+    expect(body).toMatchObject({ alreadyExisted: true, fileEcho: true, preflight: null, waitsFor: null, waitUntil: null });
+  });
+
+  test('is a 409 when the existing file cannot be read', async () => {
+    fs.mkdirSync(file); // reading a directory fails for every user
+    const { status, body } = await repeat({ preflight: PREFLIGHT });
+    expect(status).toBe(409);
+    expect(body.error).toContain('already exists in this Epic as "4-widget.md"');
+  });
 });
 
 test('create and update refuse the same bad values with the same error, writing nothing', async () => {

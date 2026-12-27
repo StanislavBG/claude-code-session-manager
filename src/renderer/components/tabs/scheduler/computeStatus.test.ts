@@ -44,3 +44,23 @@ describe('computeStatus — utilization hold', () => {
     expect(r.line2).toMatch(/^weekly window — long hold, resets /)
   })
 })
+
+describe('computeStatus — outside waits', () => {
+  const runnable = { status: 'pending', slug: 'a', title: 'A' } as unknown as ScheduleJob
+  const waiting = {
+    status: 'pending', slug: 'b', title: 'B',
+    outsideWait: { waitsFor: 'the release', since: null, lastDate: null, rootSlug: 'b' },
+  } as unknown as ScheduleJob
+
+  it('only waiting jobs is idle', () => {
+    expect(run(snap({ jobs: [waiting] }))).toMatchObject({ kind: 'idle', line1: 'No work queued' })
+  })
+  it('one waiting and one runnable job counts 1 pending', () => {
+    expect(run(snap({ jobs: [waiting, runnable] })).line1).toBe('Auto · 1 pending · util 50%')
+  })
+  it('the running total leaves waiting jobs out', () => {
+    const running = { status: 'running', slug: 'c', title: 'C', startedAt: new Date(NOW).toISOString() } as unknown as ScheduleJob
+    const r = computeStatus({ snap: snap({ jobs: [waiting, runnable, running] }), now: NOW, avgDurationMs: 0, runningJobs: [running] })
+    expect(r.line1).toMatch(/^Running 1\/2 /)
+  })
+})

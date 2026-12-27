@@ -277,7 +277,7 @@ function rowTooltip(
 ): string {
   const label = epicStatusLabel(status)
   const detail =
-    status === 'queued' || status === 'failed' || status === 'attention'
+    status === 'queued' || status === 'failed' || status === 'attention' || status === 'active'
       ? epicQueuedDetail(epic.id, snapshots)
       : undefined
   const cli = agentCliLabel(epic.agentCli)

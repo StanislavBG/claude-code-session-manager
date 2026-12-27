@@ -34,7 +34,8 @@ export function computeStatus({
   let pendingCount = 0
   let completedCount = 0
   for (const j of jobs) {
-    if (j.status === 'pending') pendingCount++
+    // A job waiting only on something outside is not queued work.
+    if (j.status === 'pending') { if (!j.outsideWait) pendingCount++ }
     else if (j.status === 'completed') completedCount++
   }
   const runningCount = runningJobs.length

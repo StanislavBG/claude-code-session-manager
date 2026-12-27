@@ -115,6 +115,8 @@ export interface QueueSummary {
   needsReviewCount: number
   doneToday: number
   inFlight: number
+  /** Pending rows that wait only on something outside (`outsideWait`); in none of the queued counts. */
+  waiting: number
 }
 
 const DEFAULT_AVG_MS = 150_000
@@ -541,9 +543,10 @@ export function summarizeQueue(jobs: ScheduleJob[], now: number = Date.now()): Q
   const cj = canonicalizeDependsOn(jobs)
   const bySlug = new Map(cj.map((j) => [j.slug, j]))
   const today = new Date(now).toDateString()
-  let readyNow = 0, totalQueued = 0, failedCount = 0, needsReviewCount = 0, quarantined = 0, doneToday = 0, inFlight = 0
+  let readyNow = 0, totalQueued = 0, failedCount = 0, needsReviewCount = 0, quarantined = 0, doneToday = 0, inFlight = 0, waiting = 0
   for (const j of cj) {
     if (j.status === 'pending') {
+      if (j.outsideWait) { waiting++; continue }
       totalQueued++
       const d = j.dependsOn ?? []
       if (d.every((s) => bySlug.get(s) === undefined || bySlug.get(s)!.status === 'completed')) readyNow++
@@ -579,6 +582,7 @@ export function summarizeQueue(jobs: ScheduleJob[], now: number = Date.now()): Q
     needsReviewCount,
     doneToday,
     inFlight,
+    waiting,
   }
 }
 

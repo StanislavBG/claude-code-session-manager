@@ -121,7 +121,8 @@ export function epicDisplayStatus(epicId: string, snapshots: EpicSnapshots): Epi
   if (chatRunning || jobRunning) return 'running'
 
   const chatQueued = chat?.running === true && chatQueuedPosition > 0
-  const jobQueued = epicJobs.some((j) => j.status === 'pending')
+  // A job waiting only on something outside is not queued work.
+  const jobQueued = epicJobs.some((j) => j.status === 'pending' && !j.outsideWait)
   if (chatQueued || jobQueued) return 'queued'
 
   // Nothing in flight. The Epic's REAL state is what shows — it is 'active'
@@ -141,6 +142,8 @@ export function epicDisplayStatus(epicId: string, snapshots: EpicSnapshots): Epi
  * hover/hidden-when-idle tooltip can say something more specific than the
  * bare 'queued' chip label. Also covers 'failed'/'attention' — names the
  * responsible PRD slug so colour is never the only carrier of the signal.
+ * An 'active' Epic whose only pending jobs wait on something outside gets
+ * 'waiting for: <what>'.
  * Returns undefined for any other status (or when no queue signal is
  * currently present).
  */
@@ -164,9 +167,11 @@ export function epicQueuedDetail(epicId: string, snapshots: EpicSnapshots): stri
   if (chat?.running === true && chatQueuedPosition > 0) {
     return `queued — waiting on a session slot (position ${chatQueuedPosition})`
   }
-  if (epicJobs.some((j) => j.status === 'pending')) {
+  if (epicJobs.some((j) => j.status === 'pending' && !j.outsideWait)) {
     return 'queued — waiting for the scheduler'
   }
+  const waitsFor = new Set(epicJobs.flatMap((j) => (j.status === 'pending' && j.outsideWait ? [j.outsideWait.waitsFor] : [])))
+  if (waitsFor.size > 0) return `waiting for: ${[...waitsFor].join(', ')}`
   return undefined
 }
 

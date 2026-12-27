@@ -197,8 +197,15 @@ describe('summarizeQueue', () => {
     ]
     expect(summarizeQueue(js, NOW)).toEqual({
       readyNow: 1, totalQueued: 2, heldByDeps: 1, needsYou: 2, needsYouStage: 1,
-      failedCount: 1, needsReviewCount: 1, doneToday: 1, inFlight: 1,
+      failedCount: 1, needsReviewCount: 1, doneToday: 1, inFlight: 1, waiting: 0,
     })
+  })
+  it('jobs that wait only on something outside are counted as waiting, never as queued', () => {
+    const outsideWait = { waitsFor: 'the 0.166.0 release', since: null, lastDate: null, rootSlug: '1-a' }
+    const waits = [job('1-a', { outsideWait }), job('2-b', { dependsOn: ['1-a'], outsideWait })]
+    expect(summarizeQueue(waits, NOW)).toMatchObject({ readyNow: 0, totalQueued: 0, heldByDeps: 0, waiting: 2 })
+    expect(summarizeQueue([...waits, job('3-c'), job('4-d', { dependsOn: ['3-c'] })], NOW))
+      .toMatchObject({ readyNow: 1, totalQueued: 2, heldByDeps: 1, waiting: 2 })
   })
   it('needsYouStage is the lowest stage with an attention row; null when none', () => {
     const js = [job('1-a'), job('2-b', { dependsOn: ['1-a'] }), job('3-c', { status: 'failed', dependsOn: ['2-b'] })]

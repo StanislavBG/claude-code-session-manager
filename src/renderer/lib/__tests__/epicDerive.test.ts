@@ -260,6 +260,29 @@ describe('epicDerive.epicDisplayStatus', () => {
   })
 })
 
+describe('epicDerive outside waits', () => {
+  const wait = (slug: string, waitsFor: string) =>
+    makeJob({ slug, outsideWait: { waitsFor, since: null, lastDate: null, rootSlug: slug } })
+  const withJobs = (jobs: ScheduleJob[]) => makeSnapshots({ sessions: { 'epic-1': makeSession() }, jobs })
+
+  it('a session with only waiting jobs is not queued; the detail says what they wait for', () => {
+    const snapshots = withJobs([wait('100-a', 'the 0.166.0 release'), wait('101-b', 'the 0.166.0 release')])
+    expect(epicDisplayStatus('epic-1', snapshots)).toBe('active')
+    expect(epicQueuedDetail('epic-1', snapshots)).toBe('waiting for: the 0.166.0 release')
+  })
+
+  it('names each different outside event once', () => {
+    const snapshots = withJobs([wait('100-a', 'the release'), wait('101-b', 'a reply'), wait('102-c', 'the release')])
+    expect(epicQueuedDetail('epic-1', snapshots)).toBe('waiting for: the release, a reply')
+  })
+
+  it('one waiting and one runnable job is still queued', () => {
+    const snapshots = withJobs([wait('100-a', 'the release'), makeJob({ slug: '101-b' })])
+    expect(epicDisplayStatus('epic-1', snapshots)).toBe('queued')
+    expect(epicQueuedDetail('epic-1', snapshots)).toBe('queued — waiting for the scheduler')
+  })
+})
+
 describe('epicDerive.epicQueuedDetail', () => {
   it('names the session-slot pool when the chat run is queued behind it, with position', () => {
     const snapshots = makeSnapshots({

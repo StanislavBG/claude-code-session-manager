@@ -299,7 +299,7 @@ export function SchedulerTopBands({ scopeCwd, subView, onSubView, filterText, on
   const paused = snapshot.paused
   const word = wordFor(verdict?.kind ?? null, !!paused, summary.inFlight)
   const tone = WORD_TONE[word]
-  const pending = jobs.filter((j) => j.status === 'pending').length
+  const pending = jobs.filter((j) => j.status === 'pending' && !j.outsideWait).length
   const running = jobs.filter((j) => j.status === 'running').length
   const status = computeStatus({ snap: { ...snapshot, jobs }, now, avgDurationMs: 0, runningJobs: jobs.filter((j) => j.status === 'running') })
   const verdictHeadline = health?.unknown
@@ -342,7 +342,7 @@ export function SchedulerTopBands({ scopeCwd, subView, onSubView, filterText, on
           {word}
         </span>
         <span className="font-mono text-[12px] text-fg-faint whitespace-nowrap" data-testid="scheduler-meta">
-          {summary.inFlight} in flight · {summary.heldByDeps} held · last batch {lastBatch}
+          {summary.inFlight} in flight · {summary.heldByDeps} held{summary.waiting > 0 ? ` · ${summary.waiting} waiting` : ''} · last batch {lastBatch}
         </span>
         <InfoDot title={infoTitle} testId="scheduler-verdict-info" popoverTestId="scheduler-info-popover">
           {/* Click popover (never hover): the verdict/diagnostic text plus the former LEARN content. */}

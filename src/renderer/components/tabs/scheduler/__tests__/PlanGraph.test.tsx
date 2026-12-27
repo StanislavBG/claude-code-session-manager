@@ -72,6 +72,8 @@ function mount(jobs: ScheduleJob[], props: Record<string, unknown> = {}) {
 let slot: HTMLElement | null = null
 
 const q = (el: ParentNode, sel: string) => Array.from(el.querySelectorAll<HTMLElement>(sel))
+/** Finished plans are left out by default. */
+const showFinished = (el: ParentNode) => act(() => el.querySelector<HTMLElement>('[data-testid="finished-plans-toggle"]')!.click())
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -124,6 +126,7 @@ describe('Graph mode — plan bands', () => {
       job({ slug: '3-done', epicId: 'c', status: 'completed', runId: 'r1', startedAt: '2026-01-01T00:00:00Z', finishedAt: '2026-01-01T00:01:00Z' }),
       job({ slug: '4-draft', epicId: 'd', status: 'quarantined' }),
     ])
+    showFinished(el)
     const byStatus = (s: string) => el.querySelector<HTMLElement>(`[data-plan-status="${s}"] [data-testid="plan-action"]`)!
     expect(byStatus('active').textContent).toBe('Pause plan')
     expect(byStatus('active').title).toMatch(/whole scheduler/i)
@@ -148,6 +151,7 @@ describe('Graph mode — plan bands', () => {
 
   it('collapses a done plan by default and toggles with the caret', () => {
     const el = mount([job({ slug: '3-done', status: 'completed' })])
+    showFinished(el)
     expect(el.querySelector('[data-testid="stage-column"]')).toBeNull()
     act(() => el.querySelector<HTMLElement>('[data-testid="plan-toggle"]')!.click())
     expect(el.querySelector('[data-testid="stage-column"]')).not.toBeNull()
@@ -196,6 +200,7 @@ describe('Graph mode — stage columns and rows', () => {
 
   it('labels a truncated all-done stage "+N done"', () => {
     const el = mount([job({ slug: '0-root', status: 'completed' }), ...Array.from({ length: 9 }, (_, i) => job({ slug: `${i + 1}-d`, status: 'completed', dependsOn: ['0-root'] }))])
+    showFinished(el)
     // Done plans start collapsed — expand.
     act(() => el.querySelector<HTMLElement>('[data-testid="plan-toggle"]')!.click())
     expect(el.querySelector('[data-testid="stage-footer"]')!.textContent).toBe('+4 done ▾')

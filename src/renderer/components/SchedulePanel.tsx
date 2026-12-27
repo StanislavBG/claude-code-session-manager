@@ -11,7 +11,7 @@ import { projectNameFromCwd, InfoDot } from './tabs/scheduler/sched-primitives'
 import { buildHeadChoicesBySlug, sectionHeadChoices } from './tabs/scheduler/DispositionControl'
 import { buildBacklogTree, flattenBacklogNodes } from '../lib/backlogTree'
 import { canonicalizeDependsOn } from '../lib/depSlugResolve'
-import { buildPlans } from '../lib/schedulerStages'
+import { buildPlans, type Plan } from '../lib/schedulerStages'
 import { mergeArchivedPlanRows } from '../lib/archivedPlanRows'
 import { useScheduledPrds } from '../lib/useScheduledPrds'
 import { PlanBand } from './tabs/scheduler/PlanBand'
@@ -74,6 +74,13 @@ function applyFilter(jobs: ScheduleJob[], filter: QueueFilter): ScheduleJob[] {
       tag.toLowerCase().includes(q)
     )
   })
+}
+
+/** Nothing left to run. Cancelled is tested first: a human's decision settles the row whatever its status. */
+function isFinishedPlan(plan: Plan): boolean {
+  return plan.stages.every((st) => st.rows.every(
+    (r) => r.cancelled === true || r.status === 'completed' || r.status === 'skipped',
+  ))
 }
 
 async function loadHidden(cwd: string | null): Promise<Set<string>> {
@@ -258,35 +265,54 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
   // and PrdRow's React.memo bails out. Declared before the early returns (rules of hooks).
   // Archived PRDs of already-visible Epics are merged back in so a finished plan keeps its done steps.
   const prds = useScheduledPrds(scopeCwd)
-  const graphJobs = useMemo(
-    () => applyFilter(mergeArchivedPlanRows(planJobs, prds, scopeCwd), filter),
-    [planJobs, prds, scopeCwd, filter],
-  )
+  const unfilteredJobs = useMemo(() => mergeArchivedPlanRows(planJobs, prds, scopeCwd), [planJobs, prds, scopeCwd])
+  const graphJobs = useMemo(() => applyFilter(unfilteredJobs, filter), [unfilteredJobs, filter])
   const cap = snap?.effectiveConcurrency?.cap
   const plans = useMemo(
     () => (planMode === 'list' ? [] : buildPlans(graphJobs, { sessions, avgDurationMs, concurrency: cap })),
     [planMode, graphJobs, sessions, avgDurationMs, cap],
   )
+  // Finished plans are left out unless asked for (the button, or the Completed filter). Judged on
+  // the WHOLE plan: a filter can leave only the done rows of a plan that still has work or a failure.
+  const [showFinished, setShowFinished] = useState(false)
+  const unfinishedSlugs = useMemo(() => {
+    const whole = planMode === 'list' || graphJobs === unfilteredJobs
+      ? plans
+      : buildPlans(unfilteredJobs, { sessions, avgDurationMs, concurrency: cap })
+    const slugs = new Set<string>()
+    for (const p of whole) {
+      if (isFinishedPlan(p)) continue
+      for (const st of p.stages) for (const r of st.rows) slugs.add(r.slug)
+    }
+    return slugs
+  }, [planMode, plans, graphJobs, unfilteredJobs, sessions, avgDurationMs, cap])
+  const unfinishedPlans = useMemo(
+    () => plans.filter((p) => p.stages.some((st) => st.rows.some((r) => unfinishedSlugs.has(r.slug)))),
+    [plans, unfinishedSlugs],
+  )
+  const completedFilter = filter.status === 'completed'
+  const finishedCount = completedFilter ? 0 : plans.length - unfinishedPlans.length
+  const shownPlans = showFinished || completedFilter ? plans : unfinishedPlans
   // Page index is ephemeral React state (never persisted — a reload has no business restoring
-  // "page 3"). Resets to page 1 whenever the plan set's identity changes: project switch, filter
+  // "page 3"). Resets to page 1 whenever the shown plans' identity changes: project switch, filter
   // change, plan count change, or — since sort order is newest-first — a plan reordering (e.g. one
   // just got a PRD appended and bubbled to the top) even when the count stays the same.
   const [plansPage, setPlansPage] = useState(1)
-  const plansIdentity = plans.map((p) => `${p.epicId ?? ''}#${p.waveIndex}`).join(',')
+  const plansIdentity = shownPlans.map((p) => `${p.epicId ?? ''}#${p.waveIndex}`).join(',')
   useEffect(() => { setPlansPage(1) }, [scopeCwd, filter.status, filter.text, plansIdentity])
-  const plansPageCount = Math.max(1, Math.ceil(plans.length / PLAN_PAGE_SIZE))
+  const plansPageCount = Math.max(1, Math.ceil(shownPlans.length / PLAN_PAGE_SIZE))
   const plansPageClamped = Math.min(plansPage, plansPageCount)
   const pagedPlans = useMemo(
-    () => plans.slice((plansPageClamped - 1) * PLAN_PAGE_SIZE, plansPageClamped * PLAN_PAGE_SIZE),
-    [plans, plansPageClamped],
+    () => shownPlans.slice((plansPageClamped - 1) * PLAN_PAGE_SIZE, plansPageClamped * PLAN_PAGE_SIZE),
+    [shownPlans, plansPageClamped],
   )
   // Stable per-row listIndex (DOM order) for the arrow-key handler, and per-row attach-behind targets.
   const indexBySlug = useMemo(() => {
     const m = new Map<string, number>()
     let i = 0
-    for (const p of plans) for (const st of p.stages) for (const r of st.rows) m.set(r.slug, i++)
+    for (const p of shownPlans) for (const st of p.stages) for (const r of st.rows) m.set(r.slug, i++)
     return m
-  }, [plans])
+  }, [shownPlans])
   const headChoicesBySlug = useMemo(() => buildHeadChoicesBySlug(backlogSections), [backlogSections])
   // 'Clear completed' hides (renderer-side only) — shared with List mode via hiddenSlugs.
   const graphHidden = hiddenSlugs
@@ -538,7 +564,19 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
                 />
               ))}
             </div>
-            <Pager page={plansPageClamped} pageSize={PLAN_PAGE_SIZE} totalItems={plans.length} onPageChange={setPlansPage} />
+            <Pager page={plansPageClamped} pageSize={PLAN_PAGE_SIZE} totalItems={shownPlans.length} onPageChange={setPlansPage} />
+            {finishedCount > 0 && (
+              <div className="px-[18px] py-2">
+                <button
+                  type="button"
+                  data-testid="finished-plans-toggle"
+                  onClick={() => setShowFinished((v) => !v)}
+                  className="text-[12.5px] text-fg-dim hover:text-fg bg-transparent border-0 p-0 cursor-pointer font-medium"
+                >
+                  {showFinished ? 'Hide finished plans' : `Show ${finishedCount} finished plans`}
+                </button>
+              </div>
+            )}
           </div>
         )}
 

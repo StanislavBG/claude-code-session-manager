@@ -61,6 +61,7 @@ Read-only feeds: `schedule.queueHealth(scopeCwd)` on mount / scope change / ever
 | Clear completed (⋯ menu in Graph mode) | local: adds completed/failed slugs to `hiddenSlugs` + `localStorage['sm.scheduler.hiddenCompletedSlugs']`. **No API.** | only when a completed/skipped job is visible | — |
 | N hidden · un-hide | local: clears `hiddenSlugs` | only when N > 0 | — |
 | Archive & clear queue… (⋯ menu in Graph mode) | `window.confirm` → `schedule.clearQueue()`; `!r.ok` → toast | disabled when every job is running | — |
+| Show N finished plans / Hide finished plans (below the plans; Graph and Critical path) | local, in memory only: shows or hides plans whose every row is completed, skipped or cancelled. **No API.** | only when N > 0; hidden under the Completed status filter, which shows them already | `finished-plans-toggle` |
 | Plan caret | local expand/collapse (ACTIVE/QUEUED open, DONE/DRAFT collapsed by default) | never | `plan-toggle` |
 | Plan action: ACTIVE **Pause plan** | `schedule.pause()` — **machine-wide** (no per-plan pause exists) | — | `plan-action` |
 | Plan action: QUEUED **Run now** | `schedule.forceTick()` — **machine-wide**, not this plan | — | `plan-action` |

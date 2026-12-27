@@ -81,7 +81,9 @@ beforeEach(async () => {
 afterEach(() => { act(() => root.unmount()); container.remove() })
 
 describe('Scheduler 2A density (class-set approach — jsdom has no layout)', () => {
-  it('fixture renders 3 plan bands', () => {
+  it('fixture renders 3 plan bands, the finished one only on request', () => {
+    expect(container.querySelectorAll('[data-testid="plan-band"]')).toHaveLength(2)
+    act(() => one('[data-testid="finished-plans-toggle"]').click())
     expect(container.querySelectorAll('[data-testid="plan-band"]')).toHaveLength(3)
   })
 

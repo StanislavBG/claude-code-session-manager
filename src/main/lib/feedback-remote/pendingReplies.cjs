@@ -25,11 +25,13 @@
  * util/atomicFs.cjs.
  *
  * Single writer: crossProjectReply.cjs is the ONLY caller of addPendingReply,
- * replacePendingReply, markReplySendStarted and markReplyDelivered; everything
- * else reads.
+ * replacePendingReply, markReplySendStarted and markReplyDelivered. The one other
+ * writer is removeForSession, which deletes a purged session's entries; its only
+ * caller is the purge (epic/epicPurge.cjs). Everything else reads.
  */
 
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const path = require('node:path');
 const { writeJsonAtomicSync, readJsonOrSync } = require('../util/atomicFs.cjs');
 const { schedulerHome } = require('../scheduler/schedulerPaths.cjs');
@@ -256,6 +258,54 @@ function markReplyDelivered(id, { version, result, textLanded = false } = {}) {
   return next;
 }
 
+/**
+ * Strict read for a deletion: every raw entry, or null when the file is missing.
+ * Throws where readEntries would answer "empty", so a purge cannot report
+ * success while the texts stay. The message never quotes the file's content.
+ */
+function readRawEntriesStrict(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw new Error(`pendingReplies: cannot read ${file} (${err.code || err.message})`);
+  }
+  let doc;
+  try { doc = JSON.parse(text); } catch { throw new Error(`pendingReplies: cannot parse ${file}`); }
+  if (!doc || !Array.isArray(doc.entries)) throw new Error(`pendingReplies: no entries array in ${file}`);
+  return doc.entries;
+}
+
+/**
+ * Delete every entry, whatever its state, that a session holds as replier
+ * (replierCwd + yId) or as asker (thread.cwd + thread.epicId / claudeSessionId).
+ * `isThisProject(folder)` tells the session's project apart; it is never asked
+ * about a missing or empty folder. An entry without a string id stays, uncounted.
+ * Synchronous from read to write, so no other writer can come in between.
+ * Throws, changing nothing, when the file exists but is not a readable ledger.
+ * @param {{ ids: string[], isThisProject: (cwd: string) => boolean, dryRun?: boolean }} options
+ * @returns {{ removed: number, file: string }} dryRun gives the same answer and writes nothing.
+ */
+function removeForSession({ ids, isThisProject, dryRun = false }) {
+  const file = ledgerPath();
+  const wanted = new Set(ids.filter((id) => typeof id === 'string' && id !== ''));
+  if (!wanted.size) return { removed: 0, file };
+  const entries = readRawEntriesStrict(file);
+  if (!entries) return { removed: 0, file };
+  const isOwn = (cwd) => typeof cwd === 'string' && cwd !== '' && isThisProject(cwd);
+  const isOfSession = (e) => {
+    if (!e || typeof e.id !== 'string') return false;
+    if (wanted.has(e.yId) && isOwn(e.replierCwd)) return true;
+    const t = e.thread;
+    return !!t && (wanted.has(t.epicId) || wanted.has(t.claudeSessionId)) && isOwn(t.cwd);
+  };
+  const keep = entries.filter((e) => !isOfSession(e));
+  const removed = entries.length - keep.length;
+  if (removed && !dryRun) writeEntries(keep);
+  return { removed, file };
+}
+
 module.exports = {
   addPendingReply,
   replacePendingReply,
@@ -265,6 +315,7 @@ module.exports = {
   countPendingForThread,
   listPendingForThread,
   markReplyDelivered,
+  removeForSession,
   MAX_DELIVERY_ATTEMPTS,
   ledgerPath,
   buildEntry,

@@ -281,3 +281,94 @@ test('nothing takes the start stamp back: a failed attempt keeps it, whatever op
   }
   expect(ledger.markReplyDelivered(e.id, { version: '0.142.0', result: { ok: true } })).toMatchObject({ sendStartedAt });
 });
+
+/** Stands in for the purge's project test: only '/p/b' is the purged project. */
+const isPB = (dir) => dir === '/p/b';
+const elsewhere = { cwd: '/p/a', epicId: 'epic-x', claudeSessionId: 'sess-x' };
+const readRaw = () => fs.readFileSync(ledger.ledgerPath(), 'utf8');
+const idsOnDisk = () => JSON.parse(readRaw()).entries.map((e) => e.id);
+
+test('removeForSession drops the waiting, delivered and given-up entries of a session, as replier and as asker', () => {
+  const other1 = ledger.addPendingReply(entry({ yId: 'epic-other' }));
+  const waiting = ledger.addPendingReply(entry());
+  const delivered = ledger.addPendingReply(entry());
+  ledger.markReplyDelivered(delivered.id, { version: '0.142.0', result: { ok: true } });
+  const gaveUp = ledger.addPendingReply(entry());
+  for (let i = 0; i < ledger.MAX_DELIVERY_ATTEMPTS; i++) {
+    ledger.markReplyDelivered(gaveUp.id, { result: { ok: false, error: 'x' } });
+  }
+  // Asker by Epic id, then by chat session id; the replier is another project.
+  ledger.addPendingReply(entry({ replierCwd: '/p/c', yId: 'z', thread: { cwd: '/p/b', epicId: 'epic-y' } }));
+  ledger.addPendingReply(entry({ replierCwd: '/p/c', yId: 'z', thread: { cwd: '/p/b', claudeSessionId: 'sess-y' } }));
+  // The same ids under another project, as replier and as asker.
+  const foreignReplier = ledger.addPendingReply(entry({ replierCwd: '/p/c' }));
+  const foreignAsker = ledger.addPendingReply(entry({
+    yId: 'z', thread: { cwd: '/p/a', epicId: 'epic-y', claudeSessionId: 'sess-y' },
+  }));
+  const other2 = ledger.addPendingReply(entry({ yId: 'epic-other' }));
+  const kept = [other1, foreignReplier, foreignAsker, other2];
+
+  const args = { ids: ['epic-y', 'sess-y'], isThisProject: isPB };
+  const before = readRaw();
+  expect(ledger.removeForSession({ ...args, dryRun: true })).toEqual({ removed: 5, file: ledger.ledgerPath() });
+  expect(readRaw()).toBe(before);
+
+  expect(ledger.removeForSession(args)).toEqual({ removed: 5, file: ledger.ledgerPath() });
+  expect(JSON.parse(readRaw())).toEqual({ version: ledger.STORE_VERSION, entries: kept });
+
+  // Late calls for a removed entry: unknown id, and it stays gone.
+  const after = readRaw();
+  expect(ledger.markReplySendStarted(waiting.id, { version: '0.142.0' })).toBeNull();
+  expect(ledger.markReplyDelivered(waiting.id, { version: '0.142.0', result: { ok: true } })).toBeNull();
+  expect(ledger.replacePendingReply(waiting.id, entry())).toBeNull();
+  expect(readRaw()).toBe(after);
+  expect(ledger.removeForSession(args).removed).toBe(0);
+  expect(readRaw()).toBe(after);
+});
+
+test('removeForSession: a missing or empty folder is never this project, and ids of null match nothing', () => {
+  const kept = [
+    entry({ replierCwd: undefined, thread: undefined }),
+    entry({ replierCwd: '', thread: { cwd: '', epicId: 'epic-y' } }),
+    entry({ yId: undefined, thread: { cwd: '/p/b' } }),
+  ].map((e) => ledger.addPendingReply(e).id);
+  const before = readRaw();
+  // The purge tests for "another project", so its negation is true for an empty folder.
+  const r = ledger.removeForSession({ ids: ['epic-y', null, undefined, ''], isThisProject: (d) => !d || isPB(d) });
+  expect(r.removed).toBe(0);
+  expect(idsOnDisk()).toEqual(kept);
+  expect(readRaw()).toBe(before);
+});
+
+test('removeForSession keeps, uncounted and in place, an entry the normal read drops', () => {
+  const noId = { replierCwd: '/p/b', yId: 'epic-y', message: 'no id' };
+  const mine = { ...noId, id: 'a' };
+  const other = { ...noId, id: 'b', yId: 'epic-other', thread: elsewhere };
+  fs.writeFileSync(ledger.ledgerPath(), JSON.stringify({ version: 1, entries: [noId, null, mine, 'text', other] }));
+  expect(ledger.removeForSession({ ids: ['epic-y'], isThisProject: isPB }).removed).toBe(1);
+  expect(JSON.parse(readRaw()).entries).toEqual([noId, null, 'text', other]);
+});
+
+test('removeForSession throws with the file path on a corrupt or unreadable file and changes nothing', () => {
+  const file = ledger.ledgerPath();
+  const run = (dryRun) => () => ledger.removeForSession({ ids: ['epic-y'], isThisProject: isPB, dryRun });
+  for (const bad of ['{not json', '', 'null', '[]', '{"entries":"nope"}']) {
+    fs.writeFileSync(file, bad);
+    for (const dryRun of [true, false]) expect(run(dryRun)).toThrow(file);
+    expect(readRaw()).toBe(bad);
+  }
+  fs.rmSync(file);
+  fs.mkdirSync(file); // exists, but cannot be read as a file
+  expect(run(false)).toThrow(file);
+  expect(fs.statSync(file).isDirectory()).toBe(true);
+});
+
+test('removeForSession: a missing file or no ids removes nothing and writes nothing', () => {
+  const none = { removed: 0, file: ledger.ledgerPath() };
+  expect(ledger.removeForSession({ ids: ['epic-y'], isThisProject: isPB })).toEqual(none);
+  expect(fs.existsSync(ledger.ledgerPath())).toBe(false);
+  ledger.addPendingReply(entry());
+  const before = readRaw();
+  expect(ledger.removeForSession({ ids: [], isThisProject: isPB })).toEqual(none);
+  expect(readRaw()).toBe(before);
+});

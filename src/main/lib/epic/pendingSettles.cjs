@@ -110,6 +110,11 @@ function undeliveredFor({ cwd, epicId }) {
   return readLive(Date.now()).find((e) => isSame(e, { cwd, epicId }))?.undelivered ?? null;
 }
 
+/** True while a session still has to be judged. */
+function has({ cwd, epicId }) {
+  return readLive(Date.now()).some((e) => isSame(e, { cwd, epicId }));
+}
+
 /** The sessions to judge at `now` (epoch milliseconds); undelivered is null when there is none. */
 function due(now) {
   return readLive(now)
@@ -119,4 +124,4 @@ function due(now) {
     }));
 }
 
-module.exports = { MAX_ATTEMPTS, add, done, retryLater, setUndelivered, undeliveredFor, due };
+module.exports = { MAX_ATTEMPTS, add, done, retryLater, setUndelivered, undeliveredFor, has, due };

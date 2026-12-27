@@ -1237,7 +1237,8 @@ function composeClosedSessionMessage(results) {
  *
  * Returns deliverAuthorizedReply's result when sent; { ok: true, skipped } with
  * 'not-cross-project' | 'checks-not-passed' | 'already-replied' | 'reply-pending'
- * when there is nothing to send; { ok: false, error } when refused (cap, bad
+ * when nothing was sent. 'checks-not-passed' (also for empty results) always means
+ * that a reply is still owed. { ok: false, error } when refused (cap, bad
  * thread) or failed. Never throws. deps: as deliverAuthorizedReply.
  */
 async function sendClosedSessionReply({ cwd, epicId, results } = {}, deps = {}) {
@@ -1257,19 +1258,20 @@ async function closedSessionReply({ cwd, epicId, results }, deps) {
   if (!y) return bad(404, `unknown session ${epicId}`);
   const resolved = resolveThread(y.source);
   if (!resolved.ok) return { ok: true, skipped: 'not-cross-project' };
-  // The message says every check passed, so it goes only when that is true.
-  const checks = Array.isArray(results) ? results : [];
-  if (!checks.length || !checks.every((r) => r && String(r.verdict).toLowerCase() === 'verified')) {
-    return { ok: true, skipped: 'checks-not-passed' };
-  }
   const { thread: rt, legacy } = resolved;
-  const target = resolveTargetCwd(rt, legacy, replierCwd);
-  if (!target.ok) return target;
+  const checks = Array.isArray(results) ? results : [];
 
   return withThreadLock(`${realOr(replierCwd)}\u0000${epicId}`, async () => {
     const receipts = readReceipts(replierCwd, epicId);
     if (receipts.some((e) => e.reply && e.reply.outcome === 'done')) return { ok: true, skipped: 'already-replied' };
     if (countPendingForThread(replierCwd, epicId) > 0) return { ok: true, skipped: 'reply-pending' };
+    // The message says every check passed, so it goes only when that is true. Callers read
+    // this answer as "a reply is still owed": keep it after the two tests above.
+    if (!checks.length || !checks.every((r) => r && String(r.verdict).toLowerCase() === 'verified')) {
+      return { ok: true, skipped: 'checks-not-passed' };
+    }
+    const target = resolveTargetCwd(rt, legacy, replierCwd);
+    if (!target.ok) return target;
     if (receipts.length >= MAX_REPLIES_PER_THREAD) {
       return bad(429, `reply limit of ${MAX_REPLIES_PER_THREAD} reached for this thread`);
     }

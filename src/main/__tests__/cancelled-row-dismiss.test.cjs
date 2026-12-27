@@ -351,8 +351,8 @@ test('auto-dismiss skips a cancelled row that a pending row in another Epic depe
 });
 
 test('reconcile() runs auto-dismiss inside its mutate pass', async () => {
-  await seed([{ slug: '10-closed', cancelled: true }, { slug: '11-live' }]);
-  writeEpicStatuses({ [EPIC]: 'completed' });
+  await seed([{ slug: '10-closed', cancelled: true }, { slug: '11-live', epic: OTHER_EPIC }]);
+  writeEpicStatuses({ [EPIC]: 'completed', [OTHER_EPIC]: 'active' });
   await scheduler._mutateForTests((s) => scheduler.reconcile(s));
   expect(await jobOf('10-closed')).toBeUndefined();
   expect(cancelledFiles()).toEqual(['10-closed.md']);

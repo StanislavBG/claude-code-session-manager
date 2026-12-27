@@ -3252,7 +3252,9 @@ async function reconcilePass(state) {
   // Auto-dismiss cancelled rows of closed Epics (PRD 3492). In place on
   // state.jobs — this runs inside a mutate body, so it must never mutate().
   try {
-    const dismissResult = await queueOps.autoDismissCancelled(state);
+    const dismissResult = await queueOps.autoDismissCancelled(state, {
+      keepRow: (row) => settleStillReads(row, state.jobs),
+    });
     if (dismissResult.dismissed?.length > 0) {
       console.log(`[scheduler] auto-dismissed ${dismissResult.dismissed.length} cancelled row(s) of closed Epics: ${dismissResult.dismissed.join(', ')}`);
     }
@@ -5829,17 +5831,60 @@ function passedCheckResults({ cwd, epicId, verified, rows }) {
   });
 }
 
-/** The prompt a reopened session gets when the reply it owes could not be sent for it. */
-function owedReplyPrompt({ session, results, error }) {
+/**
+ * The checks of a closed session that were cancelled after its close and after its newest
+ * digest, and every check that passed since the close (an earlier digest may have used up
+ * its verdict). Throws when the archive is gone: the session was reopened meanwhile.
+ */
+function cancelledAfterClose({ cwd, epicId, settle, jobs, archive }) {
+  if (!settle.cancelled.length) return { cancelled: [], passedSlugs: [] };
+  if (!archive) throw new Error(`no archive of ${epicId}`);
+  const { session, events, archivedAt } = archive;
+  const newest = (times) => Math.max(-Infinity, ...times.map((at) => Date.parse(at)).filter(Number.isFinite));
+  const closedAt = newest([session.completedAt, session.archivedAt, archivedAt]);
+  const floor = Math.max(closedAt, newest(events.filter((e) => e?.outcome === 'digest').map((e) => e.at)));
+  const cancelled = jobs
+    .filter((r) => r && (r.epicId === epicId || r.sourcePromptId === epicId) && (r.cwd == null || r.cwd === cwd)
+      && settle.cancelled.includes(String(r.slug)) && Date.parse(r.cancelledAt) > floor)
+    .map((r) => ({ slug: r.slug, title: r.title || r.slug }));
+  const passedSlugs = [...new Set([
+    ...settle.verified,
+    ...events.filter((e) => e?.validation === 'verified' && typeof e.prdSlug === 'string' && Date.parse(e.at) > closedAt)
+      .map((e) => bareSlug(e.prdSlug)),
+  ])];
+  return { cancelled, passedSlugs };
+}
+
+/**
+ * The prompt a session gets when it is reopened for the reply it owes: that reply could not
+ * be sent for it (`error`), or its last waiting check was `cancelled`, so none was sent.
+ */
+function owedReplyPrompt({ session, results, cancelled, error }) {
   const source = session?.source || {};
   const asker = source.replyTo?.cwd || source.fromCwd;
-  return [
-    'REPLY OWED — the last waiting checks of this session passed after it was closed, but the reply it owes could not be sent. The session was reopened for that one step.',
-    `Reply owed to: ${asker || 'the project that asked for this work'}`,
-    `Error: ${error}`,
+  const owedTo = `Reply owed to: ${asker || 'the project that asked for this work'}`;
+  const passed = results.length ? [
     '',
     `Passed checks (${results.length}), already verified, do not run them again:`,
     ...results.map((r) => `- ${r.title} (${r.slug})${r.reason ? ` — ${clipLine(r.reason, 400)}` : ''}`),
+  ] : [];
+  if (cancelled.length) {
+    return [
+      'REPLY OWED — the last waiting check of this session was cancelled after it was closed, so the project that asked for the work got no reply. The session was reopened for that one step.',
+      owedTo,
+      '',
+      `Cancelled checks (${cancelled.length}), they gave no result, do not queue them again:`,
+      ...cancelled.map((c) => `- ${c.title} (${c.slug})`),
+      ...passed,
+      '',
+      "Send one honest reply with feedback_reply: say what was done, what was checked, and that the cancelled checks were not. Use outcome 'done' if the work itself was verified, else 'blocked'. If the reply is refused, tell the owner why.",
+    ].join('\n');
+  }
+  return [
+    'REPLY OWED — the last waiting checks of this session passed after it was closed, but the reply it owes could not be sent. The session was reopened for that one step.',
+    owedTo,
+    `Error: ${error}`,
+    ...passed,
     '',
     "Send the reply with feedback_reply, outcome 'done'. If it is refused again, tell the owner why.",
   ].join('\n');
@@ -5853,6 +5898,7 @@ function owedReplyPrompt({ session, results, error }) {
 function epicSettleDeps({ cwd }, { reopenDeps, reportDeps, sendReply, ...overrides } = {}) {
   const loadJobs = overrides.loadJobs || (async () => (await readQueue()).jobs || []);
   const loadHistory = overrides.loadHistory || (() => queueHistory.readHistory({ limit: 500 }));
+  const readClosedSession = overrides.readClosedSession || readArchivedEpic;
   // runEpicSettle gives onReopenFailed the check's reason, not why the reopen failed.
   let reopenError = null;
 
@@ -5880,23 +5926,41 @@ function epicSettleDeps({ cwd }, { reopenDeps, reportDeps, sendReply, ...overrid
   const onClosedClean = async ({ cwd: root, epicId, settle, waitsLeft }) => {
     if (waitsLeft) return;
     const send = sendReply || require('./lib/feedback-remote/crossProjectReply.cjs').sendClosedSessionReply;
-    const rows = [...(await loadJobs()), ...(await loadHistory())];
-    const results = passedCheckResults({ cwd: root, epicId, verified: settle.verified, rows });
-    const sent = await send({ cwd: root, epicId, results });
-    if (sent.ok) return;
+    const jobs = await loadJobs();
+    const { cancelled, passedSlugs } = cancelledAfterClose({
+      cwd: root, epicId, settle, jobs, archive: await readClosedSession(root, epicId),
+    });
+    const wasCancelled = cancelled.length > 0;
+    const results = passedCheckResults({
+      cwd: root, epicId,
+      verified: wasCancelled ? passedSlugs : settle.verified,
+      rows: [...jobs, ...(await loadHistory())],
+    });
+    // Not every check passed, so no 'done' reply: empty results only ask whether one is owed.
+    const sent = await send({ cwd: root, epicId, results: wasCancelled ? [] : results });
+    if (wasCancelled && !sent.ok) throw new Error(`could not tell whether a reply is owed: ${clipLine(sent.error, 500)}`);
+    if (sent.ok && !(wasCancelled && sent.skipped === 'checks-not-passed')) return;
 
-    const error = clipLine(sent.error, 500);
-    const res = await reopenSession({ cwd: root, epicId, reason: `The reply this session owes could not be sent: ${error}` });
+    const slugs = (list) => list.map((r) => r.slug).join(', ');
+    const error = wasCancelled ? 'its last waiting check was cancelled' : clipLine(sent.error, 500);
+    const res = await reopenSession({
+      cwd: root, epicId,
+      reason: wasCancelled
+        ? `The last waiting check was cancelled and this session still owes a reply: ${clipLine(slugs(cancelled), 300)}`
+        : `The reply this session owes could not be sent: ${error}`,
+    });
     if (!res.ok) {
       await noteReopenFailed({
         cwd: root, epicId,
         step: 'A closed session still owes a reply to another project',
-        what: `The reply could not be sent (${clipLine(error, 200)}), though its checks passed: ${results.map((r) => r.slug).join(', ')}`,
+        what: wasCancelled
+          ? `No reply was sent, because its last waiting check was cancelled: ${slugs(cancelled)}`
+          : `The reply could not be sent (${clipLine(error, 200)}), though its checks passed: ${slugs(results)}`,
       });
       throw new Error(`owed reply not sent (${error}) and session not reopened (${reopenError})`);
     }
     // After the reopen: sendEpicReport reads the chat's session id from the active index.
-    const prompt = owedReplyPrompt({ session: res.session, results, error });
+    const prompt = owedReplyPrompt({ session: res.session, results, cancelled, error });
     const report = await sendEpicReport({
       cwd: root, epicId, kind: 'settled', needsChat: true, prompt,
       extra: { origin: 'scheduler', heldKind: 'settle-digest' },
@@ -5927,7 +5991,7 @@ function epicSettleDeps({ cwd }, { reopenDeps, reportDeps, sendReply, ...overrid
       cwd, epicId: tabId, kind: 'settled', prompt, needsChat, extra: { ...(extra || {}), origin: 'scheduler' },
     }, { ...reportDeps, onStored }),
     appendResponseEvent: appendResponseEventIfKnown,
-    readClosedSession: readArchivedEpic,
+    readClosedSession,
     reopenSession,
     onClosedClean,
     onReopenFailed,
@@ -5981,6 +6045,37 @@ function defaultScheduleSettle({ cwd, epicId }) {
   // The timer below is lost when the app stops; this entry is not (rearmPendingSettles).
   const token = pendingSettles.add({ cwd, epicId });
   armPendingSettle({ cwd, epicId, token });
+}
+
+/**
+ * A cancelled row of a closed session stays in the queue until the session was judged: the
+ * settle run learns of the cancel from that row alone. True while a run is due, and while
+ * another job of the session is unfinished, because its end starts one.
+ */
+function settleStillReads(row, jobs) {
+  const { cwd, epicId } = row;
+  return pendingSettles.has({ cwd, epicId }) || jobs.some((j) => j.cwd === cwd && j.epicId === epicId
+    && (j.status === 'pending' || j.status === 'running' || runningSet.has(j.slug)));
+}
+
+/**
+ * After waiting rows were cancelled: arm one settle run per closed session among them, since
+ * no job of it may finish any more. An open session gets none. Never throws.
+ */
+function armSettleAfterCancel(rows, scheduleSettle = defaultScheduleSettle) {
+  const sessions = new Map();
+  for (const r of rows) {
+    const epicId = r.epicId || r.sourcePromptId;
+    const cwd = r.cwd || DEFAULT_PROJECT_CWD;
+    if (epicId) sessions.set(`${cwd}\0${epicId}`, { cwd, epicId });
+  }
+  for (const session of sessions.values()) {
+    try {
+      if (readArchivedEpic(session.cwd, session.epicId)) scheduleSettle(session);
+    } catch (e) {
+      console.error('[scheduler] settle after cancel not armed', session.epicId, e?.message ?? e);
+    }
+  }
 }
 
 /**
@@ -12242,7 +12337,7 @@ async function parkWaitingMission(job, runId) {
 }
 
 /** Cancels the pending and running children of cancelled missions. @returns {Promise<string[]>} */
-async function cancelMissionChildren(parents) {
+async function cancelMissionChildren(parents, { scheduleSettle } = {}) {
   const cancelled = [];
   for (const p of parents) {
     if (!p?.mission) continue;
@@ -12256,7 +12351,7 @@ async function cancelMissionChildren(parents) {
     }
     for (const j of jobs) {
       if (j.missionParent !== p.slug || j.cwd !== p.cwd || (j.status !== 'pending' && j.status !== 'running')) continue;
-      const res = await remote.cancelJob(j.slug, { cwd: j.cwd, dependents: { action: 'cascade' } });
+      const res = await remote.cancelJob(j.slug, { cwd: j.cwd, dependents: { action: 'cascade' }, scheduleSettle });
       if (res.ok) cancelled.push(j.slug);
       else console.warn(`[scheduler] ${j.slug}: child of the cancelled mission ${p.slug} not cancelled: ${res.error}`);
     }
@@ -19851,6 +19946,7 @@ const remote = {
       ? `cancelled via admin API, but landedCommit ${confirmedLandedCommit} resolves — verify before treating as done`
       : 'cancelled via admin API';
     const cancelledAt = new Date().toISOString();
+    const cancelledWaits = [];
     await mutate((s) => {
       // Dependents first (same mutate, so the target never lands cancelled
       // while its dependents still point at it).
@@ -19864,6 +19960,7 @@ const remote = {
         d.exitCode = d.exitCode ?? null;
         delete d.runtime;
         endMissionWait(d);
+        cancelledWaits.push(d);
       }
       // Mirror the rewritten dependsOn onto the rows now; reconcile() would
       // refresh it from the PRD file on its next pass anyway.
@@ -19874,6 +19971,7 @@ const remote = {
       const idx = s.jobs.findIndex((j) => j.slug === slug);
       if (idx < 0) return;
       const j = s.jobs[idx];
+      if (j.status === 'pending') cancelledWaits.push(j);
       transitionJob(j, targetStatus, { reason: cancelReason, source: 'remote:cancelJob' });
       j.error = cancelReason;
       j.cancelledAt = cancelledAt;
@@ -19886,6 +19984,7 @@ const remote = {
       delete j.runtime;
       endMissionWait(j);
     });
+    armSettleAfterCancel(cancelledWaits, opts.scheduleSettle);
     // Stamped before SIGTERM so finalizeJobWorktree (run on executor exit) sees it.
     if (wasRunning && pid) killOrphanClaudePid(pid);
     // While a mission's round is judged that pid is a maker that has ended.
@@ -19895,7 +19994,10 @@ const remote = {
     await broadcast({ flush: true });
     const result = { ok: true, slug, status: targetStatus, wasRunning, cwd: job.cwd ?? null, cancelledAt };
     // The parents are cancelled by now, so no pending dependent keeps a child from being cancelled.
-    const children = await cancelMissionChildren(state.jobs.filter((j) => ended.has(j.slug) && j.cwd === job.cwd));
+    const children = await cancelMissionChildren(
+      state.jobs.filter((j) => ended.has(j.slug) && j.cwd === job.cwd),
+      { scheduleSettle: opts.scheduleSettle },
+    );
     if (children.length) result.children = children;
     if (depPlan) {
       appendAuditEvent('job_cancel_dependents', {

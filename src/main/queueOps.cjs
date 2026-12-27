@@ -786,13 +786,14 @@ async function dismissCancelled(slug, cwd, opts = {}) {
 }
 
 /**
- * autoDismissCancelled(state) — reconcile-time pass. Runs INSIDE a mutate
+ * autoDismissCancelled(state, { keepRow }) — reconcile-time pass. Runs INSIDE a mutate
  * body, so it edits `state.jobs` in place and never calls mutate(). Dismisses
  * a cancelled row when its Epic is completed/archived and no pending row in
- * its project (any Epic) still depends on it. Kill switch:
+ * its project (any Epic) still depends on it. A row for which `keepRow(row)`
+ * is true stays for a later pass. Kill switch:
  * SM_CANCELLED_AUTODISMISS_DISABLE=1.
  */
-async function autoDismissCancelled(state) {
+async function autoDismissCancelled(state, { keepRow = () => false } = {}) {
   if (process.env.SM_CANCELLED_AUTODISMISS_DISABLE === '1') return { dismissed: [], skipped: 'disabled' };
   const jobs = Array.isArray(state?.jobs) ? state.jobs : [];
   const candidates = jobs.filter((j) => isCancelledRow(j) && j.epicId && j.cwd);
@@ -816,6 +817,7 @@ async function autoDismissCancelled(state) {
     const status = epicStatus(j.cwd, j.epicId);
     if (!CLOSED_EPIC_STATUSES.has(status)) continue;
     if (cancelDependents.findPendingDependents(jobs, j.slug, j.cwd).length > 0) continue;
+    if (keepRow(j)) continue;
     const move = await moveToCancelled(j.slug, j.cwd, ts);
     if (!move.ok) {
       logs.writeLine({ level: 'warn', scope: 'queueOps', message: `auto-dismiss: move failed for ${j.slug}`, meta: { error: move.error } });

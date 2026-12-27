@@ -1857,6 +1857,29 @@ test('sendClosedSessionReply: skipped for a session no project asked for, and un
   });
 });
 
+test('sendClosedSessionReply: checks-not-passed only while a reply is still owed', async () => {
+  await withSchedulerHome(async () => {
+    const d = deps('sent', { routeReport: ({ send }) => send() });
+    const ask = (b) => sendClosedSessionReply(owed(b, []), d);
+
+    const replied = await setup();
+    await sendFeedbackReply(input(replied.b), d);
+    closeY(replied.b);
+    expect(await ask(replied.b)).toEqual({ ok: true, skipped: 'already-replied' });
+
+    const pending = await setup();
+    await sendFeedbackReply(heldInput(pending.b, 'Live in v{version}.'), d);
+    closeY(pending.b);
+    expect(await ask(pending.b)).toEqual({ ok: true, skipped: 'reply-pending' });
+
+    // Owed also when the cap would refuse the reply: the caller decides what to do.
+    const capped = await setup();
+    for (let i = 0; i < MAX_REPLIES_PER_THREAD; i++) await sendFeedbackReply(input(capped.b, { message: `q${i}`, outcome: 'question' }), d);
+    closeY(capped.b);
+    expect(await ask(capped.b)).toEqual({ ok: true, skipped: 'checks-not-passed' });
+  });
+});
+
 test('sendClosedSessionReply: asker closed → the existing fallback, receipt on the archive', async () => {
   await withSchedulerHome(async () => {
     const { a, b } = await setup();

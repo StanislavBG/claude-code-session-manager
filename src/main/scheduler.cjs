@@ -141,6 +141,8 @@ const { postArtifactReadyNotice } = require('./lib/epic/artifactNotice.cjs');
 const { buildReviewNotice, selectDueReviewNotices, formatReviewNotice, holdMsFromEnv, buildPreflightHoldNotice, preflightHoldNoticeKey } = require('./lib/scheduler/reviewNotice.cjs');
 const { phaseOfJob } = require('./lib/phaseProjection.cjs');
 const epicValidationHook = require('./lib/epic/epicValidationHook.cjs');
+const { reopenEpicWithReason } = require('./lib/epic/epicReopen.cjs');
+const { readArchivedEpic } = require('./lib/epic/archivedEpicEvents.cjs');
 const prdCreate = require('./lib/prd/prdCreate.cjs');
 const { mcpReachWarnings } = require('./lib/prd/prdMcpReachWarnings.cjs');
 const { resolveProjectContext } = require('./lib/projectRootResolve.cjs');
@@ -5706,10 +5708,117 @@ async function sendEpicReport({ cwd, epicId, kind, prompt, extra, needsChat }, {
   return turn ? turn.finish(result) : result;
 }
 
-function defaultScheduleSettle({ cwd, epicId }) {
-  const deps = {
-    loadJobs: async () => (await readQueue()).jobs || [],
-    loadHistory: () => queueHistory.readHistory({ limit: 500 }),
+/** One line of at most `max` characters. */
+function clipLine(text, max) {
+  const line = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/** The checks a clean settle found passed, as sendClosedSessionReply takes them. */
+function passedCheckResults({ cwd, epicId, verified, rows }) {
+  const { readVerdictFiles } = require('./lib/epic/epicOutsideRead.cjs');
+  const saved = new Map(readVerdictFiles(cwd, epicId).map((v) => [v.prd, v]));
+  return verified.map((slug) => {
+    const row = rows.find((r) => r && r.title && bareSlug(r.slug) === slug
+      && (r.epicId === epicId || r.sourcePromptId === epicId) && (r.cwd == null || r.cwd === cwd));
+    const file = saved.get(slug);
+    return {
+      slug,
+      title: row?.title || slug,
+      verdict: 'verified',
+      reason: file?.verdict === 'VERIFIED' ? file.reason || '' : '',
+    };
+  });
+}
+
+/** The prompt a reopened session gets when the reply it owes could not be sent for it. */
+function owedReplyPrompt({ session, results, error }) {
+  const source = session?.source || {};
+  const asker = source.replyTo?.cwd || source.fromCwd;
+  return [
+    'REPLY OWED — the last waiting checks of this session passed after it was closed, but the reply it owes could not be sent. The session was reopened for that one step.',
+    `Reply owed to: ${asker || 'the project that asked for this work'}`,
+    `Error: ${error}`,
+    '',
+    `Passed checks (${results.length}), already verified, do not run them again:`,
+    ...results.map((r) => `- ${r.title} (${r.slug})${r.reason ? ` — ${clipLine(r.reason, 400)}` : ''}`),
+    '',
+    "Send the reply with feedback_reply, outcome 'done'. If it is refused again, tell the owner why.",
+  ].join('\n');
+}
+
+/**
+ * Live deps for epicValidationHook.runEpicSettle on one Epic. `overrides` replaces any
+ * of them, plus what they call: `reopenDeps` (reopenEpicWithReason's deps), `reportDeps`
+ * (sendEpicReport's) and `sendReply`.
+ */
+function epicSettleDeps({ cwd }, { reopenDeps, reportDeps, sendReply, ...overrides } = {}) {
+  const loadJobs = overrides.loadJobs || (async () => (await readQueue()).jobs || []);
+  const loadHistory = overrides.loadHistory || (() => queueHistory.readHistory({ limit: 500 }));
+  // runEpicSettle gives onReopenFailed the check's reason, not why the reopen failed.
+  let reopenError = null;
+
+  const reopenSession = async ({ cwd: root, epicId, reason }) => {
+    reopenError = null;
+    try {
+      const res = await reopenEpicWithReason({ cwd: root, epicId, reason, by: 'scheduler', deps: reopenDeps });
+      if (!res.ok) reopenError = res.message || res.code || 'refused';
+      return res;
+    } catch (e) {
+      reopenError = e?.message || String(e);
+      throw e;
+    }
+  };
+
+  const noteReopenFailed = async ({ cwd: root, epicId, step, what }) => {
+    // A closed session is not in the active index, so its chat id comes from the archive.
+    const sessionId = readArchivedEpic(root, epicId)?.session.claudeSessionId;
+    if (!sessionId) throw new Error(`no archived chat session id for ${epicId}`);
+    await needsYouStore.postSessionNote({
+      cwd: root, epicId, sessionId,
+      step: clipLine(step, 200),
+      why: `${clipLine(what, 600)}. The session could not be reopened: ${clipLine(reopenError || 'it is still closed', 300)}`,
+    });
+    if (mainWindow) sendIfAlive(mainWindow, 'needsYou:changed', {});
+  };
+
+  const onReopenFailed = ({ cwd: root, epicId, reason }) => noteReopenFailed({
+    cwd: root, epicId,
+    step: `A closed session needs a look: ${reason}`,
+    what: `After the session closed, ${reason}`,
+  });
+
+  // A throw leaves the settle unmarked, so the next one tries again.
+  const onClosedClean = async ({ cwd: root, epicId, settle, waitsLeft }) => {
+    if (waitsLeft) return;
+    const send = sendReply || require('./lib/feedback-remote/crossProjectReply.cjs').sendClosedSessionReply;
+    const rows = [...(await loadJobs()), ...(await loadHistory())];
+    const results = passedCheckResults({ cwd: root, epicId, verified: settle.verified, rows });
+    const sent = await send({ cwd: root, epicId, results });
+    if (sent.ok) return;
+
+    const error = clipLine(sent.error, 500);
+    const res = await reopenSession({ cwd: root, epicId, reason: `The reply this session owes could not be sent: ${error}` });
+    if (!res.ok) {
+      await noteReopenFailed({
+        cwd: root, epicId,
+        step: 'A closed session still owes a reply to another project',
+        what: `The reply could not be sent (${clipLine(error, 200)}), though its checks passed: ${results.map((r) => r.slug).join(', ')}`,
+      });
+      throw new Error(`owed reply not sent (${error}) and session not reopened (${reopenError})`);
+    }
+    // After the reopen: sendEpicReport reads the chat's session id from the active index.
+    const report = await sendEpicReport({
+      cwd: root, epicId, kind: 'settled', needsChat: true,
+      prompt: owedReplyPrompt({ session: res.session, results, error }),
+      extra: { origin: 'scheduler', heldKind: 'settle-digest' },
+    }, reportDeps);
+    if (report?.disposition === 'refused' || report?.disposition === 'unconfirmed') {
+      throw new Error(`owed-reply prompt not delivered: ${report.reason || report.disposition}`);
+    }
+  };
+
+  return {
     // Scheduler-internal mint: validate-sweep validator slugs are timestamped and
     // have collided across Epics before, so the cross-Epic duplicate guard is skipped.
     createPrd: (input) => prdCreate.createPrd(input, remote, { internalMint: true }),
@@ -5725,9 +5834,20 @@ function defaultScheduleSettle({ cwd, epicId }) {
     jobBudget: { factor: budget.JOB_BUDGET_FACTOR, ceilingMs: budget.JOB_BUDGET_CEILING_MS },
     sendPrompt: (tabId, prompt, extra, { onStored, needsChat } = {}) => sendEpicReport({
       cwd, epicId: tabId, kind: 'settled', prompt, needsChat, extra: { ...(extra || {}), origin: 'scheduler' },
-    }, { onStored }),
+    }, { ...reportDeps, onStored }),
     appendResponseEvent: appendResponseEventIfKnown,
+    readClosedSession: readArchivedEpic,
+    reopenSession,
+    onClosedClean,
+    onReopenFailed,
+    ...overrides,
+    loadJobs,
+    loadHistory,
   };
+}
+
+function defaultScheduleSettle({ cwd, epicId }) {
+  const deps = epicSettleDeps({ cwd });
   epicValidationHook.scheduleEpicSettle({ cwd, epicId }, (args) => epicValidationHook.runEpicSettle(args, deps));
 }
 
@@ -20048,6 +20168,7 @@ module.exports = {
   recordMissingReviewNotices,
   isNotifiableTerminalStatus,
   armSettleAfterValidatorBudgetKill,
+  epicSettleDeps,
   extractResultTextFromLog,
   extractStructuredOutputFromLog,
   extractModelFromLog,

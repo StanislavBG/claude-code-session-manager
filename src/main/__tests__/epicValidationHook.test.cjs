@@ -739,8 +739,10 @@ describe('runEpicSettle on a closed session', () => {
     ['a dependent of a same-named job in another project', [behind('21-next', '20-wait'), waited('20-wait', { cwd: '/other' })], waitedText('21-next')],
     ['a dependency cycle', [behind('21-next', '22-last'), behind('22-last', '21-next')], waitedText('21-next')],
   ])('expired wait, %s: the reopen reason names the job that waited', async (_name, jobs, reason) => {
-    const { deps } = closedDeps([], { jobs });
+    const { deps, calls } = closedDeps([], { jobs });
     expectReopened(deps, await run(deps), reason);
+    expect(deps.reopenSession.mock.calls[0][0].reason).toBe(reason);
+    expect(calls).toEqual(['reopen', 'digest', 'event']);
   });
 
   test('a finding with no readable time is new and is named in the digest', async () => {

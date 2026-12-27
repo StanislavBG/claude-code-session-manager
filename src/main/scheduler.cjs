@@ -4270,17 +4270,40 @@ function loadGateStallEvent(load, batch, lead) {
 function attachWindow(w) { mainWindow = w; }
 
 /**
+ * The outside waits among all queue rows (lib/epic/outsideWaits.cjs), keyed by
+ * the live row object, in the shape sent rows carry as `outsideWait`. Compute
+ * once per list; put it on copies only, never on a live row.
+ */
+function outsideWaitsByRow(jobs) {
+  return new Map(selectOutsideWaits({ jobs }).map(({ row, rootRow, rootSlug }) => {
+    const lastAt = waitLimit.lastWaitAt(rootRow);
+    return [row, {
+      waitsFor: rootRow.waitsFor || 'a condition checked by the scheduler',
+      since: rootRow.preflightHold.since ?? null,
+      lastDate: lastAt === null ? null : new Date(lastAt).toISOString(),
+      rootSlug,
+    }];
+  }));
+}
+
+/**
  * Build the snapshot payload consumed by both the `schedule:state` IPC
  * handler and the `schedule:state` broadcast event.
  */
 function buildScheduleStatePayload(state) {
+  const outsideWaits = outsideWaitsByRow(state.jobs);
   const payload = {
     config: state.config,
     // Cancelled rows ship as shallow copies marked `cancelled: true` (the one
     // rule in lib/scheduler/cancelledRow.cjs) so the renderer never re-derives
-    // it. Copies only — the live rows (and so queue.json) never carry the key.
+    // it; a row waiting on an outside event ships with `outsideWait` likewise.
+    // Copies only — the live rows (and so queue.json) never carry either key.
     jobs: Array.isArray(state.jobs)
-      ? state.jobs.map((j) => (isCancelledRow(j) ? { ...j, cancelled: true } : j))
+      ? state.jobs.map((j) => {
+        if (isCancelledRow(j)) return { ...j, cancelled: true };
+        const outsideWait = outsideWaits.get(j);
+        return outsideWait ? { ...j, outsideWait } : j;
+      })
       : state.jobs,
     lastRunAt: state.lastRunAt,
     // Distinct from lastRunAt (only stamped when a batch actually launches):
@@ -19336,6 +19359,7 @@ const remote = {
 
   async listJobs() {
     const state = await readQueue();
+    const outsideWaits = outsideWaitsByRow(state.jobs);
     // epicId + sourcePromptId are what epicOutsideState.buildKnownPrds joins
     // rows to an Epic on — dropping them made GET /admin/epic count no rows.
     return state.jobs.map((j) => ({
@@ -19348,6 +19372,7 @@ const remote = {
       sourcePromptId: j.sourcePromptId ?? null,
       phase: phaseOfJob(j),
       ...(isCancelledRow(j) ? { cancelled: true } : {}),
+      ...(outsideWaits.has(j) ? { outsideWait: outsideWaits.get(j) } : {}),
     }));
   },
 

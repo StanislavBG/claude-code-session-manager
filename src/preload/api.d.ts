@@ -1280,6 +1280,13 @@ export interface ScheduleJob {
    * must read this and never re-derive the rule. Never stored in queue.json.
    */
   cancelled?: boolean;
+  /**
+   * Present when this row waits only on an outside event: its own preflight, or
+   * a job (`rootSlug`) whose preflight is red. Set only by main on sent rows,
+   * from lib/epic/outsideWaits.cjs — read it, never re-derive it. Never stored
+   * in queue.json. `since` and `lastDate` are ISO times.
+   */
+  outsideWait?: { waitsFor: string; since: string | null; lastDate: string | null; rootSlug: string };
   macroId?: string | null;
   /** Content id of the AgentSnapshot the first dispatch pinned; a resume re-runs it, never the live persona. */
   agentSnapshotId?: string;

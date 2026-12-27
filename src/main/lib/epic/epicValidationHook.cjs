@@ -201,6 +201,7 @@ function buildSettledDigest(settle, { epicId, notValidatedReason, cwd, findings 
   const failed = s.failed || [];
   const parked = s.parked || [];
   const cancelled = s.cancelled || [];
+  const waitExpired = s.waitExpired || [];
   const notValidated = (s.uncovered || []).map((u) => (typeof u === 'string' ? u : u.slug));
   const held = Array.isArray(s.held) ? s.held : [];
   const head = held.length
@@ -231,6 +232,12 @@ function buildSettledDigest(settle, { epicId, notValidatedReason, cwd, findings 
     lines.push(
       '', `Cancelled (${cancelled.length}) — stopped by scheduler_cancel_job; only scheduler_reset_job revives them:`,
       ...cancelled.map((c) => `- ${c}`),
+    );
+  }
+  if (waitExpired.length) {
+    lines.push(
+      '', `Waited until the last date (${waitExpired.length}) — stopped because the precondition never came true. To wait again, set a new waitUntil with scheduler_update_prd, then scheduler_reset_job:`,
+      ...waitExpired.map((w) => `- ${w.slug}${w.reason ? ` — ${oneLine(w.reason)}` : ''}`),
     );
   }
   lines.push(...findingLines(findings));
@@ -483,7 +490,7 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
         try { (log || console).error('[epicValidationHook] digest event failed', epicId, e); } catch { /* noop */ }
       }
     };
-    const needsChat = [settle.failed, settle.parked, settle.cancelled, settle.held].some((l) => l?.length > 0);
+    const needsChat = [settle.failed, settle.parked, settle.cancelled, settle.waitExpired, settle.held].some((l) => l?.length > 0);
     let sent;
     try {
       sent = await sendPrompt(epicId, prompt, { origin: 'scheduler', heldKind: 'settle-digest' }, { onStored, needsChat });

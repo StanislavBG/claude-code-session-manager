@@ -4678,6 +4678,7 @@ function resetJobFields(job, errorMsg, opts = {}) {
   if (job.interrupted && typeof job.heldReason === 'string' && job.heldReason.startsWith('interrupted by a human')) delete job.heldReason;
   if (!transitionJob(job, 'pending', { reason: errorMsg ?? 'reset to pending', source: opts.source ?? 'resetJobFields' })) return false;
   delete job.cancelledAt;
+  delete job.waitExpiredAt;
   delete job.cancelledRunId;
   // A reset restarts from scratch: an interrupted session is not resumed.
   delete job.interrupted;
@@ -4821,6 +4822,23 @@ function resetRefusalMessage(status, { canForce } = {}) {
       : 'job was skipped — only scheduler_reset_job with force:true can run it again';
   }
   return `job status is "${status}" — it cannot be reset now`;
+}
+
+/**
+ * Why a person's reset of `job` is refused although its status allows one: its
+ * last wait date is over, so the next red check would stop it again at once.
+ * Null when the reset may go on (or its status refuses it anyway).
+ */
+function pastWaitRefusal(job, { force = false } = {}) {
+  if ((job.status === 'completed' || job.status === 'skipped') && !force) return null;
+  if (!waitLimit.isWaitUntilPast(job)) return null;
+  return `the last date this job may wait (waitUntil ${job.waitUntil}) is in the past — set a new waitUntil with scheduler_update_prd first, then reset it`;
+}
+
+/** A date just changed with scheduler_update_prd reaches the row only through a reconcile pass. */
+async function refreshPastWaitUntil(slug, cwd) {
+  const row = (await readQueue()).jobs.find((j) => prdPaths.jobMatchesSlugAndCwd(j, slug, cwd));
+  if (waitLimit.isWaitUntilPast(row)) await broadcast({ flush: true });
 }
 
 /**
@@ -11390,7 +11408,8 @@ const preflightCheckKey = (job, defaultCwd) => `${job.cwd || defaultCwd}::${job.
 /**
  * Run job.preflight (cwd = the job's project cwd, no shell) and record the
  * outcome on the queue row. Returns 'held' when the job must not launch
- * (check failed, or the hold is not yet due), else 'pass'. The first hold also
+ * (check failed, or the hold is not yet due), else 'pass'. A failed check past
+ * the row's last date stops it for good (stopExpiredWait). The first hold also
  * schedules a settle run for the row's Epic: it may be the last thing the Epic
  * was waiting to learn.
  */
@@ -11442,12 +11461,18 @@ async function runPreflightGateOnce(job, defaultCwd, { now = Date.now, scheduleS
   }
   const heldAt = now();
   let hold = null;
+  let stopped = [];
   let projectRows = [];
   await mutate((s) => {
-    const row = s.jobs.find((x) => x.slug === job.slug);
+    const row = s.jobs.find((x) => x.slug === job.slug && (x.cwd || defaultCwd) === (job.cwd || defaultCwd));
     hold = armPreflightHoldOnRow(row, prevHold, result, command, heldAt, `make \`${command}\` exit 0`);
+    stopped = stopExpiredWait(s.jobs, row, command, heldAt);
     projectRows = snapshotProjectRows(s.jobs, row || job);
   });
+  if (stopped.length) {
+    await finishExpiredWait(stopped, defaultCwd, scheduleSettle);
+    return 'held';
+  }
   job.preflightHold = hold;
   auditPreflightHold(job.slug, command, result, hold);
   await broadcast({ flush: true });
@@ -11547,11 +11572,60 @@ function armPreflightHoldOnRow(row, prevHold, result, command, heldAt, failText)
   const code = result.exitCode ?? (result.timedOut ? 'timeout' : 'null');
   const base = row ? (row.preflightHold || null) : (prevHold || null);
   const hold = preflightCheck.armPreflightHold(base, result, heldAt, failText);
+  // A hold saved before waitFrom existed starts its default wait now, not at `since`.
+  if (!hold.waitFrom) hold.waitFrom = new Date(heldAt).toISOString();
   if (row) {
     row.preflightHold = hold;
     row.heldReason = `waiting on precondition: ${command} exited ${code} — re-check at ${hold.nextAt}`;
   }
   return hold;
+}
+
+/** A row stopped for good runs no further mission round, so it no longer waits for child loops. */
+function endMissionWait(row) {
+  if (row.missionProgress?.status === 'waiting') row.missionProgress = { ...row.missionProgress, status: 'failed' };
+}
+
+/**
+ * Stop a pending row whose red check came after its last date (waitLimit.cjs),
+ * with every pending row behind it. Sync — call inside mutate(), after
+ * armPreflightHoldOnRow. Stamped cancelledAt: the work did not fail, so no
+ * automation may revive it. Returns copies of the stopped rows, [] when the row
+ * may still wait.
+ */
+function stopExpiredWait(jobs, row, command, checkedAt) {
+  if (!row || row.status !== 'pending') return [];
+  const lastAt = waitLimit.lastWaitAt(row);
+  if (lastAt === null || checkedAt <= lastAt) return [];
+  const error = waitLimit.waitExpiredError({ lastAt, waitsFor: row.waitsFor, command });
+  const projectRows = projectRowsFor(jobs, row.cwd || DEFAULT_PROJECT_CWD);
+  const behind = cancelDependents.findTransitiveDependents(projectRows, row.slug, null);
+  const at = new Date(checkedAt).toISOString();
+  const stop = (r, reason) => {
+    if (!transitionJob(r, 'failed', { reason, source: 'scheduler:wait-expired' })) return [];
+    Object.assign(r, { error: reason, cancelledAt: at, waitExpiredAt: at, finishedAt: at });
+    delete r.preflightHold;
+    delete r.heldReason;
+    endMissionWait(r);
+    return [{ ...r }];
+  };
+  return [
+    ...stop(row, error),
+    ...behind.flatMap((slug) => stop(projectRows.find((r) => r.slug === slug), `stopped because it depends on ${row.slug}, which ${error}`)),
+  ];
+}
+
+/** After stopExpiredWait's rows were saved: one settle run per session, which reports them. */
+async function finishExpiredWait(stopped, defaultCwd, scheduleSettle = defaultScheduleSettle) {
+  const [root, ...behind] = stopped;
+  console.log(`[scheduler] ${root.slug}: ${root.error}`);
+  try {
+    appendAuditEvent('preflight_wait_expired', { slug: root.slug, cwd: root.cwd ?? null, dependents: behind.map((r) => r.slug) });
+  } catch { /* audit must not break dispatch */ }
+  const bySession = new Map(stopped.map((r) => [r.epicId || r.sourcePromptId, r]));
+  for (const r of bySession.values()) startSettleAfterPreflightHold(r, defaultCwd, scheduleSettle);
+  await keepCancelledBranchesFromSweep(root.cwd || defaultCwd, stopped.map((r) => r.slug));
+  await broadcast({ flush: true });
 }
 
 function auditPreflightHold(slug, command, result, hold, extra = {}) {
@@ -13449,6 +13523,7 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
     }
     let preflightRerouteHold = null;
     let preflightRerouteRows = [];
+    let preflightRerouteStopped = [];
 
     let actuallyFailed = false;
     let failedJobSnapshot = null;
@@ -13662,9 +13737,14 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
             const failText = String(verifyResult.reason || '').replace(/^executor reported\s+/, '') || 'SCHEDULER_VERDICT: FAIL';
             if (jobLandedCommitThisRun) row.landedCommit = jobLandedCommitThisRun;
             if (resetJobFields(row, `preflight red after SCHEDULER_VERDICT: FAIL — ${failText}`, { source: 'scheduler:preflight-hold' })) {
-              preflightRerouteHold = armPreflightHoldOnRow(row, null, preflightRerouteResult, preflightRerouteCmd, Date.now(), failText);
-              preflightRerouteRows = snapshotProjectRows(s.jobs, row);
-              return; // row is pending + held; no park, no ladder
+              const heldAt = Date.now();
+              const hold = armPreflightHoldOnRow(row, null, preflightRerouteResult, preflightRerouteCmd, heldAt, failText);
+              preflightRerouteStopped = stopExpiredWait(s.jobs, row, preflightRerouteCmd, heldAt);
+              if (!preflightRerouteStopped.length) {
+                preflightRerouteHold = hold;
+                preflightRerouteRows = snapshotProjectRows(s.jobs, row);
+              }
+              return; // row is pending + held, or stopped at its last date; no park, no ladder
             }
           }
 
@@ -13974,7 +14054,8 @@ async function spawnJobUntracked(job, runId, runDir, defaultCwd, resumeTarget = 
       await prdPaths.archiveCompletedPrd(slug, cwd);
     }
     if (preflightRerouteHold) auditPreflightHold(job.slug, preflightRerouteCmd, preflightRerouteResult, preflightRerouteHold, { after: 'sentinel_fail' });
-    await broadcast({ flush: true });
+    if (preflightRerouteStopped.length) await finishExpiredWait(preflightRerouteStopped, defaultCwd);
+    else await broadcast({ flush: true });
     if (preflightRerouteHold) {
       await sendPreflightHoldNotice(job, preflightRerouteHold, preflightRerouteRows);
       // Every reroute ends a real run, so no first-attempt check here.
@@ -18179,9 +18260,12 @@ function registerScheduleHandlers() {
 
   ipcMain.handle('schedule:reset-job', validated(schemas.scheduleResetJob, async ({ slug, cwd }) => {
     if (!(await prdPaths.safeSlugPath(slug))) return { ok: false, error: 'invalid slug' };
+    await refreshPastWaitUntil(slug, cwd);
     const outcome = await mutate((state) => {
       const idx = state.jobs.findIndex((j) => prdPaths.jobMatchesSlugAndCwd(j, slug, cwd));
       if (idx < 0) return { kind: 'not-found' };
+      const pastWait = pastWaitRefusal(state.jobs[idx]);
+      if (pastWait) return { kind: 'past-wait', error: pastWait };
       // Guard is in resetJobFields: refuses to reset an already-'completed'
       // or already-'skipped' job without force:true (see its doc comment for
       // why each is refused). This handler never passes force — there is no
@@ -18194,6 +18278,7 @@ function registerScheduleHandlers() {
       return { kind: 'ok', cwd: state.jobs[idx].cwd };
     });
     if (outcome.kind === 'not-found') return { ok: false, error: 'not found' };
+    if (outcome.kind === 'past-wait') return { ok: false, error: outcome.error };
     if (outcome.kind === 'refused') {
       return { ok: false, error: resetRefusalMessage(outcome.status, { canForce: false }) };
     }
@@ -19221,6 +19306,7 @@ const remote = {
     if (!resolved.ok) {
       return { ok: false, error: resolved.reason === 'invalid-slug' ? 'invalid slug' : prdPaths.unknownSlugMessage(slug) };
     }
+    await refreshPastWaitUntil(slug, opts.cwd);
     const outcome = await mutate((state) => {
       // Same cwd filter as the schedule:reset-job IPC handler above and
       // resolveSlugOrReason's file lookup — see jobMatchesSlugAndCwd's header.
@@ -19230,6 +19316,8 @@ const remote = {
       // threads through to override it. Capture the pre-reset status here
       // (inside the same mutate callback) so a refusal can report exactly
       // which status blocked it, via resetRefusalMessage below.
+      const pastWait = pastWaitRefusal(state.jobs[idx], { force: opts.force === true });
+      if (pastWait) return { kind: 'past-wait', error: pastWait };
       const status = state.jobs[idx].status;
       if (!resetJobFields(state.jobs[idx], null, { force: opts.force === true, source: 'remote:resetJob' })) {
         return { kind: 'refused', status };
@@ -19237,6 +19325,7 @@ const remote = {
       return { kind: 'ok', cwd: state.jobs[idx].cwd };
     });
     if (outcome.kind === 'not-found') return { ok: false, error: 'not found' };
+    if (outcome.kind === 'past-wait') return { ok: false, error: outcome.error };
     if (outcome.kind === 'refused') {
       return { ok: false, error: resetRefusalMessage(outcome.status, { canForce: true }) };
     }
@@ -19676,7 +19765,6 @@ const remote = {
       ? `cancelled via admin API, but landedCommit ${confirmedLandedCommit} resolves — verify before treating as done`
       : 'cancelled via admin API';
     const cancelledAt = new Date().toISOString();
-    const endWait = (j) => { if (j.missionProgress?.status === 'waiting') j.missionProgress = { ...j.missionProgress, status: 'failed' }; };
     await mutate((s) => {
       // Dependents first (same mutate, so the target never lands cancelled
       // while its dependents still point at it).
@@ -19689,7 +19777,7 @@ const remote = {
         d.finishedAt = new Date().toISOString();
         d.exitCode = d.exitCode ?? null;
         delete d.runtime;
-        endWait(d);
+        endMissionWait(d);
       }
       // Mirror the rewritten dependsOn onto the rows now; reconcile() would
       // refresh it from the PRD file on its next pass anyway.
@@ -19710,7 +19798,7 @@ const remote = {
       j.exitCode = j.exitCode ?? null;
       if (confirmedLandedCommit) j.verifierVerdict = 'cancelled_with_landed_commit';
       delete j.runtime;
-      endWait(j);
+      endMissionWait(j);
     });
     // Stamped before SIGTERM so finalizeJobWorktree (run on executor exit) sees it.
     if (wasRunning && pid) killOrphanClaudePid(pid);

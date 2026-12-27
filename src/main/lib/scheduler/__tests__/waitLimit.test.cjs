@@ -10,7 +10,8 @@
 import { test, expect } from 'vitest';
 
 const {
-  normalizeWaitsFor, normalizeWaitUntil, normalizeWaitFields, lastWaitAt, DEFAULT_WAIT_DAYS,
+  normalizeWaitsFor, normalizeWaitUntil, normalizeWaitFields, lastWaitAt, isWaitUntilPast,
+  waitExpiredError, DEFAULT_WAIT_DAYS,
 } = require('../waitLimit.cjs');
 
 // Local noon, so every expectation holds in any timezone.
@@ -62,4 +63,22 @@ test('lastWaitAt: end of the waitUntil day, else hold start plus 30 days, else n
   expect(lastWaitAt({ preflightHold: { since } })).toBe(Date.parse(since) + 30 * 86_400_000);
   expect(lastWaitAt({ waitUntil: 'garbage', preflightHold: { since } })).toBe(Date.parse(since) + 30 * 86_400_000);
   for (const row of [undefined, null, {}, { preflightHold: {} }, { preflightHold: { since: 'nope' } }]) expect(lastWaitAt(row)).toBeNull();
+});
+
+test('lastWaitAt counts from waitFrom when the hold has one', () => {
+  const [since, waitFrom] = ['2026-09-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z'];
+  expect(lastWaitAt({ preflightHold: { since, waitFrom } })).toBe(Date.parse(waitFrom) + 30 * 86_400_000);
+  expect(lastWaitAt({ preflightHold: { since, waitFrom: 'nope' } })).toBe(Date.parse(since) + 30 * 86_400_000);
+});
+
+test('isWaitUntilPast: only for a real date whose day is over', () => {
+  expect(isWaitUntilPast({ waitUntil: '2026-12-25' }, NOW)).toBe(true);
+  expect(isWaitUntilPast({ waitUntil: '2026-12-26' }, NOW)).toBe(false);
+  for (const row of [undefined, {}, { waitUntil: null }, { preflightHold: { since: '2020-01-01T00:00:00.000Z' } }]) expect(isWaitUntilPast(row, NOW)).toBe(false);
+});
+
+test('waitExpiredError names the date and what was waited for, else the command', () => {
+  const lastAt = lastWaitAt({ waitUntil: '2027-01-05' });
+  expect(waitExpiredError({ lastAt, waitsFor: 'the store', command: 'test -f a' })).toBe('waited until 2027-01-05, but the precondition never came true: the store');
+  expect(waitExpiredError({ lastAt, waitsFor: null, command: 'test -f a' })).toBe('waited until 2027-01-05, but the precondition never came true: test -f a');
 });

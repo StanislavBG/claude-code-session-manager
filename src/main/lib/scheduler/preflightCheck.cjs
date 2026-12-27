@@ -75,7 +75,8 @@ async function runPreflight({ command, cwd, timeoutMs = DEFAULT_TIMEOUT_MS } = {
 }
 
 /**
- * Next hold state after a failed preflight check.
+ * Next hold state after a failed preflight check. `waitFrom` (when the default
+ * wait limit started, waitLimit.cjs) is kept here and stamped by the scheduler.
  *
  * @param {object|null|undefined} prev previous hold (or none)
  * @param {{exitCode:number|null, outputTail:string}} result runPreflight result
@@ -86,6 +87,7 @@ function armPreflightHold(prev, result, now, failText) {
   const attempts = prev && Number.isFinite(prev.attempts) ? prev.attempts + 1 : 1;
   return {
     since: prev && prev.since ? prev.since : new Date(now).toISOString(),
+    ...(prev?.waitFrom ? { waitFrom: prev.waitFrom } : {}),
     attempts,
     nextAt: new Date(now + preflightDelayMs(attempts)).toISOString(),
     lastExit: result && typeof result.exitCode === 'number' ? result.exitCode : null,

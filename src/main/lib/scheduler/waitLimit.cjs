@@ -94,15 +94,29 @@ function hasPreflight(preflight) {
 
 /**
  * The last moment a queue row may wait: the end of its waitUntil day in local
- * time, else 30 days after its hold began, else null (not held, no date).
- * @param {{ waitUntil?: unknown, preflightHold?: { since?: string }|null }|null|undefined} row
+ * time, else 30 days after its hold's waitFrom (a hold with none: its since),
+ * else null (not held, no date).
+ * @param {{ waitUntil?: unknown, preflightHold?: { since?: string, waitFrom?: string }|null }|null|undefined} row
  * @returns {number|null} epoch ms
  */
 function lastWaitAt(row) {
   const parts = dateParts(row?.waitUntil);
   if (parts) return new Date(...parts, 23, 59, 59, 999).getTime();
-  const since = Date.parse(row?.preflightHold?.since ?? '');
-  return Number.isFinite(since) ? since + DEFAULT_WAIT_DAYS * DAY_MS : null;
+  const hold = row?.preflightHold;
+  const from = [hold?.waitFrom, hold?.since].map((at) => Date.parse(at ?? '')).find(Number.isFinite);
+  return from === undefined ? null : from + DEFAULT_WAIT_DAYS * DAY_MS;
+}
+
+/** Whether the row names a last date and that day is over. */
+function isWaitUntilPast(row, now = Date.now()) {
+  return isCalendarDate(row?.waitUntil) && lastWaitAt(row) < now;
+}
+
+/** The error of a row stopped at its last date. `lastAt` is its lastWaitAt. */
+function waitExpiredError({ lastAt, waitsFor, command }) {
+  const d = new Date(lastAt);
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `waited until ${day}, but the precondition never came true: ${waitsFor || command}`;
 }
 
 module.exports = {
@@ -112,5 +126,7 @@ module.exports = {
   hasPreflight,
   isCalendarDate,
   lastWaitAt,
+  isWaitUntilPast,
+  waitExpiredError,
   DEFAULT_WAIT_DAYS,
 };

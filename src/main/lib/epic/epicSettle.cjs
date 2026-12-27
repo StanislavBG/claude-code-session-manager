@@ -124,11 +124,17 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
       }))
     .map((r) => String(r.slug))
     .sort();
-  const cancelled = epicRows
-    .filter(isCancelledRow)
+  // Rows stopped at their last wait date carry cancelledAt too, but no one cancelled them.
+  const stoppedRows = epicRows.filter(isCancelledRow);
+  const cancelled = stoppedRows
+    .filter((r) => !r.waitExpiredAt)
     .map((r) => String(r.slug))
     .sort();
-  const cancelledSet = new Set(cancelled.flatMap((s) => [s, bareSlug(s)]));
+  const waitExpired = stoppedRows
+    .filter((r) => r.waitExpiredAt)
+    .map((r) => ({ slug: String(r.slug), reason: typeof r.error === 'string' ? r.error : '' }))
+    .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const cancelledSet = new Set([...cancelled, ...waitExpired.map((w) => w.slug)].flatMap((s) => [s, bareSlug(s)]));
   const parked = epicRows
     .filter((r) => r.status === 'needs_review' && !isCancelledRow(r))
     .map((r) => String(r.slug))
@@ -189,8 +195,12 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
   uncovered.sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
   failed.sort();
 
+  // waitExpired is left out when empty, so keys stored by older versions still match.
   const digestKey = createHash('sha1')
-    .update(JSON.stringify({ verified, refuted, failed, parked, cancelled, uncovered: uncovered.map((u) => u.slug), held: held.map((h) => h.slug) }))
+    .update(JSON.stringify({
+      verified, refuted, failed, parked, cancelled, uncovered: uncovered.map((u) => u.slug), held: held.map((h) => h.slug),
+      ...(waitExpired.length ? { waitExpired: waitExpired.map((w) => w.slug) } : {}),
+    }))
     .digest('hex')
     .slice(0, 16);
   // Parked and cancelled rows stay in the queue after a digest named them, so only
@@ -200,7 +210,7 @@ function evaluateEpicSettle({ epicId, cwd, events, jobs, now, horizonMs } = {}) 
   );
   const hasContent = newlyStopped || [uncovered, verified, refuted, failed].some((l) => l.length > 0);
 
-  return { settled, held, untried, uncovered, verified, refuted, failed, parked, cancelled, digestKey, hasContent };
+  return { settled, held, untried, uncovered, verified, refuted, failed, parked, cancelled, waitExpired, digestKey, hasContent };
 }
 
 module.exports = { evaluateEpicSettle, isReviewerCheckin, DEFAULT_SETTLE_HORIZON_MS };

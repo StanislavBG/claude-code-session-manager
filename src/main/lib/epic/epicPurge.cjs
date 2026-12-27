@@ -99,6 +99,12 @@
  *   - files with ids or consent records only: external-refs.json, task-switches.json,
  *     video-script-runs.json, video-script-switches.json, remote-services.json, and the error
  *     logs in the ops folder logs/.
+ *   - ~/.claude/tasks/session-<first 8 characters of an id>/ (the agent's own to-do items): so
+ *     few characters do not prove whose folder it is.
+ *   - chat-reports.json.corrupt and held-scheduler-turns.json.corrupt: copies that a store sets
+ *     aside only when its own file is broken.
+ *   - pending-settles.json: at most one app-made message per session that waits to be sent. The
+ *     next settle run finds no session and forgets it, so nothing is sent.
  */
 
 const fs = require('node:fs');

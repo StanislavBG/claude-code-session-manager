@@ -57,7 +57,11 @@ export function ToolTable({
             >
               {row.arg}
             </span>
-            <span data-testid="chat-tool-row-result" className="max-w-[40cqw] truncate whitespace-nowrap text-right text-[12px] text-fg-dim">
+            <span
+              data-testid="chat-tool-row-result"
+              className="max-w-[40cqw] truncate whitespace-nowrap text-right text-[12px] text-fg-dim"
+              title={row.result || undefined}
+            >
               {row.result ?? ''}
             </span>
           </>

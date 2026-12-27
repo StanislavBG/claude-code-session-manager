@@ -49,7 +49,9 @@ describe('ToolTable', () => {
     expect(results).toHaveLength(2)
     expect(results[0].className.split(' ')).toEqual(expect.arrayContaining(['max-w-[40cqw]', 'truncate', 'whitespace-nowrap']))
     expect(results[0].className).not.toContain('240px')
+    expect(results[0].getAttribute('title')).toBe('120 lines')
     expect(results[1].textContent).toBe('')
+    expect(results[1].hasAttribute('title')).toBe(false)
   })
 
   it('truncates a long arg and keeps the full text in title', () => {

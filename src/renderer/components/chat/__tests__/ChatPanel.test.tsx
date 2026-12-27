@@ -144,6 +144,7 @@ describe('ChatPanelHost', () => {
     act(() => rows[0].click())
     await flush()
     expect(q('chat-activity-detail')!.textContent).toContain('Bash')
+    expect(q('chat-activity-detail-result')!.className.split(' ')).toEqual(expect.arrayContaining(['min-w-0', 'truncate']))
     expect(q('chat-activity-output')!.textContent).toBe('preview text')
     expect(readRef).not.toHaveBeenCalled()
   })

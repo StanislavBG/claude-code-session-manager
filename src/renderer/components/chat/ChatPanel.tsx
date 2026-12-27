@@ -230,8 +230,8 @@ function ActivityBody({ turns, about, liveToolUses, running }: ActivityProps) {
       {picked && (
         <div data-testid="chat-activity-detail" className="flex flex-col gap-2 rounded-[10px] bg-elev p-3 text-[13px]">
           <div className="flex items-baseline gap-2">
-            <span className="font-medium">{picked.label}</span>
-            <span className="text-fg-dim">{rows.find((r) => r.id === picked.id)?.result ?? ''}</span>
+            <span className="shrink-0 font-medium">{picked.label}</span>
+            <span data-testid="chat-activity-detail-result" className="min-w-0 truncate text-fg-dim">{rows.find((r) => r.id === picked.id)?.result ?? ''}</span>
           </div>
           {output ? (
             <pre data-testid="chat-activity-output" className="m-0 whitespace-pre-wrap rounded-[6px] bg-hi p-2 font-mono text-[11.5px]">

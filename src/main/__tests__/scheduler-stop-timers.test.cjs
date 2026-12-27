@@ -1,7 +1,8 @@
 /**
  * scheduler-stop-timers.test.cjs — stop() ends the usage poll: no poll starts after it and
  * none is armed again, also when a poll was in flight. A leftover poll runs the reaper over
- * whatever queue exists by then. Runs the real init() in a temp HOME.
+ * whatever queue exists by then. stop() also clears the maintenance and heartbeat intervals.
+ * Runs the real init() in a temp HOME.
  *
  * Run: timeout 120 npx vitest run src/main/__tests__/scheduler-stop-timers.test.cjs
  */
@@ -149,4 +150,31 @@ test('a poll left over from before stop() does not add a second poll chain after
   await until(() => polls.mock.calls.length > 0);
   await realSleep(500);
   expect(polls).toHaveBeenCalledTimes(1);
+}, 60_000);
+
+test('stop() clears the maintenance and heartbeat intervals; a later init() arms both again', async () => {
+  const { REVERIFY_INTERVAL_MS } = require('../scheduler/reviewLadder.cjs'); // here: it must load after HOME is set
+  const setSpy = vi.spyOn(globalThis, 'setInterval');
+  const clearSpy = vi.spyOn(globalThis, 'clearInterval');
+  // Other code may use the same delays, so the tick each callback runs is matched too.
+  const armed = (tickName, delay) => {
+    const cleared = new Set(clearSpy.mock.calls.map(([handle]) => handle));
+    return setSpy.mock.calls
+      .map(([fn, ms], i) => ({ fn, ms, handle: setSpy.mock.results[i].value }))
+      .filter(({ fn, ms, handle }) => ms === delay && String(fn).includes(tickName) && !cleared.has(handle))
+      .length;
+  };
+  const armedNow = () => ({
+    maintenance: armed('rescheduleIntervalTick', REVERIFY_INTERVAL_MS),
+    heartbeat: armed('heartbeatTick', 60_000),
+  });
+
+  await scheduler.init();
+  expect(armedNow()).toEqual({ maintenance: 1, heartbeat: 1 });
+
+  scheduler.stop();
+  expect(armedNow()).toEqual({ maintenance: 0, heartbeat: 0 });
+
+  await scheduler.init();
+  expect(armedNow()).toEqual({ maintenance: 1, heartbeat: 1 });
 }, 60_000);

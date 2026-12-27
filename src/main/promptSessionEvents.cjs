@@ -91,8 +91,9 @@ function buildResponseEvent(sourcePromptId, text, meta, tail) {
     const { fromCwd, fromEpicId, outcome, referencePaths } = meta.reply;
     event.reply = { fromCwd, fromEpicId, outcome, referencePaths };
     // Receipt-only keys (the replier's dedupe hash + the delivery it
-    // recorded) — copied only when present, as strings / a boolean.
-    for (const k of ['hash', 'delivery', 'toEpicId', 'fallbackEpicId', 'reason']) {
+    // recorded), and heldReplyId (the pending-reply ledger entry a held reply
+    // came from) — copied only when present, as strings / a boolean.
+    for (const k of ['hash', 'delivery', 'toEpicId', 'fallbackEpicId', 'reason', 'heldReplyId']) {
       if (typeof meta.reply[k] === 'string' && meta.reply[k]) event.reply[k] = meta.reply[k];
     }
     if (meta.reply.reused === true) event.reply.reused = true;
@@ -206,7 +207,8 @@ function mayStillLand(cwd, sourcePromptId) {
  * id, title }` of a macro build's saved entry), and `reply` (`{ fromCwd,
  * fromEpicId, outcome, referencePaths }` — a cross-project reply's origin, plus
  * a receipt's optional `hash`/`delivery`/`toEpicId`/`fallbackEpicId`/`reason`/
- * `reused`/`release`). A 'verified'/'refuted' verdict also keeps its
+ * `reused`/`release`, and on every event of a held reply `heldReplyId`, its
+ * ledger entry id). A 'verified'/'refuted' verdict also keeps its
  * `validator`, `reason` and `missKinds`. `reopenedBy` ('user' | 'scheduler')
  * goes with the 'session-reopened' notice. All
  * keys are added to the event object only when present in `meta`, never as

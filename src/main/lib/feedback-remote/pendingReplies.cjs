@@ -13,11 +13,19 @@
  * seedDevPlugin.cjs compareSemver — an equal version is not due).
  * An entry with `commits` (release.commits) is further gated by the
  * deliverer on tag v<running version> containing every commit.
+ * Optional send-progress keys (absent on entries nothing was sent for, and on
+ * entries of older apps):
+ *   sendStartedAt — a delivery started and did not cleanly fail; until
+ *     deliveredAt is set, its text may have reached the asking project.
+ *   sendVersion   — the version '{version}' was filled with, reused by retries.
+ *   textLandedAt  — the reply event is on the asking Epic, but its chat refused it.
+ * An entry with sendStartedAt or textLandedAt can no longer be replaced.
  * A missing or unreadable file reads as empty. Writes go through
  * util/atomicFs.cjs.
  *
  * Single writer: crossProjectReply.cjs is the ONLY caller of addPendingReply,
- * replacePendingReply and markReplyDelivered; everything else reads.
+ * replacePendingReply, markReplySendStarted and markReplyDelivered; everything
+ * else reads.
  */
 
 const crypto = require('node:crypto');
@@ -152,16 +160,43 @@ function addPendingReply(entry) {
 /**
  * Swap one waiting entry for a new one (new id, same place) in a single write.
  * Returns the new entry, or null — nothing written — when `id` is unknown,
- * belongs to another thread than `entry`, or is already delivered or given up.
+ * belongs to another thread than `entry`, has started to go out
+ * (isSendStarted), or is already delivered or given up.
  */
 function replacePendingReply(id, entry) {
   const built = buildEntry(entry);
   const entries = readEntries();
-  const idx = entries.findIndex((e) => e.id === id && isPendingForThread(e, built.replierCwd, built.yId));
+  const idx = entries.findIndex((e) => e.id === id && isPendingForThread(e, built.replierCwd, built.yId)
+    && !isSendStarted(e));
   if (idx < 0) return null;
   entries[idx] = built;
   writeEntries(entries);
   return built;
+}
+
+/** Pure: true once any of the entry's text may have reached the asking project. */
+function isSendStarted(e) {
+  return !!(e && (e.sendStartedAt || e.textLandedAt));
+}
+
+/**
+ * Record, before anything is appended or sent, that delivery of a waiting entry
+ * starts. A retry keeps the first sendStartedAt and sendVersion. Returns the
+ * entry, or null — nothing written — for an unknown, delivered or given-up one.
+ * Throws when the write fails: the caller must then send nothing.
+ */
+function markReplySendStarted(id, { version } = {}) {
+  const entries = readEntries();
+  const idx = entries.findIndex((e) => e.id === id && !e.deliveredAt && !e.gaveUpAt);
+  if (idx < 0) return null;
+  const prev = entries[idx];
+  entries[idx] = {
+    ...prev,
+    sendStartedAt: prev.sendStartedAt || new Date().toISOString(),
+    sendVersion: prev.sendVersion || str(version),
+  };
+  writeEntries(entries);
+  return entries[idx];
 }
 
 function listDueReplies(appVersion) {
@@ -183,23 +218,35 @@ function listPendingForThread(replierCwd, yId) {
   return readEntries().filter((e) => isPendingForThread(e, replierCwd, yId));
 }
 
+/** The entry after one more failed attempt; send progress as markReplyDelivered describes. */
+function failedAttempt(prev, lastError, { clearSendStart, textLanded }) {
+  const attempts = (Number.isInteger(prev.attempts) && prev.attempts > 0 ? prev.attempts : 0) + 1;
+  const now = new Date().toISOString();
+  const next = {
+    ...prev,
+    attempts,
+    lastError,
+    gaveUpAt: attempts >= MAX_DELIVERY_ATTEMPTS ? now : (prev.gaveUpAt || null),
+  };
+  if (textLanded && !next.textLandedAt) next.textLandedAt = now;
+  if (clearSendStart) {
+    delete next.sendStartedAt;
+    if (!next.textLandedAt) delete next.sendVersion;
+  }
+  return next;
+}
+
 /**
  * Record a delivery attempt. result.ok !== false = delivered (deliveredAt +
  * deliveredVersion stamped, lastError cleared); otherwise lastError is set and
  * attempts is incremented; the MAX_DELIVERY_ATTEMPTS-th failure stamps
- * gaveUpAt and the entry is never due again. Returns the updated entry, or null for an unknown id.
+ * gaveUpAt and the entry is never due again. For a failure,
+ * clearSendStart says it is certain this send did not go out, and textLanded
+ * that its event is on the asking Epic all the same (textLandedAt); without
+ * clearSendStart the result is unknown and sendStartedAt stays.
+ * Returns the updated entry, or null for an unknown id.
  */
-function failedAttempt(prev, lastError) {
-  const attempts = (Number.isInteger(prev.attempts) && prev.attempts > 0 ? prev.attempts : 0) + 1;
-  return {
-    ...prev,
-    attempts,
-    lastError,
-    gaveUpAt: attempts >= MAX_DELIVERY_ATTEMPTS ? new Date().toISOString() : (prev.gaveUpAt || null),
-  };
-}
-
-function markReplyDelivered(id, { version, result } = {}) {
+function markReplyDelivered(id, { version, result, clearSendStart = false, textLanded = false } = {}) {
   const entries = readEntries();
   const idx = entries.findIndex((e) => e.id === id);
   if (idx < 0) return null;
@@ -207,7 +254,7 @@ function markReplyDelivered(id, { version, result } = {}) {
   const prev = entries[idx];
   const next = ok
     ? { ...prev, deliveredAt: new Date().toISOString(), deliveredVersion: str(version), lastError: null }
-    : failedAttempt(prev, str(result.error) || str(result.reason) || 'delivery failed');
+    : failedAttempt(prev, str(result.error) || str(result.reason) || 'delivery failed', { clearSendStart, textLanded });
   entries[idx] = next;
   writeEntries(entries);
   return next;
@@ -216,6 +263,8 @@ function markReplyDelivered(id, { version, result } = {}) {
 module.exports = {
   addPendingReply,
   replacePendingReply,
+  markReplySendStarted,
+  isSendStarted,
   listDueReplies,
   countPendingForThread,
   listPendingForThread,

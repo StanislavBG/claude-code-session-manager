@@ -301,7 +301,8 @@ function resolveTargetCwd(rt, legacy, replierCwd) {
  *        pending-reply ledger (pendingReplies.cjs) instead of sending it; its
  *        ledger entry holds a slot under MAX_REPLIES_PER_THREAD like a receipt.
  *        replaceHeld true (with deliverWhen) swaps the thread's ONE waiting
- *        reply for this one in the same slot; 409 when none or several wait.
+ *        reply for this one in the same slot; 409 when none or several wait,
+ *        or when the waiting one has started to go out.
  *        release { commits: [...] } (Session Manager repo only) claims the
  *        running release contains those commits; a live one is checked with
  *        git (409 when false) and its '{version}' is filled with that version.
@@ -431,6 +432,9 @@ async function sendFeedbackReply(input, deps = {}) {
         return bad(409, `this thread holds ${waiting.length} waiting replies; replaceHeld needs exactly one, so nothing was replaced`);
       }
       const old = waiting[0];
+      if (pendingReplies.isSendStarted(old)) {
+        return bad(409, 'the waiting reply has already started to go out, so it can no longer be replaced');
+      }
       const built = old ? replacePendingReply(old.id, heldEntry(old.sentAtScheduling)) : null;
       if (!built) {
         return bad(409, 'this thread has no waiting reply to replace (none was held, or it was already sent or given up)');
@@ -494,7 +498,12 @@ async function sendFeedbackReply(input, deps = {}) {
  * already counted against the cap (this one excluded).
  *
  * ctx:  { replierCwd, yId, y, rt, legacy, eventMode, threadField, targetCwd,
- *         message, outcome, referencePaths, asksLiveCheck?, hash, sent, originClaudeSessionId? }
+ *         message, outcome, referencePaths, asksLiveCheck?, hash, sent, originClaudeSessionId?,
+ *         held? }
+ *       held { id, textLanded } only for a held reply: id goes on every event
+ *       as reply.heldReplyId; textLanded true = an earlier attempt already put
+ *       the reply event on X, so it is not appended again. Set to true here
+ *       when X's chat refuses the send after its event landed.
  * deps: { sendPrompt, appendEvent, appendAudit, openFallback } (see sendFeedbackReply)
  *       plus routeReport(report): takes a 'done' reply and either calls
  *       report.send() or hands it to a fresh session (epic/reportRouter.cjs).
@@ -502,8 +511,9 @@ async function sendFeedbackReply(input, deps = {}) {
 async function deliverAuthorizedReply(ctx, deps = {}) {
   const {
     replierCwd, yId, y, rt, legacy, eventMode, threadField = {}, targetCwd,
-    message, outcome, referencePaths = [], asksLiveCheck, hash, sent, originClaudeSessionId, release,
+    message, outcome, referencePaths = [], asksLiveCheck, hash, sent, originClaudeSessionId, release, held,
   } = ctx;
+  const heldField = held ? { heldReplyId: held.id } : {};
   const releaseField = release ? { release } : {};
   const sendPrompt = deps.sendPrompt || defaultSendPrompt;
   const routeReport = deps.routeReport || defaultRouteReport;
@@ -513,7 +523,7 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
   if (eventMode) {
     return replyAsEvent({
       appendEvent, audit, sent, rt, targetCwd, replierCwd, yId, y,
-      message, outcome, referencePaths, hash, releaseField,
+      message, outcome, referencePaths, hash, releaseField, heldField,
     });
   }
 
@@ -548,7 +558,7 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
     if (reused) {
       landedInFallback = await deliverIntoReusedFallback({
         sendPrompt, appendEvent, targetCwd, epicId: opened.epicId,
-        replierCwd, yId, y, outcome, message, referencePaths,
+        replierCwd, yId, y, outcome, message, referencePaths, heldField,
       });
     }
     // Receipt on Y — counts toward the per-thread cap like a delivered reply.
@@ -565,6 +575,7 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
           delivery: 'fallback', toEpicId: rt.epicId, fallbackEpicId: opened.epicId, reason,
           ...(reused ? { reused: true } : {}),
           ...releaseField,
+          ...heldField,
         },
       });
     // Best-effort receipt on X, only while X is still in A's active index.
@@ -574,7 +585,7 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
         const r = await appendEvent(targetCwd, rt.epicId,
           `A reply from ${path.basename(replierCwd)} (${outcome}) could not be delivered here (${reason}); `
           + (reused ? `it was added to the open session ${opened.epicId}.` : `it opened as a new proposed session ${opened.epicId}.`),
-          { notice: FALLBACK_NOTICE, allowInactive: true, reply: { fromCwd: replierCwd, fromEpicId: yId, outcome, fallbackEpicId: opened.epicId } });
+          { notice: FALLBACK_NOTICE, allowInactive: true, reply: { fromCwd: replierCwd, fromEpicId: yId, outcome, fallbackEpicId: opened.epicId, ...heldField } });
         receiptOnAskingEpic = !!(r && r.ok);
       }
     } catch { receiptOnAskingEpic = false; }
@@ -611,11 +622,13 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
     message,
     referencePaths,
   });
-  const appended = await appendEvent(targetCwd, x.id, prompt, {
-    notice: REPLY_NOTICE,
-    reply: { fromCwd: replierCwd, fromEpicId: yId, outcome, referencePaths },
-  });
-  if (!appended || !appended.ok) return fallback((appended && appended.reason) || 'append-failed');
+  if (!(held && held.textLanded)) {
+    const appended = await appendEvent(targetCwd, x.id, prompt, {
+      notice: REPLY_NOTICE,
+      reply: { fromCwd: replierCwd, fromEpicId: yId, outcome, referencePaths, ...heldField },
+    });
+    if (!appended || !appended.ok) return fallback((appended && appended.reason) || 'append-failed');
+  }
 
   // A 'done' reply rarely needs the chat's history, so it must not reload an
   // expired one; 'blocked' and 'question' usually do, so they always go to it. So does a
@@ -631,7 +644,10 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
   }
   const disposition = sendResult && sendResult.disposition;
   if (disposition === 'handed-off') sendResult = { disposition, reason: HANDED_OFF_REASON };
-  if (disposition === 'refused') return fallback(`send-refused:${sendResult.reason || 'unknown'}`);
+  if (disposition === 'refused') {
+    if (held) held.textLanded = true;
+    return fallback(`send-refused:${sendResult.reason || 'unknown'}`);
+  }
   const delivery = disposition === 'sent' || disposition === 'queued' ? 'delivered' : 'event-only';
 
   // 6. Receipt on Y (counts toward the cap).
@@ -646,6 +662,7 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
         delivery, toEpicId: x.id,
         ...(delivery === 'event-only' && sendResult && sendResult.reason ? { reason: sendResult.reason } : {}),
         ...releaseField,
+        ...heldField,
       },
     });
 
@@ -682,9 +699,9 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
  */
 async function replyAsEvent({
   appendEvent, audit, sent, rt, targetCwd, replierCwd, yId, y, message, outcome, referencePaths, hash,
-  releaseField = {},
+  releaseField = {}, heldField = {},
 }) {
-  const replyMeta = { fromCwd: replierCwd, fromEpicId: yId, outcome, referencePaths };
+  const replyMeta = { fromCwd: replierCwd, fromEpicId: yId, outcome, referencePaths, ...heldField };
   let eventOnAskingEpic = false;
   const x = nonEmpty(rt.epicId) ? readActiveIndex(targetCwd).sessions[rt.epicId] : null;
   if (x && x.status === 'active') {
@@ -747,7 +764,7 @@ const nonEmpty = (v) => typeof v === 'string' && v.length > 0;
  * running yet) gets the reply as an event on its chain (allowInactive).
  */
 async function deliverIntoReusedFallback({
-  sendPrompt, appendEvent, targetCwd, epicId, replierCwd, yId, y, outcome, message, referencePaths,
+  sendPrompt, appendEvent, targetCwd, epicId, replierCwd, yId, y, outcome, message, referencePaths, heldField = {},
 }) {
   const f = readActiveIndex(targetCwd).sessions[epicId] || {};
   const active = f.status === 'active';
@@ -759,7 +776,7 @@ async function deliverIntoReusedFallback({
     appended = await appendEvent(targetCwd, epicId, prompt, {
       notice: REPLY_NOTICE,
       ...(active ? {} : { allowInactive: true }),
-      reply: { fromCwd: replierCwd, fromEpicId: yId, outcome, referencePaths },
+      reply: { fromCwd: replierCwd, fromEpicId: yId, outcome, referencePaths, ...heldField },
     });
   } catch { appended = null; }
   if (!appended || !appended.ok) return 'event-failed';
@@ -847,7 +864,19 @@ function resolveThread(src) {
  * started while another is still running in this process returns
  * { skipped: true } and sends nothing. The pass never throws.
  *
- * deps: deliverAuthorizedReply's deps plus { listDueReplies, markReplyDelivered }
+ * ONE TEXT ONLY. The ledger records sendStartedAt just before the first append
+ * or send (a failed write: nothing is sent, no attempt is spent), and from then
+ * on replaceHeld is refused. Only a clean not-ok result of a first start takes
+ * the stamp back; when the asking chat refused a reply whose event is already on
+ * the asking Epic, textLandedAt keeps the refusal and retries skip that event.
+ * An entry found with sendStartedAt set (the delivered mark failed, or the app
+ * exited) is marked delivered without sending when findDeliveryProof finds its
+ * id. No proof can be read once both Epics are out of their active indexes, or
+ * when the replying one is and the chat had refused this reply before: it is
+ * then sent again. That is accepted: it is the same old text (sendVersion keeps
+ * '{version}' the same too), and two different texts stay impossible.
+ *
+ * deps: deliverAuthorizedReply's deps plus { listDueReplies, markReplySendStarted, markReplyDelivered }
  *       (default: pendingReplies.cjs).
  */
 let dueRepliesPassRunning = false;
@@ -914,23 +943,33 @@ async function runDueRepliesPass({ appVersion } = {}, deps = {}) {
       }
     }
     const lockKey = `${realOr(String((entry && entry.replierCwd) || ''))}\u0000${(entry && entry.yId) || ''}`;
-    const { gone, result, ok, marked, markError } = await withThreadLock(lockKey, async () => {
+    const { gone, startError, result, ok, marked, markError } = await withThreadLock(lockKey, async () => {
       let sentResult;
+      // What this pass did, filled in by deliverOneDueReply even when it throws.
+      const progress = { started: false, startError: null, held: null };
+      let threw = false;
+      let current = entry;
       try {
-        if (entry && !listDue(appVersion).some((e) => e && e.id === entry.id)) return { gone: true };
-        sentResult = await deliverOneDueReply(entry, version, deps);
+        current = entry && listDue(appVersion).find((e) => e && e.id === entry.id);
+        if (entry && !current) return { gone: true };
+        sentResult = await deliverOneDueReply(current, version, deps, progress);
       } catch (e) {
+        threw = true;
         sentResult = { ok: false, error: e && e.message ? e.message : String(e) };
       }
+      if (progress.startError) return { startError: progress.startError };
       const sentOk = !!(sentResult && sentResult.ok);
       const out = { result: sentResult, ok: sentOk };
       try {
         out.marked = markDelivered(entry.id, {
           version,
           result: sentOk ? sentResult : { ...(sentResult || {}), ok: false, error: (sentResult && (sentResult.error || sentResult.reason)) || 'delivery failed' },
+          // An earlier start with no proof stays unknown, whatever this attempt says.
+          clearSendStart: progress.started && !threw && !current.sendStartedAt,
+          textLanded: !!(progress.held && progress.held.textLanded),
         });
       } catch (e) {
-        // A failed ledger write leaves the entry due; a delivered one may resend next pass.
+        // A failed ledger write leaves the entry due with sendStartedAt set: the next pass looks for proof.
         out.markError = e && e.message ? e.message : String(e);
       }
       return out;
@@ -938,6 +977,12 @@ async function runDueRepliesPass({ appVersion } = {}, deps = {}) {
     if (gone) {
       summary.waiting += 1;
       summary.results.push({ id: entry.id, ok: false, waiting: 'replaced by a newer held reply' });
+      continue;
+    }
+    if (startError) {
+      summary.waiting += 1;
+      summary.error = `could not record the start of a held reply: ${startError}`;
+      summary.results.push({ id: entry.id, ok: false, waiting: summary.error });
       continue;
     }
     if (markError) summary.markError = markError;
@@ -980,8 +1025,34 @@ async function runDueRepliesPass({ appVersion } = {}, deps = {}) {
   return summary;
 }
 
-/** Sends one due entry. The caller holds the entry's thread lock. */
-async function deliverOneDueReply(entry, version, deps) {
+/**
+ * findDeliveryProof(entry) → { ok: true, alreadyDelivered: true, delivery? } | null.
+ * Whether an entry whose send started did arrive: a receipt on the replying
+ * Epic, or a reply event or fallback notice in the asking project, that carries
+ * this entry's id. Same text or hash is no proof — an earlier live reply can
+ * have it. With textLandedAt the reply event on the asking Epic is no proof
+ * either: it is there, but the chat refused it.
+ */
+function findDeliveryProof(entry) {
+  const mine = (e) => !!(e && e.reply && e.reply.heldReplyId === entry.id);
+  const receipt = readReceipts(entry.replierCwd, entry.yId).find(mine);
+  if (receipt) {
+    const { delivery } = receipt.reply;
+    return { ok: true, alreadyDelivered: true, ...(delivery ? { delivery } : {}) };
+  }
+  const refusedOn = entry.textLandedAt ? entry.thread.epicId : null;
+  const landed = Object.entries(readActiveIndex(entry.targetCwd).events).some(([epicId, list]) => Array.isArray(list)
+    && list.some((e) => mine(e)
+      && (e.notice === FALLBACK_NOTICE || (e.notice === REPLY_NOTICE && epicId !== refusedOn))));
+  return landed ? { ok: true, alreadyDelivered: true } : null;
+}
+
+/**
+ * Sends one due entry. The caller holds the entry's thread lock and passes
+ * `progress`, which records whether the send started (or why it could not) and
+ * the `held` object deliverAuthorizedReply updates — readable after a throw.
+ */
+async function deliverOneDueReply(entry, runningVersion, deps, progress) {
   if (!entry || typeof entry !== 'object') return { ok: false, error: 'ill-shaped ledger entry' };
   const { replierCwd, yId, targetCwd } = entry;
   const thread = entry.thread && typeof entry.thread === 'object' ? entry.thread : {};
@@ -990,6 +1061,12 @@ async function deliverOneDueReply(entry, version, deps) {
   }
   const eventMode = thread.mode === 'event';
   if (!eventMode && !nonEmpty(thread.epicId)) return { ok: false, error: 'ledger entry has no asking Epic' };
+  if (entry.sendStartedAt) {
+    const proof = findDeliveryProof(entry);
+    if (proof) return proof;
+  }
+  // A retry of a started reply repeats the text of its first attempt.
+  const version = nonEmpty(entry.sendVersion) ? entry.sendVersion : runningVersion;
   const message = String(entry.message ?? '').split('{version}').join(version);
   const unfilled = replyClaims.findUnfilledPlaceholders(message);
   if (unfilled.length) {
@@ -1019,11 +1096,21 @@ async function deliverOneDueReply(entry, version, deps) {
     }
     return baseAppend(cwd, epicId, text, meta);
   };
+  // Last step before the first append or send: no recorded start, no send.
+  const markStarted = deps.markReplySendStarted || pendingReplies.markReplySendStarted;
+  try {
+    if (!markStarted(entry.id, { version })) progress.startError = 'the entry is no longer waiting in the ledger';
+  } catch (e) {
+    progress.startError = (e && e.message) || String(e);
+  }
+  if (progress.startError) return { ok: false, error: progress.startError };
+  progress.started = true;
+  progress.held = { id: entry.id, textLanded: !!entry.textLandedAt };
   return deliverAuthorizedReply({
     replierCwd, yId, y, rt, legacy, eventMode,
     threadField: legacy ? { thread: 'legacy' } : {},
     targetCwd, message, outcome, referencePaths,
-    hash: replyHash(outcome, message), sent,
+    hash: replyHash(outcome, message), sent, held: progress.held,
     ...(commits ? { release: { version, commits } } : {}),
     ...(entry.asksLiveCheck === true ? { asksLiveCheck: true } : {}),
   }, { ...deps, appendEvent });

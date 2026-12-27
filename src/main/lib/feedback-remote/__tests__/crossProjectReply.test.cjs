@@ -881,6 +881,7 @@ test('deliverDueReplies: a failing delivery stays pending with lastError while t
   let sends = 0;
   const d = deps('sent', {
     listDueReplies: () => [entry('e1', 'first {version}'), entry('e2', 'second {version}'), entry('e3', 'third {version}')],
+    markReplySendStarted: () => ({}),
     markReplyDelivered: (id, arg) => { marks.push({ id, ...arg }); return {}; },
   });
   d.sendPrompt = async (...args) => {
@@ -916,6 +917,7 @@ test('deliverDueReplies: a not-ok result is recorded as lastError, never thrown'
       thread: { cwd: a, epicId: 'psess-x', claudeSessionId: 'cs-x', legacy: false, mode: null },
       targetCwd: a, outcome: 'done', message: 'm', referencePaths: [], appVersionAbove: '0.1.0',
     }],
+    markReplySendStarted: () => ({}),
     markReplyDelivered: (id, arg) => { marks.push({ id, ...arg }); return {}; },
   });
   const r = await deliverDueReplies({ appVersion: '0.142.0' }, d);
@@ -961,6 +963,7 @@ test('deliverDueReplies: a stored entry without ySource / sentAtScheduling still
       thread: { cwd: a, epicId: 'psess-x', claudeSessionId: 'cs-x', legacy: false, mode: 'event' },
       targetCwd: a, outcome: 'done', message: 'm', referencePaths: [], appVersionAbove: '0.1.0',
     }],
+    markReplySendStarted: () => ({}),
     markReplyDelivered: (id, arg) => { marks.push(arg); return {}; },
   });
   const r = await deliverDueReplies({ appVersion: '0.142.0' }, d);
@@ -1141,6 +1144,202 @@ test('replaceHeld race: a reply replaced after the pass listed it is sent once, 
     expect(d.calls).toHaveLength(1);
     expect(d.calls[0][1]).toContain('New 0.142.0.');
   });
+});
+
+// ---------------------------------------------------------------------------
+// Held replies: once sending has started, no other text may go out
+// ---------------------------------------------------------------------------
+
+const v142 = { appVersion: '0.142.0' };
+const replyTexts = (cwd, id = 'psess-x') => events(cwd, id)
+  .filter((e) => e.notice === 'cross-project-reply').map((e) => e.text.split('\n')[3]);
+const sentTexts = (d) => d.calls.map((c) => c[1].split('\n')[3]);
+const direct = (disposition = 'sent', extra = {}) => deps(disposition, { routeReport: ({ send }) => send(), ...extra });
+
+async function expectReplaceRefused(home, b, d) {
+  const before = readLedger(home);
+  const r = await sendFeedbackReply(heldInput(b, 'New.', { replaceHeld: true }), d);
+  expect(r).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/already started to go out/) });
+  expect(r.error).not.toMatch(/no waiting reply/);
+  expect(readLedger(home)).toEqual(before);
+}
+
+/** Rewrites the one ledger entry, as an app exit or an older app would leave it. */
+function patchLedger(home, patch) {
+  const file = path.join(home, 'pending-replies.json');
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  doc.entries = doc.entries.map((e) => ({ ...e, ...patch }));
+  fs.writeFileSync(file, JSON.stringify(doc));
+}
+
+test('held send: the ledger records the start before the first append or send', async () => {
+  await withSchedulerHome(async (home) => {
+    const { a, b } = await setup();
+    const d = direct();
+    await sendFeedbackReply(heldInput(b, 'Old.'), d);
+    const realAppend = require('../../../promptSessionEvents.cjs').appendResponseEventWithReason;
+    const seen = [];
+    d.appendEvent = async (...args) => { seen.push(readLedger(home)[0].sendStartedAt); return realAppend(...args); };
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 1 });
+    expect(seen).toEqual([expect.any(String), expect.any(String)]);
+    const { id } = readLedger(home)[0];
+    expect(events(a, 'psess-x').at(-1).reply.heldReplyId).toBe(id);
+    expect(events(b, 'psess-y').at(-1).reply.heldReplyId).toBe(id);
+  });
+});
+
+test('held send: when the start cannot be recorded nothing is sent and the entry stays waiting', async () => {
+  await withSchedulerHome(async (home) => {
+    const { a, b } = await setup();
+    const d = direct('sent', { markReplySendStarted: () => { throw new Error('disk full'); } });
+    await sendFeedbackReply(heldInput(b, 'Old.'), d);
+    const before = readLedger(home);
+    const r = await deliverDueReplies(v142, d);
+    expect(r).toMatchObject({ due: 1, delivered: 0, waiting: 1, error: expect.stringContaining('disk full') });
+    expect(d.calls).toHaveLength(0);
+    expect(replyTexts(a)).toEqual([]);
+    expect(readLedger(home)).toEqual(before);
+    delete d.markReplySendStarted;
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 1 });
+    expect(sentTexts(d)).toEqual(['Old.']);
+  });
+});
+
+test.each([['open', false], ['closed', true]])('held send: sent but not marked, replying Epic %s: replacement refused, next pass marks it without a resend', async (_name, closed) => {
+  await withSchedulerHome(async (home) => {
+    const { a, b } = await setup();
+    const d = direct('sent', { markReplyDelivered: () => { throw new Error('disk full'); } });
+    await sendFeedbackReply(heldInput(b, 'Old.'), d);
+    const ySessions = readActiveIndex(b).sessions;
+    if (closed) writeIndex(b, {});
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ markError: 'disk full' });
+    delete d.markReplyDelivered;
+    // The replacing caller must be a live Epic; bring it back without its receipt.
+    if (closed) writeIndex(b, ySessions);
+    await expectReplaceRefused(home, b, d);
+    if (closed) writeIndex(b, {});
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ due: 1, delivered: 1, failed: 0 });
+    expect(readLedger(home)[0].deliveredAt).toEqual(expect.any(String));
+    expect(sentTexts(d)).toEqual(['Old.']);
+    expect(replyTexts(a)).toEqual(['Old.']);
+  });
+});
+
+test('held send: fallback that opened but was not marked is proved by its notice on the asking Epic', async () => {
+  await withSchedulerHome(async (home) => {
+    const { a, b } = await setup({ xOverrides: { status: 'completed' } });
+    const d = direct('sent', { markReplyDelivered: () => { throw new Error('disk full'); } });
+    await sendFeedbackReply(heldInput(b, 'Old.'), d);
+    writeIndex(b, {});
+    await deliverDueReplies(v142, d);
+    delete d.markReplyDelivered;
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 1 });
+    const [f] = fallbackEpics(a);
+    expect(replyTexts(a, f.id)).toEqual([]);
+    expect(readLedger(home)[0].deliveredAt).toEqual(expect.any(String));
+  });
+});
+
+test.each(['receipt', 'event', 'none', 'same text, no id'])('held send: started with no recorded result, proof = %s', async (proof) => {
+  await withSchedulerHome(async (home) => {
+    const { a, b } = await setup();
+    const d = direct();
+    await sendFeedbackReply(heldInput(b, 'Old.'), d);
+    const [{ id, hash }] = readLedger(home);
+    patchLedger(home, { sendStartedAt: '2026-01-01T00:00:00.000Z' });
+    const append = require('../../../promptSessionEvents.cjs').appendResponseEventWithReason;
+    const reply = { fromCwd: b, fromEpicId: 'psess-y', outcome: 'done', referencePaths: [] };
+    if (proof === 'receipt') await append(b, 'psess-y', 'r', { notice: 'cross-project-reply-sent', reply: { ...reply, heldReplyId: id } });
+    if (proof === 'event') await append(a, 'psess-x', 'e', { notice: 'cross-project-reply', reply: { ...reply, heldReplyId: id } });
+    if (proof === 'same text, no id') await append(b, 'psess-y', 'r', { notice: 'cross-project-reply-sent', reply: { ...reply, hash } });
+    await expectReplaceRefused(home, b, d);
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 1 });
+    expect(sentTexts(d)).toEqual(proof === 'receipt' || proof === 'event' ? [] : ['Old.']);
+    expect(readLedger(home)[0].deliveredAt).toEqual(expect.any(String));
+  });
+});
+
+const refusedFallback = async () => ({ ok: false, status: 500, error: 'cannot open' });
+test.each([
+  ['returns not-ok', refusedFallback],
+  ['throws', async () => { throw new Error('cannot open'); }],
+])('held send: chat refused and the fallback %s: text landed once, no replacement, later passes retry it', async (_name, openFallback) => {
+  await withSchedulerHome(async (home) => {
+    const { a, b } = await setup();
+    const d = direct('refused', { openFallback });
+    await sendFeedbackReply(heldInput(b, 'Old {version}.'), d);
+    for (let i = 1; i <= 2; i++) {
+      expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 0, failed: 1 });
+      expect(readLedger(home)[0]).toMatchObject({ attempts: i, deliveredAt: null, lastError: 'cannot open', textLandedAt: expect.any(String) });
+      expect(replyTexts(a)).toEqual(['Old 0.142.0.']);
+      await expectReplaceRefused(home, b, d);
+    }
+    d.sendPrompt = async (...args) => { d.calls.push(args); return { disposition: 'sent' }; };
+    d.calls.length = 0;
+    // A newer app sends the same text that already landed.
+    expect(await deliverDueReplies({ appVersion: '0.143.0' }, d)).toMatchObject({ delivered: 1 });
+    expect(sentTexts(d)).toEqual(['Old 0.142.0.']);
+    expect(replyTexts(a)).toEqual(['Old 0.142.0.']);
+    expect(await deliverDueReplies({ appVersion: '0.143.0' }, d)).toMatchObject({ due: 0 });
+  });
+});
+
+test('held send: a clean failure before any text arrived leaves the entry replaceable', async () => {
+  await withSchedulerHome(async (home) => {
+    const { a, b } = await setup({ xOverrides: { status: 'completed' } });
+    const d = direct('sent', { openFallback: refusedFallback });
+    await sendFeedbackReply(heldInput(b, 'Old.'), d);
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ failed: 1 });
+    expect(readLedger(home)[0]).toMatchObject({ attempts: 1 });
+    expect(readLedger(home)[0].sendStartedAt).toBeUndefined();
+    expect(await sendFeedbackReply(heldInput(b, 'New.', { replaceHeld: true }), d)).toMatchObject({ ok: true });
+    const idx = readActiveIndex(a);
+    writeIndex(a, { 'psess-x': { ...idx.sessions['psess-x'], status: 'active' } });
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ delivered: 1 });
+    expect(sentTexts(d)).toEqual(['New.']);
+    expect(replyTexts(a)).toEqual(['New.']);
+  });
+});
+
+test('held send: a clean failure after an unproved start does not make the entry replaceable again', async () => {
+  await withSchedulerHome(async (home) => {
+    const { b } = await setup({ xOverrides: { status: 'completed' } });
+    const d = direct('sent', { openFallback: refusedFallback });
+    await sendFeedbackReply(heldInput(b, 'Old.'), d);
+    patchLedger(home, { sendStartedAt: '2026-01-01T00:00:00.000Z' });
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ failed: 1 });
+    await expectReplaceRefused(home, b, d);
+  });
+});
+
+test('held send: a delivery that threw has an unknown result, so it is not replaceable', async () => {
+  await withSchedulerHome(async (home) => {
+    const { b } = await setup();
+    const d = direct('sent', { appendEvent: async () => { throw new Error('boom'); } });
+    await sendFeedbackReply(heldInput(b, 'Old.'), d);
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ failed: 1 });
+    expect(readLedger(home)[0]).toMatchObject({ attempts: 1, lastError: 'boom', sendStartedAt: expect.any(String) });
+    await expectReplaceRefused(home, b, d);
+  });
+});
+
+test('held send: an unfilled placeholder fails without a start stamp', async () => {
+  await withSchedulerHome(async (home) => {
+    const { b } = await setup();
+    const d = direct();
+    await sendFeedbackReply(heldInput(b, 'Old.'), d);
+    patchLedger(home, { message: 'Live in <version>.' });
+    expect(await deliverDueReplies(v142, d)).toMatchObject({ failed: 1 });
+    expect(readLedger(home)[0]).not.toHaveProperty('sendStartedAt');
+    expect(await sendFeedbackReply(heldInput(b, 'New.', { replaceHeld: true }), d)).toMatchObject({ ok: true });
+  });
+});
+
+test('live replies carry no heldReplyId', async () => {
+  const { a, b } = await setup();
+  await sendFeedbackReply(input(b), direct());
+  expect(events(a, 'psess-x').at(-1).reply).not.toHaveProperty('heldReplyId');
+  expect(events(b, 'psess-y').at(-1).reply).not.toHaveProperty('heldReplyId');
 });
 
 test('deliverDueReplies: after 24 failed passes the entry gives up, is audited with its last error, and is never retried', async () => {

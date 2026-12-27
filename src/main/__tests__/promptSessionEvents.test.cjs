@@ -339,6 +339,18 @@ test('copies meta.reply (whitelisted keys only) onto the appended event', async 
   expect(ev.reply).toEqual({ fromCwd: '/p/b', fromEpicId: 'psess-y', outcome: 'done', referencePaths: ['a.md'] });
 });
 
+test('copies reply.heldReplyId, as a string only', async () => {
+  await writeIndex({
+    sessions: { 'psess-h': { id: 'psess-h', cwd, status: 'active' } },
+    events: { 'psess-h': [{ id: 'pevt-h1', promptSessionId: 'psess-h', kind: 'prompt', causedByEventId: null, at: '2026-01-01T00:00:00.000Z' }] },
+  });
+  const reply = { fromCwd: '/p/b', fromEpicId: 'psess-y', outcome: 'done', referencePaths: [] };
+  await appendResponseEventWithReason(cwd, 'psess-h', 'x', { notice: 'cross-project-reply', reply: { ...reply, heldReplyId: 'held-1' } });
+  await appendResponseEventWithReason(cwd, 'psess-h', 'x', { notice: 'cross-project-reply', reply: { ...reply, heldReplyId: 7 } });
+  const onDisk = JSON.parse(await fsp.readFile(promptSessionActiveIndexPath(cwd), 'utf8'));
+  expect(onDisk.events['psess-h'].slice(1).map((e) => e.reply)).toEqual([{ ...reply, heldReplyId: 'held-1' }, reply]);
+});
+
 test('no reply key when meta.reply is absent', async () => {
   await writeIndex({
     sessions: { 'psess-n': { id: 'psess-n', cwd, status: 'active' } },

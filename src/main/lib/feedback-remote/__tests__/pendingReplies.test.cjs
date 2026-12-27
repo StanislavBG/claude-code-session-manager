@@ -248,3 +248,37 @@ test('replacePendingReply leaves the ledger alone for an unknown, foreign, deliv
   }
   expect(fs.readFileSync(ledger.ledgerPath(), 'utf8')).toBe(before);
 });
+
+test('markReplySendStarted stamps a waiting entry once; a started or landed entry cannot be replaced but keeps its slot', () => {
+  const e = ledger.addPendingReply(entry());
+  expect(ledger.isSendStarted(e)).toBe(false);
+  const started = ledger.markReplySendStarted(e.id, { version: '0.142.0' });
+  expect(started).toMatchObject({ sendStartedAt: expect.any(String), sendVersion: '0.142.0' });
+  expect(ledger.markReplySendStarted(e.id, { version: '0.143.0' })).toEqual(started);
+  expect(ledger.replacePendingReply(e.id, entry({ message: 'New.' }))).toBeNull();
+  const landed = ledger.markReplyDelivered(e.id, { result: { ok: false, error: 'x' }, clearSendStart: true, textLanded: true });
+  expect(landed).toMatchObject({ attempts: 1, textLandedAt: expect.any(String), sendVersion: '0.142.0' });
+  expect(landed).not.toHaveProperty('sendStartedAt');
+  expect(ledger.replacePendingReply(e.id, entry({ message: 'New.' }))).toBeNull();
+  expect(ledger.countPendingForThread('/p/b', 'epic-y')).toBe(1);
+});
+
+test('markReplySendStarted writes nothing for an unknown, delivered or given-up entry', () => {
+  const e = ledger.addPendingReply(entry());
+  ledger.markReplyDelivered(e.id, { version: '0.142.0', result: { ok: true } });
+  const before = fs.readFileSync(ledger.ledgerPath(), 'utf8');
+  expect(ledger.markReplySendStarted('nope', { version: '0.142.0' })).toBeNull();
+  expect(ledger.markReplySendStarted(e.id, { version: '0.142.0' })).toBeNull();
+  expect(fs.readFileSync(ledger.ledgerPath(), 'utf8')).toBe(before);
+});
+
+test('a failed attempt keeps the start stamp unless told to clear it; a cleared entry is replaceable', () => {
+  const e = ledger.addPendingReply(entry());
+  ledger.markReplySendStarted(e.id, { version: '0.142.0' });
+  const failed = { result: { ok: false, error: 'x' } };
+  expect(ledger.markReplyDelivered(e.id, failed)).toHaveProperty('sendStartedAt');
+  const cleared = ledger.markReplyDelivered(e.id, { ...failed, clearSendStart: true });
+  expect(cleared).not.toHaveProperty('sendStartedAt');
+  expect(cleared).not.toHaveProperty('sendVersion');
+  expect(ledger.replacePendingReply(e.id, entry({ message: 'New.' }))).toMatchObject({ message: 'New.' });
+});

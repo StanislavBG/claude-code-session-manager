@@ -235,8 +235,10 @@ A mission loop is not the Mission picked in New Session nor an instruction file 
 | `sourcePromptId` | Always `<epic-id>`. Never rely on the server's fallback. |
 | `cwd` | The Epic's project root; see PRD_AUTHORING.md §5. |
 | `dependsOn` | Slugs that must finish first. The only ordering tool. |
-| `disposition` | Only when the API asks. `append` waits behind the Epic's unfinished PRDs; `new-head` may run now, so only when no files are shared. |
-| `slug` | Optional kebab-case without an `NN-` prefix. The API picks the number. |
+| `disposition` | Required on every PRD without `dependsOn` when the Epic already has unfinished PRDs; else omit. `append` waits behind the Epic's unfinished PRDs; `new-head` may run now, so only when no files are shared. |
+| `slug` | Optional kebab-case without an `NN-` prefix. The API picks the number. Never start it, or a title without a slug, with `fix-` (reserved): use `repair-` or `resolve-`. |
+| `fixes` | Fix waves only (Phase 2). Each `reason` is at most 200 characters. |
+| `artifactPaths` | Files, never a folder. A plan record is exactly `session-manager-operations/plan-records/<epic-id>/<name>.md`. |
 | `tag`, `agentType` | Omit (mission `dev-lead` default), except on the validate PRD (`validator`). |
 | `mission` | Only for a mission loop: its brief (see Task or mission loop). |
 | `quietMachine` | Only for timing measurements. |

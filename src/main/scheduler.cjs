@@ -500,6 +500,14 @@ It covers every test, typecheck, lint and build command, while you build and whi
 - If a check still cannot finish in time, stop and end with the verdict line
   SCHEDULER_VERDICT: FAIL and the reason. Do not put it off.
 
+Two rules for every Bash command in this run:
+- Use absolute paths. A \`cd\` in one Bash call stays in effect for the next
+  calls, so a relative path may point to the wrong folder.
+- Create a file, script or other long text with the Write tool, not with a
+  heredoc. If Write is refused, send several short commands. Why: the sandbox
+  quotes the whole command and each single quote grows many times over. A
+  command of 13 KB or more can pass the size limit, and then no part of it runs.
+
 `;
 }
 
@@ -527,7 +535,23 @@ function missionReviewScope(reviewBase) {
    ${REVIEW_NO_FOREIGN_EDITS}`.replace(/\n {3}/g, '\n');
 }
 
-function finishReviewStepsInRun(reviewBase) {
+/**
+ * The security step's opening. /security-review runs `git diff origin/HEAD...` while it
+ * loads, so without that ref (a project with no remote) it fails before it reviews anything.
+ */
+function securityReviewLead(hasOriginHead) {
+  if (hasOriginHead) {
+    return `2. SECURITY REVIEW — run \`/security-review\` and fix every finding in your changes, or explain
+   why it is safe.`;
+  }
+  return `2. SECURITY REVIEW — do it yourself in this run. Do NOT run \`/security-review\`.
+   Why: it needs the git ref origin/HEAD, which this project does not have, so it fails to load.
+   Read the whole diff named below and check each change for injection, secrets, path
+   traversal, missing access checks and unsafe input handling.
+   Fix every finding in your changes, or explain why it is safe.`;
+}
+
+function finishReviewStepsInRun(reviewBase, hasOriginHead = true) {
   const { target, changes } = reviewDiffFor(reviewBase);
   return `1. CODE REVIEW — run \`/code-review medium --fix ${target}\`.
    ${changes}
@@ -543,13 +567,13 @@ function finishReviewStepsInRun(reviewBase) {
    Apply the fixes it finds, correctness first. If you think a finding is wrong, say why in your final report.
    Do not skip a finding silently. If \`/code-review\` is not available here,
    review your own diff with the same care.
-2. SECURITY REVIEW — run \`/security-review\` and fix every finding in your changes, or explain
-   why it is safe.
+${securityReviewLead(hasOriginHead)}
    ${changes}
-   Do not compare with origin or the upstream branch: the skill prints that diff by itself.
+${hasOriginHead ? `   Do not compare with origin or the upstream branch: the skill prints that diff by itself.
    Ignore it and review only the changes named here. The same rule as in step 1 holds for code this job did not change.
    If it is not available, check your diff yourself for
-   injection, secrets, path traversal and unsafe input handling.
+   injection, secrets, path traversal and unsafe input handling.` : `   Do not compare with origin or the upstream branch.
+   The same rule as in step 1 holds for code this job did not change.`}
    A review command may tell you its report must be your final reply. In this run it is not.
    Carry its findings into your final report and go on to the next step.
 `;
@@ -817,14 +841,16 @@ in your final report.`;
  * job changes no code) and says the structured object is the deliverable.
  * `reviewBase` = the full commit this job's changes start at; without one the
  * review steps cover the uncommitted changes. Only the in-run steps use it.
+ * `hasOriginHead: false` = the checkout has no origin/HEAD, so the security step
+ * is done by hand: /security-review cannot load there.
  */
-function buildFinishProtocol({ reviewInRun = true, isFixPlan = false, isArtifactOnly = false, isValidator = false, isPlanReviewer = false, isReportHandler = false, reviewBase = null } = {}) {
+function buildFinishProtocol({ reviewInRun = true, isFixPlan = false, isArtifactOnly = false, isValidator = false, isPlanReviewer = false, isReportHandler = false, reviewBase = null, hasOriginHead = true } = {}) {
   if (isReportHandler) {
     return buildFinishHead(1)
       + buildFinishTail({ verifyStepNum: 1, commitStepNum: 2, verdictStepNum: 3, isFixPlan, isArtifactOnly, isReportHandler });
   }
   if (reviewInRun) {
-    return buildFinishHead(3) + finishReviewStepsInRun(reviewBase)
+    return buildFinishHead(3) + finishReviewStepsInRun(reviewBase, hasOriginHead)
       + buildFinishTail({ verifyStepNum: 3, commitStepNum: 4, verdictStepNum: 5, isFixPlan, isArtifactOnly, isValidator, isPlanReviewer });
   }
   return buildFinishHead(2) + FINISH_REVIEW_STEP_DEFERRED
@@ -9124,7 +9150,8 @@ async function executeJob(job, runDir, defaultCwd, onPid, execCwd, resumeTarget 
     if (section) prompt = `${prompt}\n\n${section}`;
   }
   const base = reviewInRun ? reviewBase || await gitTreeGuard.gitHead(checkoutTop) : null;
-  prompt = composeExecutorPrompt({ prdBody: prompt, digestText, finishProtocol: buildFinishProtocol({ reviewInRun, reviewBase: base, isFixPlan: resolveIsFixPlan(job.slug, job.isFixPlan), ...finishProtocolFlagsFor(job, isArtifactOnly) }) });
+  const hasOriginHead = base ? await gitTreeGuard.hasOriginHead(checkoutTop) : true;
+  prompt = composeExecutorPrompt({ prdBody: prompt, digestText, finishProtocol: buildFinishProtocol({ reviewInRun, reviewBase: base, hasOriginHead, isFixPlan: resolveIsFixPlan(job.slug, job.isFixPlan), ...finishProtocolFlagsFor(job, isArtifactOnly) }) });
 
   // Foreign-WIP manifest (starry-night-ships PRD 148 postmortem): the
   // scheduler already knows, at spawn time, which dirty paths this job did

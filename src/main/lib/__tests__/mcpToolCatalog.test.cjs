@@ -56,6 +56,16 @@ test('artifact_publish says a relative path is relative to the folder the sessio
   }
 });
 
+test('scheduler_create_prds names the limits that refuse a whole batch', () => {
+  const tool = TOOLS.find((t) => t.name === 'scheduler_create_prds');
+  for (const text of ['`disposition`', 'at most 200 characters', 'may start with "fix-"', 'plan-records/<epic-id>/<name>.md', 'run without a shell']) {
+    expect(tool.description).toContain(text);
+  }
+  const { slug, fixes } = tool.inputSchema.properties.prds.items.properties;
+  expect(slug.description).toContain('"fix-"');
+  expect(fixes.items.properties.reason.maxLength).toBe(200);
+});
+
 test('a catalog entry missing a required field fails schema validation', () => {
   const broken = {
     name: 'some_tool',

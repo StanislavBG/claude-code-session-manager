@@ -143,6 +143,20 @@ function gitHead(cwd) {
   });
 }
 
+// Does origin/HEAD resolve in cwd? False only when git ran and said no (exit 1);
+// a git that could not run at all answers true, the usual case. Never throws.
+function hasOriginHead(cwd) {
+  return new Promise((resolve) => {
+    if (!cwd) { resolve(true); return; }
+    execFile(
+      'git',
+      ['-C', cwd, 'rev-parse', '--verify', '--quiet', 'origin/HEAD^{commit}'],
+      { timeout: 10_000, windowsHide: true },
+      (err) => { resolve(!(err && err.code === 1)); },
+    );
+  });
+}
+
 // Return the current `git stash list` entries in cwd as raw lines
 // "<hash> <ref> <subject>" (hash is stable even as ref indices shift when a
 // new entry is pushed on top), or null when the guard does not apply (cwd is
@@ -805,6 +819,7 @@ module.exports = {
   uncommittedChangesWithStatus,
   uncommittedChanges,
   gitHead,
+  hasOriginHead,
   stashList,
   parseStashLine,
   pathsChangedSince,

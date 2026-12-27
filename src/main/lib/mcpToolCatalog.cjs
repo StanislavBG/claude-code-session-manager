@@ -190,7 +190,15 @@ const MCP_TOOL_CATALOG = [
       + 'slugs, or allowDuplicateOf: [those NN slugs] for a deliberate duplicate, and call again. '
       + 'Each entry also takes `preflight` (optional, at most 500 characters): a read-only, shell-free command in gate syntax, '
       + 'at most 60 s, that must exit 0 before the PRD runs; the scheduler holds the PRD and re-checks it on a '
-      + 'backoff while it fails.',
+      + 'backoff while it fails. '
+      + 'One bad entry refuses the whole batch, so check these first: '
+      + '(1) in an Epic that already has incomplete PRDs, every entry without dependsOn needs `disposition` '
+      + '("append" or "new-head"); '
+      + '(2) each `fixes[].reason` is at most 200 characters; '
+      + '(3) no slug, or title when slug is omitted, may start with "fix-" (reserved for the scheduler): use "repair-" or "resolve-"; '
+      + '(4) `artifactPaths` names files, never folders, and a plan record is exactly '
+      + 'session-manager-operations/plan-records/<epic-id>/<name>.md; '
+      + '(5) `gate` commands run without a shell, so an unquoted ! or other shell character is refused.',
     summary: 'Queue a whole plan of PRDs in one all-or-nothing call.',
     whenToUse: 'Use to queue a whole plan at once, validate PRD included: dependsOn may name other entries of the same call by bare slug (earlier or later), so a chain needs no ordering of calls.',
     whenNotToUse: 'Do not use for a single PRD — use scheduler_create_prd. Not callable from inside a headless scheduled job (same refusal as scheduler_create_prd). If the app is not running, stop and ask the human to start it; never hand-write PRD files.',
@@ -1356,7 +1364,7 @@ const FIXES_INPUT_SCHEMA = Object.freeze({
     properties: {
       prd: { type: 'string', description: 'NN-slug or bare slug of the earlier PRD this one repairs.' },
       missKind: { type: 'string', enum: [...MISS_KINDS], description: 'Kind of miss the earlier PRD had.' },
-      reason: { type: 'string', description: 'One line: what was wrong with it.' },
+      reason: { type: 'string', maxLength: 200, description: 'One line: what was wrong with it. At most 200 characters.' },
     },
     required: ['prd', 'missKind', 'reason'],
   },

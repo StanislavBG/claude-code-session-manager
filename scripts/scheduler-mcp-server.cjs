@@ -671,7 +671,7 @@ const CREATE_PRD_ITEM_SCHEMA = {
       description: 'REQUIRED. Repo-relative files or folders (end a folder with /) this PRD may change. No absolute paths, .. or . segments, globs, backslashes or backticks. The scheduler never runs two PRDs with overlapping files at once (dispatch holds the later one), so do not chain PRDs with dependsOn just to avoid a file clash; dependsOn is for real output or order dependencies.',
     },
     outOfScope: { type: 'array', items: { type: 'string' }, description: 'Optional: what NOT to build' },
-    slug: { type: 'string', description: 'Optional kebab-case slug; derived from title if omitted' },
+    slug: { type: 'string', description: 'Optional kebab-case slug; derived from title if omitted. It must not start with "fix-" (reserved for the scheduler): use "repair-" or "resolve-".' },
     parallelGroup: { type: 'number', description: 'DEPRECATED and ignored (PRD 832): numbers are strictly unique per project; use dependsOn for ordering' },
     dependsOn: { type: 'array', items: { type: 'string' }, description: 'Optional: PRD slugs that must complete before this one becomes eligible (replaces the retired shared-NN-parallel convention)' },
     allowDuplicateOf: {
@@ -702,7 +702,7 @@ const CREATE_PRD_ITEM_SCHEMA = {
     },
     artifactPaths: {
       type: 'array', items: { type: 'string' },
-      description: 'Required with deliverable: "artifact" (and refused without it): every git-excluded file this PRD writes during the run, e.g. a built file in a gitignored folder. Relative paths, never containing "..", no commas or brackets. Each must be non-empty and freshly written.',
+      description: 'Required with deliverable: "artifact" (and refused without it): every git-excluded file this PRD writes during the run, e.g. a built file in a gitignored folder. Relative paths, never containing "..", no commas or brackets. Name files, never a folder; a plan record is exactly session-manager-operations/plan-records/<epic-id>/<name>.md. Each must be non-empty and freshly written.',
     },
     riskTools: {
       type: 'array', items: { type: 'string' }, maxItems: 20,

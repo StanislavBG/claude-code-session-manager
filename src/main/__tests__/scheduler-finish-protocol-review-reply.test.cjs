@@ -99,3 +99,50 @@ describe('finish protocol: the review covers only this job\'s own changes', () =
     expect(buildFinishProtocol({ reviewInRun: false })).toContain("1. REVIEW — skip it in this run. The plan's trailing validator job reviews code and security once, for the whole plan. Do NOT run /code-review or /security-review here.\n2. VERIFY");
   });
 });
+
+// /security-review runs `git diff origin/HEAD...` while it loads; a project with no
+// remote (Self, 17 jobs in one week) has no such ref, so the skill never started.
+describe('finish protocol: security step without origin/HEAD', () => {
+  const FORK = 'a1b2c3d4'.repeat(5);
+  const step = (text) => text.slice(text.indexOf('2. SECURITY REVIEW'), text.indexOf('3. VERIFY'));
+
+  it('is done by hand over the same changes, and keeps the shared rules', () => {
+    const s = step(buildFinishProtocol({ reviewBase: FORK, hasOriginHead: false }));
+    expect(s).toContain('Do NOT run `/security-review`');
+    expect(s).toContain(`\`git diff ${FORK}\` plus untracked files`);
+    expect(s).toContain('injection, secrets, path');
+    expect(s).toContain(RULE_MARKER);
+  });
+
+  it('runs the skill when the ref exists, and by default', () => {
+    expect(step(buildFinishProtocol({ hasOriginHead: true }))).toContain('run `/security-review` and fix');
+    expect(buildFinishProtocol({ hasOriginHead: true })).toBe(buildFinishProtocol());
+  });
+
+  it('hasOriginHead reads the real repo', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { execFileSync } = require('node:child_process');
+    const { hasOriginHead } = require('../scheduler/gitTreeGuard.cjs');
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sm-origin-head-'));
+    const git = (...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args]);
+    try {
+      git('init', '-q', '-b', 'main');
+      git('commit', '-q', '--allow-empty', '-m', 'x');
+      expect(await hasOriginHead(dir)).toBe(false);
+      git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+      git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+      expect(await hasOriginHead(dir)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('finish protocol: Bash rules', () => {
+  it.each([true, false])('reviewInRun=%s: absolute paths, and the Write tool for long text', (reviewInRun) => {
+    const text = buildFinishProtocol({ reviewInRun });
+    expect(text).toContain('Use absolute paths. A `cd` in one Bash call stays in effect');
+    expect(text).toContain('long text with the Write tool, not with a\n  heredoc');
+  });
+});

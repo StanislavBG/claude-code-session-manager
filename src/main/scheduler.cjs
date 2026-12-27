@@ -5714,6 +5714,19 @@ function clipLine(text, max) {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+/** Leave one Needs you note on a closed session that could not be reopened. Rejects when it cannot be posted. */
+async function noteSessionNotReopened({ cwd, epicId, step, what, error }) {
+  // A closed session is not in the active index, so its chat id comes from the archive.
+  const sessionId = readArchivedEpic(cwd, epicId)?.session.claudeSessionId;
+  if (!sessionId) throw new Error(`no archived chat session id for ${epicId}`);
+  await needsYouStore.postSessionNote({
+    cwd, epicId, sessionId,
+    step: clipLine(step, 200),
+    why: `${clipLine(what, 600)}. The session could not be reopened: ${clipLine(error || 'it is still closed', 300)}`,
+  });
+  if (mainWindow) sendIfAlive(mainWindow, 'needsYou:changed', {});
+}
+
 /** The checks a clean settle found passed, as sendClosedSessionReply takes them. */
 function passedCheckResults({ cwd, epicId, verified, rows }) {
   const { readVerdictFiles } = require('./lib/epic/epicOutsideRead.cjs');
@@ -5770,17 +5783,7 @@ function epicSettleDeps({ cwd }, { reopenDeps, reportDeps, sendReply, ...overrid
     }
   };
 
-  const noteReopenFailed = async ({ cwd: root, epicId, step, what }) => {
-    // A closed session is not in the active index, so its chat id comes from the archive.
-    const sessionId = readArchivedEpic(root, epicId)?.session.claudeSessionId;
-    if (!sessionId) throw new Error(`no archived chat session id for ${epicId}`);
-    await needsYouStore.postSessionNote({
-      cwd: root, epicId, sessionId,
-      step: clipLine(step, 200),
-      why: `${clipLine(what, 600)}. The session could not be reopened: ${clipLine(reopenError || 'it is still closed', 300)}`,
-    });
-    if (mainWindow) sendIfAlive(mainWindow, 'needsYou:changed', {});
-  };
+  const noteReopenFailed = (note) => noteSessionNotReopened({ ...note, error: reopenError });
 
   const onReopenFailed = ({ cwd: root, epicId, reason }) => noteReopenFailed({
     cwd: root, epicId,
@@ -6811,6 +6814,46 @@ async function harvestPlanReview(job, epicId, logPath, deps = {}) {
 let reviewNoticeFlushPending = null;
 
 /**
+ * A notice was refused because its session is closed: reopen that session so the
+ * notice can be sent again. Returns true when it is open. A reopen that fails
+ * leaves a Needs you note instead. A session with no archive, or a group with
+ * only cancelled rows, is left alone. `unreopened` is the pass's Map of what
+ * each session's note already says: a session keeps one open note, so the note
+ * for a second cause must repeat the first. Rejects only when the note cannot
+ * be posted.
+ */
+async function reopenForReviewNotice(group, { reopenSession, unreopened }) {
+  const { cwd, epicId } = group;
+  const jobs = group.jobs.filter((j) => !isCancelledRow(j));
+  if (jobs.length === 0 || !readArchivedEpic(cwd, epicId)) return false;
+
+  const names = jobs.map((j) => j.slug).join(', ');
+  let error;
+  try {
+    const res = await reopenSession({
+      cwd, epicId, by: 'scheduler', reason: clipLine(`Work stopped after this session closed: ${names}`, 600),
+    });
+    if (res.ok) return true;
+    error = res.message || res.code;
+  } catch (e) {
+    error = e?.message || String(e);
+  }
+  console.error(`[scheduler] flushDueReviewNotices: could not reopen ${epicId} for ${names}: ${error}`);
+
+  // The notice's first line says in plain words why the jobs stopped.
+  const why = formatReviewNotice({ ...group, jobs }).split('\n', 1)[0].replace(/\.$/, '');
+  const key = `${cwd}\0${epicId}`;
+  const stopped = [...(unreopened.get(key) ?? []), `${names}: ${why}`];
+  unreopened.set(key, stopped);
+  await noteSessionNotReopened({
+    cwd, epicId, error,
+    step: `Work stopped after its session closed: ${names}`,
+    what: `After the session closed, work stopped. ${stopped.join('; ')}`,
+  });
+  return false;
+}
+
+/**
  * flushDueReviewNotices() → Promise<void>
  *
  * The only path that still sends a notice for a stopped row. Reads
@@ -6838,6 +6881,9 @@ let reviewNoticeFlushPending = null;
  *     reviewNotice.sendErrors instead, so the next pass retries. Once that
  *     reaches 3, stamp sentAt anyway, set sendFailed: true, and log it —
  *     retry a transient failure, but never loop on it forever.
+ * A 'no-session' or 'not-active' refusal first tries reopenForReviewNotice; when
+ * that opens the session the same notice is sent once more, and the outcome of
+ * that second send is the one stamped.
  * A group with no resolved Epic/cwd never calls the sender at all — same
  * "report only" shape as before — and every row in it is stamped
  * unconditionally, same as a successful send.
@@ -6849,6 +6895,7 @@ let reviewNoticeFlushPending = null;
  */
 async function flushDueReviewNotices({
   appendResponseEvent = appendResponseEventWithReason,
+  reopenSession = reopenEpicWithReason,
   now = Date.now(),
 } = {}) {
   if (reviewNoticeFlushPending) return reviewNoticeFlushPending;
@@ -6857,6 +6904,7 @@ async function flushDueReviewNotices({
       const state = await readQueue();
       if (state.unreadable) return;
       const groups = selectDueReviewNotices(state.jobs || [], { now, holdMs: holdMsFromEnv() });
+      const unreopened = new Map();
       for (const group of groups) {
         const slugs = new Set(group.jobs.map((j) => j.slug));
         // Snapshot each row's own (firstParkedAt, cause) as it was when THIS
@@ -6888,17 +6936,22 @@ async function flushDueReviewNotices({
           continue;
         }
 
-        let outcome;
-        try {
+        const send = async () => {
           const result = await appendResponseEvent(group.cwd, group.epicId, formatReviewNotice(group, { jobs: state.jobs }), {
             prdSlug: group.jobs[0].slug,
             outcome: 'needs_review',
             validation: 'unvalidated',
             allowInactive: true,
           });
-          outcome = typeof result === 'boolean' ? { ok: result, reason: result ? undefined : 'refused' } : result;
+          return typeof result === 'boolean' ? { ok: result, reason: result ? undefined : 'refused' } : result;
+        };
+        let outcome;
+        try {
+          outcome = await send();
+          const closed = !outcome.ok && (outcome.reason === 'no-session' || outcome.reason === 'not-active');
+          if (closed && await reopenForReviewNotice(group, { reopenSession, unreopened })) outcome = await send();
         } catch (e) {
-          console.error('[scheduler] flushDueReviewNotices appendResponseEvent error', group.epicId, e);
+          console.error('[scheduler] flushDueReviewNotices send error', group.epicId, e);
           outcome = { ok: false, reason: 'error' };
         }
 

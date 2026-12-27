@@ -209,14 +209,22 @@ human-only Purge of a completed Epic.
 - Code: `src/main/lib/epic/epicPurge.cjs` (`purgeEpic` accepts only `PURGE_AUTHORITY_IPC`, the `epic:purge` IPC
   handler). Its header is the full list, with the order and the paths. Retention:
   [session-manager-operations/AGENTS.md](../AGENTS.md).
-- It removes the chat's transcripts and folders, its jobs' transcripts, run logs and investigation files,
-  history rows, the chat's rows in `exchanges.jsonl`, the session's notes on Home, PRDs, outcomes, plan records,
-  published files, the event log, an unreferenced agent snapshot, pasted images no other session names, and the
-  conversation, archived transcript and Epic records. It leaves a content-free tombstone and writes a
-  content-free `epic_purged` audit record.
+- The Purge button shows only on a completed session. `purgeEpic` itself refuses while a job of the session runs.
+- From the chat it removes: transcripts and folders, the chat's rows in `exchanges.jsonl`, prompts typed in the
+  Terminal view with the pasted texts only they name, pasted images no other session names, the conversation, the
+  archived transcript and the Epic records.
+- From its jobs it removes: transcripts, all run files (logs, records, patches, investigation files and mission
+  round files), the folders and staging folders the jobs left, and history rows. A run whose records name another
+  project keeps its files.
+- It also removes: PRDs, outcomes, plan records, mission records, published files, the event log, an unreferenced
+  agent snapshot, the session's notes on Home, its automatic reports and waiting messages, and the replies to other
+  projects held for it or by it. A held reply not sent yet is removed too, so it is never sent.
+- It leaves a content-free tombstone and writes a content-free `epic_purged` audit record.
 - Older sessions stored events and published files under their chat's id, so a purge also removes
   `events/<chat id>/` and `artifacts/<chat id>/`.
-- It keeps on purpose: `queue.json` rows (the live scheduler owns that file), git data, usage totals in
-  `history-rollup.jsonl`, the audit log, Tasks, notes and other sessions that mention the session, and
-  transcripts of earlier job attempts whose run record is already gone.
+- It keeps on purpose: `queue.json` rows (the live scheduler owns that file), git data, definition-of-done reports
+  (they are per batch, not per session), usage totals in `history-rollup.jsonl`, the audit log, Tasks, notes and
+  other sessions that mention the session, and transcripts of earlier job attempts whose run record is already gone.
+- It also keeps the Ambient log (`ambient-audit.jsonl` and its rolled copy `ambient-audit.1.jsonl`), because its
+  rows carry no session id, and files with ids or consent records only.
 - Why: an agent-reachable delete is irreversible data loss; deletion stays a human act.

@@ -36,6 +36,7 @@ let home;
 let schedHome;
 let savedSchedHome;
 let savedHistOverride;
+let savedWorktreeRoot;
 
 function freshModules() {
   vi.resetModules();
@@ -50,6 +51,7 @@ function freshModules() {
     queueStore: require('../../scheduler/queueStore.cjs'),
     schedulerPaths: require('../../scheduler/schedulerPaths.cjs'),
     queueHistory: require('../../scheduler/queueHistory.cjs'),
+    jobWorktree: require('../../git/jobWorktree.cjs'),
     encodeCwd: require('../../util/encodeCwd.cjs').encodeCwd,
   };
 }
@@ -60,7 +62,9 @@ beforeEach(() => {
   schedHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sm-purge-sched-')));
   savedSchedHome = process.env.SM_SCHEDULER_HOME;
   savedHistOverride = process.env.SM_HISTORY_PATH_OVERRIDE;
+  savedWorktreeRoot = process.env.SM_WORKTREE_ROOT;
   process.env.SM_SCHEDULER_HOME = schedHome;
+  process.env.SM_WORKTREE_ROOT = path.join(schedHome, 'worktrees');
   delete process.env.SM_HISTORY_PATH_OVERRIDE;
   vi.spyOn(os, 'homedir').mockReturnValue(home);
 });
@@ -71,6 +75,8 @@ afterEach(() => {
   else process.env.SM_SCHEDULER_HOME = savedSchedHome;
   if (savedHistOverride === undefined) delete process.env.SM_HISTORY_PATH_OVERRIDE;
   else process.env.SM_HISTORY_PATH_OVERRIDE = savedHistOverride;
+  if (savedWorktreeRoot === undefined) delete process.env.SM_WORKTREE_ROOT;
+  else process.env.SM_WORKTREE_ROOT = savedWorktreeRoot;
   for (const d of [cwd, home, schedHome]) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -169,6 +175,68 @@ async function seed(m, { jobStatus = 'completed', chatId = CHAT } = {}) {
   return { image, mine, theirs, cliMain, cliWt, cliSub, cliOther, hist, legacy, runs, exchanges, oldExchanges, otherRow };
 }
 
+/**
+ * Seed what the jobs leave outside the project: both worktree folders, a run with only
+ * meta.json, a run in the project folder, an investigation without meta.json, and the
+ * same for the other session. Returns { gone, stay }: paths by purge outcome.
+ */
+function seedJobs(m) {
+  const runs = m.schedulerPaths.runsDir();
+  const folder = (dir) => path.join(home, '.claude', 'projects', m.encodeCwd(dir));
+  const line = `{"message":"${TRANSCRIPT}"}\n`;
+  const places = (slug) => {
+    const dir = m.jobWorktree.worktreeDirFor(cwd, slug);
+    const hash = path.basename(path.dirname(dir));
+    return [folder(dir), folder(`/tmp/session-manager-job-worktrees/${hash}/${slug}`)];
+  };
+  const session = (dir, id) => {
+    const paths = [path.join(folder(dir), `${id}.jsonl`), path.join(folder(dir), id)];
+    writeFile(paths[0], line);
+    writeFile(path.join(paths[1], 'subagents', 'a.jsonl'), line);
+    return paths;
+  };
+  const run = (runId, name, text) => {
+    const file = path.join(runs, runId, name);
+    writeFile(file, typeof text === 'string' ? text : JSON.stringify(text));
+    return file;
+  };
+  const probe = (...ids) => ids.map((id) => `[scheduler] investigation starting\n[scheduler] sessionId=${id}\n\n${line}`).join('');
+
+  const gone = { folders: places(SLUG), sessions: [], logs: [] };
+  const stay = [...places(OTHER_SLUG), ...places(`${SLUG}-b`)];
+  for (const dir of [...gone.folders, ...stay]) writeFile(path.join(dir, 'x.jsonl'), gone.folders.includes(dir) ? line : 'other\n');
+
+  // Only meta.json is left.
+  gone.logs.push(run('run-old', `${SLUG}.meta.json`, { slug: SLUG, cwd, sessionId: 'job-old' }));
+  gone.sessions.push(...session(cwd, 'job-old'));
+  // A resumed run in the project folder and in a folder that is not the worktree.
+  const elsewhere = path.join(cwd, 'sub');
+  gone.logs.push(run('run-in-place', `${SLUG}.meta.json`, { slug: SLUG, cwd, sessionId: 'job-old' }));
+  gone.logs.push(run('run-in-place', `${SLUG}.supervisor.json`, { slug: SLUG, cwd, sessionId: 'job-super', execCwd: elsewhere }));
+  gone.sessions.push(...session(cwd, 'job-super'), ...session(elsewhere, 'job-super'), ...session(elsewhere, 'job-old'));
+  // A run in the worktree: its folder goes whole, no path below it is listed.
+  gone.logs.push(run('run-wt', `${SLUG}.meta.json`, { slug: SLUG, cwd, sessionId: 'job-wt' }));
+  gone.logs.push(run('run-wt', `${SLUG}.supervisor.json`, { slug: SLUG, cwd, sessionId: 'job-wt', execCwd: m.jobWorktree.worktreeDirFor(cwd, SLUG) }));
+  session(m.jobWorktree.worktreeDirFor(cwd, SLUG), 'job-wt');
+  // An investigation with two sessions and no meta.json.
+  gone.logs.push(run('run-probe', `${SLUG}.investigation.log`, probe('probe-1', 'probe-2')));
+  gone.logs.push(run('run-probe', `${SLUG}.investigation.supervisor.json`, { kind: 'investigation', cwd, sessionId: null }));
+  gone.sessions.push(...session(cwd, 'probe-1'), ...session(cwd, 'probe-2'));
+
+  // The other session's job, and a run of the same slug in another project.
+  stay.push(run('run-probe', `${OTHER_SLUG}.investigation.log`, '[scheduler] sessionId=other-probe\n'));
+  stay.push(run('run-old', `${OTHER_SLUG}.meta.json`, { slug: OTHER_SLUG, cwd, sessionId: 'other-job' }));
+  for (const id of ['other-probe', 'other-job', 'foreign-job', 'foreign-probe']) {
+    const file = path.join(folder(cwd), `${id}.jsonl`);
+    writeFile(file, 'other\n');
+    stay.push(file);
+  }
+  stay.push(run('run-foreign', `${SLUG}.meta.json`, { slug: SLUG, cwd: home, sessionId: 'foreign-job' }));
+  stay.push(run('run-foreign', `${SLUG}.log`, 'other\n'));
+  stay.push(run('run-foreign', `${SLUG}.investigation.log`, '[scheduler] sessionId=foreign-probe\n'));
+  return { gone, stay };
+}
+
 function walk(dir, out = []) {
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
@@ -191,6 +259,7 @@ function readAny(file) {
 test('purge removes every artifact and leaves only a content-free audit tombstone', async () => {
   const m = freshModules();
   const s = await seed(m);
+  const jobs = seedJobs(m);
   const conversation = (id) => [m.transcript.transcriptPathFor(cwd, id), m.transcript.transcriptMarkdownPathFor(cwd, id)];
   const otherConversation = conversation(OTHER).map((f) => fs.readFileSync(f, 'utf8'));
 
@@ -225,6 +294,15 @@ test('purge removes every artifact and leaves only a content-free audit tombston
   // Images go before the texts that name them.
   const order = res.artifacts.map((a) => a.kind);
   expect(order.indexOf('pasted-image')).toBeLessThan(order.indexOf('conversation'));
+
+  // What the jobs left outside the project is gone; everyone else's stays.
+  expect(ofKind('job-transcript').sort()).toEqual([...jobs.gone.folders, ...jobs.gone.sessions].sort());
+  expect(ofKind('run-log')).toEqual(expect.arrayContaining(jobs.gone.logs));
+  for (const p of [...jobs.gone.folders, ...jobs.gone.sessions, ...jobs.gone.logs]) expect(fs.existsSync(p), p).toBe(false);
+  for (const p of jobs.stay) expect(fs.existsSync(p), p).toBe(true);
+  expect(fs.existsSync(path.join(s.runs, 'run-wt'))).toBe(false);
+  // The transcripts go before the run files that name them.
+  expect(order.lastIndexOf('job-transcript')).toBeLessThan(order.indexOf('run-log'));
 
   // Each artifact is gone.
   expect(fs.existsSync(m.ops.opsPath(cwd, 'prompt-sessions', `${EPIC}.json`))).toBe(false);
@@ -303,6 +381,29 @@ test('a stored chat id that is a path removes no folder', async () => {
   for (const f of [...outside, cliOutside]) expect(fs.existsSync(f), f).toBe(true);
   expect(res.counts['event-log']).toBe(1);
   expect(res.counts.artifacts).toBe(1);
+});
+
+test('a job id or slug that is a path removes nothing outside the run logs', async () => {
+  const m = freshModules();
+  const s = await seed(m);
+  const projects = path.join(home, '.claude', 'projects');
+  const safe = [path.join(projects, 'x', 'keep.txt'), path.join(projects, 'x.jsonl'), path.join(projects, m.encodeCwd(cwd), 'keep.txt')];
+  for (const f of safe) writeFile(f, 'keep\n');
+  const write = (name, text) => writeFile(path.join(s.runs, 'run-bad', name), text);
+  write(`${SLUG}.meta.json`, JSON.stringify({ cwd, sessionId: '../x' }));
+  write(`${SLUG}.supervisor.json`, JSON.stringify({ cwd, sessionId: '', execCwd: projects }));
+  write(`${SLUG}.investigation.log`, '[scheduler] sessionId=../x\n[scheduler] sessionId=.\n');
+  // A slug that climbs from the worktree root back to the project folder.
+  const root = path.dirname(m.jobWorktree.worktreeDirFor(cwd, 'a'));
+  const queue = m.queueStore.projectQueuePath(cwd);
+  const rows = JSON.parse(fs.readFileSync(queue, 'utf8'));
+  rows.jobs.push({ slug: path.relative(root, cwd), epicId: EPIC, status: 'completed', cwd });
+  fs.writeFileSync(queue, JSON.stringify(rows));
+
+  const res = await m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
+  expect(res.counts['job-transcript']).toBe(0);
+  for (const f of safe) expect(fs.existsSync(f), f).toBe(true);
+  expect(fs.existsSync(path.join(s.runs, 'run-bad'))).toBe(false);
 });
 
 test('images are found in every own text and kept when any other text names them', async () => {

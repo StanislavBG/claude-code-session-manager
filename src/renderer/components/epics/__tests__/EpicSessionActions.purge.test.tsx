@@ -168,6 +168,13 @@ describe('EpicSessionActions — Purge', () => {
     expect(q(el, 'epic-purge-count')!.textContent).toBe('3 artifacts will be deleted (1 pasted image, 2 conversation files).')
   })
 
+  it('names the job transcripts in the confirm', async () => {
+    answer({ ok: true }, { ...DRY, total: 3, counts: { 'job-transcript': 2, 'run-log': 1 } })
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
+    await act(async () => { (q(el, 'epic-purge') as HTMLButtonElement).click() })
+    expect(q(el, 'epic-purge-count')!.textContent).toBe('3 artifacts will be deleted (2 job transcripts, 1 run log).')
+  })
+
   it('keeps confirm disabled until the dry-run count arrives', async () => {
     let release: (v: unknown) => void = () => {}
     purge.mockImplementation((p: { dryRun?: boolean }) =>

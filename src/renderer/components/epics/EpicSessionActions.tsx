@@ -28,6 +28,7 @@ export interface EpicSessionActionsProps {
 /** Human labels for epicPurge.cjs's artifact kinds, in purge order. */
 const PURGE_KIND_LABELS: ReadonlyArray<readonly [string, string]> = [
   ['cli-transcript', 'transcript'],
+  ['job-transcript', 'job transcript'],
   ['run-log', 'run log'],
   ['history-rows', 'history file'],
   ['exchange-rows', 'chat log'],

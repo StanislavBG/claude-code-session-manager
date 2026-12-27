@@ -4367,7 +4367,7 @@ export interface PromptSessionsReopenPayload { cwd: string; epicId: string }
 export interface EpicRefreshAgentSnapshotPayload { cwd: string; epicId: string }
 export interface EpicPurgePayload { cwd: string; epicId: string; dryRun?: boolean }
 export type EpicPurgeArtifactKind =
-  | 'cli-transcript' | 'run-log' | 'history-rows' | 'exchange-rows' | 'prd-sources' | 'plan-records'
+  | 'cli-transcript' | 'job-transcript' | 'run-log' | 'history-rows' | 'exchange-rows' | 'prd-sources' | 'plan-records'
   | 'artifacts' | 'event-log' | 'agent-snapshot' | 'pasted-image' | 'conversation' | 'archived-transcript'
   | 'epic-json' | 'index-row'
 export interface EpicPurgeArtifact { kind: EpicPurgeArtifactKind; path: string }

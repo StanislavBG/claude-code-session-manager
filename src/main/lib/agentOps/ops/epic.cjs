@@ -10,6 +10,8 @@
  */
 const { z } = require('zod');
 const { defineOp } = require('../agentOps.cjs');
+const { bareSlug } = require('../../prd/depSlugResolve.cjs');
+const { computeEpicOutsideState } = require('../../epic/epicOutsideState.cjs');
 
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const CWD = z.string().min(1).max(4096);
@@ -31,6 +33,8 @@ function defaultImpl() {
       require('../../epic/epicWorktreeMerge.cjs').mergeEpicToMainViaIpc(cwd, id, branch, dir, carried, opts),
     setWorktreeDisabled: (/** @type {string} */ cwd, /** @type {boolean} */ d) =>
       require('../../epic/epicWorktreeProjectConfig.cjs').setEpicWorktreeDisabledForProject(cwd, d),
+    appendVerdict: (/** @type {string} */ cwd, /** @type {string} */ id, /** @type {string} */ text, /** @type {any} */ meta) =>
+      require('../../../promptSessionEvents.cjs').appendResponseEventWithReason(cwd, id, text, meta),
     postSessionNote: (/** @type {any} */ a) => require('../../feedback-remote/needsYouStore.cjs').postSessionNote(a),
     clearSessionNotes: (/** @type {any} */ a) => require('../../feedback-remote/needsYouStore.cjs').clearSessionNotes(a),
   };
@@ -56,7 +60,7 @@ function cwdOf(args, ctx, I) {
 
 /**
  * The Epic in cwd's active index, else its completed archive. Throws epic_not_found.
- * @returns {{ status: string|null, session: any, live: boolean }}
+ * @returns {{ status: string|null, session: any, live: boolean, events: any[] }}
  */
 function findEpic(/** @type {any} */ I, /** @type {string} */ cwd, /** @type {string} */ epicId) {
   /** @type {any} */
@@ -64,13 +68,13 @@ function findEpic(/** @type {any} */ I, /** @type {string} */ cwd, /** @type {st
   try { idx = I.readActiveIndex(cwd); } catch { idx = null; }
   const sessions = (idx && idx.sessions) || {};
   const row = Object.prototype.hasOwnProperty.call(sessions, epicId) ? sessions[epicId] : null;
-  if (row) return { status: row.status ?? null, session: row, live: true };
+  if (row) return { status: row.status ?? null, session: row, live: true, events: (idx.events && idx.events[epicId]) || [] };
   /** @type {any} */
   let arch = null;
   try { arch = I.readArchived(cwd, epicId); } catch { arch = null; }
   if (arch && arch.exists && arch.data) {
     const session = arch.data.session || arch.data;
-    return { status: arch.data.status || session.status || 'completed', session, live: false };
+    return { status: arch.data.status || session.status || 'completed', session, live: false, events: arch.data.events || [] };
   }
   throw fail('epic_not_found', `${epicId} in ${cwd}`);
 }
@@ -109,6 +113,15 @@ const needsYouArgs = z.object({
   .strict()
   .refine((a) => (a.step === undefined) !== (a.clear === undefined), { message: 'pass exactly one of step or clear' })
   .refine((a) => a.why === undefined || a.step !== undefined, { message: 'why goes only with step' });
+
+const acceptRefutedArgs = z.object({
+  epicId: ID.optional(),
+  cwd: CWD.optional(),
+  prd: ID,
+  note: z.string().min(1).max(300)
+    .refine((s) => s.trim() !== '', { message: 'note must not be blank' })
+    .refine((s) => !/[\r\n]/.test(s), { message: 'note must be one line' }),
+}).strict();
 
 /**
  * Check every target, and only then hand all of them to the renderer (all or nothing).
@@ -216,6 +229,37 @@ const ops = [
       const r = await I.recordOwnerComment({ cwd, epicId: args.epicId, comment: args.comment, mode: 'approve' });
       if (!r || !r.ok) throw fail('comment_failed', r && r.error);
       return { recorded: true };
+    },
+  }),
+  defineOp({
+    name: 'epic.accept_refuted',
+    kind: 'set',
+    summary: "Use when the owner said the result is fine as it is: records that decision on a PRD whose newest verdict is refuted, so it stops blocking its session (yours, or epicId; open or closed). prd is the PRD's slug, note is the owner's reason in one line. If the work needs a real repair, queue a fix PRD instead.",
+    args: acceptRefutedArgs,
+    run: async (/** @type {any} */ args, /** @type {any} */ ctx) => {
+      const I = impl(ctx);
+      const cwd = cwdOf(args, ctx, I);
+      const epicId = args.epicId || ctx.epicId;
+      if (!epicId) throw fail('epic_not_found', 'pass args.epicId (the calling session is not an Epic session)');
+      const { session, events } = findEpic(I, cwd, epicId);
+      const bare = bareSlug(args.prd);
+      // The outside state's own list, so "newest verdict" means the same here as in what blocks.
+      if (!computeEpicOutsideState({ session, events }).refuted.some((/** @type {any} */ p) => p.slug === bare)) {
+        throw fail('not_refuted', `${bare} has no refuted verdict as its newest in ${epicId}`);
+      }
+      const { prdSlug } = events.findLast((e) => e && e.validation === 'refuted' && bareSlug(e.prdSlug) === bare);
+      const note = args.note.trim();
+      const r = await I.appendVerdict(cwd, epicId, `Validation VERIFIED: ${prdSlug} — accepted by the owner: ${note}`, {
+        prdSlug,
+        outcome: 'completed',
+        validation: 'verified',
+        validator: 'owner',
+        reason: note,
+        allowInactive: true,
+        allowArchived: true,
+      });
+      if (!r || !r.ok) throw fail('accept_failed', r && r.reason);
+      return { epicId, prd: prdSlug, accepted: true };
     },
   }),
   defineOp({

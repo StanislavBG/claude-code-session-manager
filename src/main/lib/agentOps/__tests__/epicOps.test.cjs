@@ -1,7 +1,13 @@
 'use strict';
 const { EventEmitter } = require('events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { registerAgentOpsRoutes } = require('../agentOps.cjs');
 const epicOps = require('../ops/epic.cjs');
+const config = require('../../../config.cjs');
+const { activeIndexPath, readActiveIndex } = require('../../epic/epicMint.cjs');
+const { computeEpicOutsideState } = require('../../epic/epicOutsideState.cjs');
 
 function mkReq(body) {
   const req = new EventEmitter();
@@ -68,7 +74,7 @@ function setup(over = {}) {
 test('registers every epic op with the right kind and quote default', () => {
   const by = Object.fromEntries(epicOps.map((o) => [o.name, o]));
   for (const n of ['epic.complete', 'epic.needs_you', 'epic.worktree_set']) expect(by[n].humanQuote).toBe(false);
-  for (const n of ['epic.approve', 'epic.discard', 'epic.reopen', 'epic.comment', 'epic.send_back', 'epic.merge']) {
+  for (const n of ['epic.approve', 'epic.discard', 'epic.reopen', 'epic.comment', 'epic.accept_refuted', 'epic.send_back', 'epic.merge']) {
     expect(by[n].kind).toBe('set');
     expect(by[n].humanQuote).toBe(true);
   }
@@ -346,6 +352,101 @@ describe('main-function ops', () => {
     const r = await s.set('epic.worktree_set', { disabled: true, cwd: '/q' });
     expect(r.body.result).toEqual({ disabled: true });
     expect(s.calls).toContainEqual(['setWorktreeDisabled', '/q', true]);
+  });
+});
+
+// Real files and the real event writer: only the project-registry checks are replaced.
+describe('epic.accept_refuted', () => {
+  const yes = { humanRequestQuote: 'yes, fine as it is' };
+  const at = (n) => `2026-01-01T00:0${n}:00.000Z`;
+  const ev = (n, over) => ({ id: `e${n}`, promptSessionId: 'own', kind: 'response', causedByEventId: null, at: at(n), text: '', ...over });
+  const checkin = ev(1, { prdSlug: '12-foo', outcome: 'completed', validation: 'unvalidated' });
+  const refuted = ev(2, { prdSlug: '12-foo', outcome: 'completed', validation: 'refuted', reason: 'too slow', validator: '13-validate-x' });
+  const verified = ev(3, { prdSlug: '12-foo', outcome: 'completed', validation: 'verified', validator: '15-validate-y' });
+  let cwd;
+  beforeEach(() => {
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-accept-refuted-'));
+    config.addAllowedRoot(cwd);
+  });
+  afterEach(() => fs.rmSync(cwd, { recursive: true, force: true }));
+
+  const archiveFile = (id) => path.join(path.dirname(activeIndexPath(cwd)), `${id}.json`);
+  const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(data)); };
+  const openSession = (events) => write(activeIndexPath(cwd), { sessions: { own: { id: 'own', cwd, status: 'active' } }, events: { own: events } });
+  const closedSession = (events) => write(archiveFile('old'), { status: 'completed', archivedAt: at(5), session: { id: 'old', cwd, status: 'completed' }, events });
+  const real = (over) => setup({ epicImpl: {
+    readActiveIndex,
+    readArchived: (_c, id) => (fs.existsSync(archiveFile(id)) ? { exists: true, data: JSON.parse(fs.readFileSync(archiveFile(id), 'utf8')) } : { exists: false, data: null }),
+    ...over,
+  } });
+  const openEvents = () => readActiveIndex(cwd).events.own;
+  const TEXT = 'Validation VERIFIED: 12-foo — accepted by the owner: Fast enough';
+
+  test('needs a human quote', async () => {
+    openSession([checkin, refuted]);
+    const r = await real().set('epic.accept_refuted', { cwd, prd: 'foo', note: 'Fast enough' });
+    expect([r.status, r.body.error]).toEqual([403, 'human_request_unverified']);
+    expect(openEvents()).toHaveLength(2);
+  });
+
+  test.each(['foo', '12-foo'])('open session, prd %s: appends one owner verdict and unblocks', async (prd) => {
+    openSession([checkin, refuted]);
+    const session = { id: 'own', status: 'active' };
+    expect(computeEpicOutsideState({ session, events: openEvents() }).blocked).toMatchObject({ kind: 'refuted', prds: [{ slug: 'foo' }] });
+    const r = await real().set('epic.accept_refuted', { cwd, prd, note: ' Fast enough ' }, yes);
+    expect(r.body.result).toEqual({ epicId: 'own', prd: '12-foo', accepted: true });
+    const events = openEvents();
+    expect(events).toHaveLength(3);
+    expect(events[2]).toMatchObject({ kind: 'response', prdSlug: '12-foo', validation: 'verified', validator: 'owner', reason: 'Fast enough', text: TEXT });
+    expect(computeEpicOutsideState({ session, events })).toMatchObject({ state: 'verified', blocked: null, refuted: [], verified: ['foo'] });
+  });
+
+  test('closed session: appends one owner verdict to its archive', async () => {
+    openSession([checkin]);
+    closedSession([checkin, refuted]);
+    const r = await real().set('epic.accept_refuted', { epicId: 'old', cwd, prd: 'foo', note: 'Fast enough' }, yes);
+    expect(r.status).toBe(200);
+    const { events } = JSON.parse(fs.readFileSync(archiveFile('old'), 'utf8'));
+    expect(events).toHaveLength(3);
+    expect(events[2]).toMatchObject({ prdSlug: '12-foo', validation: 'verified', validator: 'owner', reason: 'Fast enough', text: TEXT });
+    expect(computeEpicOutsideState({ session: { id: 'old', status: 'completed' }, events }).refuted).toEqual([]);
+    expect(openEvents()).toHaveLength(1);
+  });
+
+  test.each([
+    ['no verdict', [checkin]],
+    ['a newer verified verdict', [checkin, refuted, verified]],
+    ['only another PRD refuted', [checkin, { ...refuted, prdSlug: '14-bar' }]],
+  ])('refused with %s', async (_n, events) => {
+    openSession(events);
+    const r = await real().set('epic.accept_refuted', { cwd, prd: 'foo', note: 'ok' }, yes);
+    expect(r.status).toBe(500);
+    expect(r.body.reason).toMatch(/not_refuted: foo/);
+    expect(openEvents()).toEqual(events);
+  });
+
+  test('refused for an unknown session', async () => {
+    openSession([checkin, refuted]);
+    const r = await real().set('epic.accept_refuted', { epicId: 'nope', cwd, prd: 'foo', note: 'ok' }, yes);
+    expect(r.body.reason).toMatch(/epic_not_found/);
+  });
+
+  test('a failed write is an error, not a success', async () => {
+    openSession([checkin, refuted]);
+    const r = await real({ appendVerdict: async () => ({ ok: false, reason: 'error' }) }).set('epic.accept_refuted', { cwd, prd: 'foo', note: 'ok' }, yes);
+    expect(r.status).toBe(500);
+    expect(r.body.reason).toMatch(/accept_failed: error/);
+  });
+
+  test.each([['empty', ''], ['blank', '  '], ['two lines', 'a\nb'], ['301 characters', 'x'.repeat(301)]])('refuses a note that is %s', async (_n, note) => {
+    const r = await real().set('epic.accept_refuted', { cwd, prd: 'foo', note }, yes);
+    expect([r.status, r.body.error]).toEqual([400, 'invalid_args']);
+  });
+
+  test('ops.list says when to use it and points repairs at a fix PRD', async () => {
+    const row = (await setup().get('ops.list', {})).body.result.find((o) => o.name === 'epic.accept_refuted');
+    expect(row.humanQuote).toBe(true);
+    for (const re of [/owner said the result is fine as it is/, /fix PRD/]) expect(row.summary).toMatch(re);
   });
 });
 

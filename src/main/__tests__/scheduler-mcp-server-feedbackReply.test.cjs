@@ -271,6 +271,18 @@ test('replaceHeld is described, and forwarded to an app that lists the feature',
   expect(composeDescription(MCP_TOOL_CATALOG.find((e) => e.name === 'feedback_reply'))).toMatch(/replaceHeld/);
 });
 
+test('both descriptions name every case in which replaceHeld is refused', async () => {
+  const { TOOLS } = await setup({ ok: true }, {});
+  const field = TOOLS.find((t) => t.name === 'feedback_reply').inputSchema.properties.replaceHeld.description;
+  const { MCP_TOOL_CATALOG, composeDescription } = require('../lib/mcpToolCatalog.cjs');
+  const catalog = composeDescription(MCP_TOOL_CATALOG.find((e) => e.name === 'feedback_reply'));
+  for (const text of [field, catalog]) {
+    expect.soft(text).toMatch(/refused when no reply,? or more than one,? is waiting/i);
+    expect.soft(text).toMatch(/once the waiting reply has started to go out \(even if that attempt failed/);
+  }
+  expect(catalog).toMatch(/when the running app does not know replaceHeld/);
+});
+
 test('catalog says deliverWhen needs v0.142.0 or later; summary unchanged', () => {
   const { MCP_TOOL_CATALOG, composeDescription } = require('../lib/mcpToolCatalog.cjs');
   const entry = MCP_TOOL_CATALOG.find((e) => e.name === 'feedback_reply');

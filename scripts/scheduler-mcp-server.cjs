@@ -1170,7 +1170,8 @@ const TOOLS = [
         replaceHeld: {
           type: 'boolean',
           description: 'Optional, only with deliverWhen: true swaps this session\'s one waiting reply for this message, so the other project '
-            + 'still gets one reply and no extra slot is used. Refused when no reply, or more than one, is waiting.',
+            + 'still gets one reply and no extra slot is used. Refused when no reply, or more than one, is waiting, '
+            + 'and once the waiting reply has started to go out (even if that attempt failed: the old text is then tried again).',
         },
         release: {
           type: 'object',

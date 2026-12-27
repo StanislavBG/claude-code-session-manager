@@ -55,11 +55,12 @@ new work. **report** = your final message to the human.
 6. **No residue.** A report hands back nothing an agent could do. Give every follow-up, gap,
    finding (any severity) and open choice one outcome in the same turn: **queued** (its PRD
    slug), **decided** (what you chose and a one-line revert), **scheduled** (what fires it
-   later: a `dependsOn`, a `preflight` hold or a date) or **closed** (a one-line reason). Only
+   later: a `dependsOn`, a date or a `preflight` hold, which always sets `waitsFor` and
+   `waitUntil`) or **closed** (a one-line reason). Only
    a step that needs the human's own hands or authority goes under Needs you, as one exact
    action: sudo, a vendor agreement, a 2FA code, a public publish nobody approved, or a switch
    the project laws reserve for a human, or a PRD refuted twice on the same criterion (one
-   decision: re-plan it or drop that criterion). Never write "deferred", "follow-up for later", "needs
+   decision: re-plan it, drop that criterion or accept the result). Never write "deferred", "follow-up for later", "needs
    a new Epic from you" or "say the word". Why: a list nobody owns becomes debt the human has
    to chase. Enforced by the plugin's Stop hook (`hooks/residue-check.cjs`): it checks each
    Epic chat turn once and asks for an outcome for any line that hands work back;
@@ -142,8 +143,8 @@ three failure modes have different fixes:
    and its test), `wire` (adopt it at named call sites), `behavior` (one function's logic and
    its test), `migration` (mechanical change), `doc`, `validate`. A gap you leave out of the
    first plan is queued in the same turn as a later wave that `dependsOn` the PRDs it builds
-   on, or held by `preflight` or a date when it must wait for something. Never list it as "not
-   covered" or "stage 2".
+   on, or held by `preflight` or a date when it must wait for something. Every held PRD sets
+   `waitsFor` and `waitUntil` (PRD_AUTHORING.md §6, preflight). Never list it as "not covered" or "stage 2".
 7. **Keep each PRD small**: at most 3 edited files, 1 new file, 6 criteria. Test files edited or added in lockstep with
    the PRD's own code do not count toward the 3-edited / 1-new file limit. The validate PRD is
    exempt: it has one criterion per PRD, plus the record. A new helper and its first caller are
@@ -358,24 +359,32 @@ Rules:
       refuted PRD blocks its Epic until it is verified itself or every later repair of it is
       verified; `fixes` is what links a repair to it. A PRD marked
       `REFUTED` again after its fix wave, on the same criterion, gets no third fix wave: put it
-      under Needs you (rule 6) with the validator's reason and what was tried. Why: a second miss on the same criterion means the plan is wrong, and another
-      wave would repeat it. A Not validated list means validate exactly those PRDs here. All
+      under Needs you (rule 6) with the validator's reason and what was tried. If the owner accepts the
+      result as it is, record that with `sm_set epic.accept_refuted` (`prd`, `note` = the owner's reason);
+      never without the owner's word. Why: a second miss means the plan is wrong, and another wave would repeat it. A Not validated list means validate exactly those PRDs here. All
       `VERIFIED` with nothing open means Done: write the final report.
    3. **A PLAN REVIEWED digest.** Apply amendments via `scheduler_update_prd`, give a one-line
       reason per rejected finding, then release with one `scheduler_release_plan` call
       (`rereview` only after a block, once). Each finding under `Already landed` becomes a fix
       PRD or a one-line close reason.
-   4. **A `PRECONDITION HOLD` notice** is not a park and not a fix-wave trigger. Do nothing — no
-      reset, no edit, no fix PRD; the scheduler re-checks the preflight on its own. State the
-      missing precondition in the report. Why: only a person can supply it.
+   4. **A `PRECONDITION HOLD` notice** is not a park or a fix-wave trigger. Do nothing — no
+      reset, no edit, no fix PRD; the scheduler re-checks on its own, also after the session
+      closed. State what is missing in the report. A pass is recorded on the closed session, and a
+      'done' reply it owes is sent once no wait is left. A failure, or a wait past its last date,
+      reopens the session with a PLAN SETTLED digest: act on it as signal 2. For a wait that ran
+      out, set a new `waitUntil` and reset the PRD, or close it with a reason.
    5. **A handled-report note.** While this chat was idle, a fresh session may already have handled a
       digest or done reply, and queued PRDs you did not. Your next turn carries a note of what it
       did. Do not repeat that work, or act on a report the note says is still being handled.
 4. **Done** = the latest validator marked every PRD `VERIFIED`, including each PRD an earlier
    validator refuted, every finding at every severity is fixed or closed with a reason, and its record exists in the main checkout's
    `session-manager-operations/plan-records/<epic-id>/`.
-   Never "done with caveats": a REFUTED PRD gets a fix wave, or after its second refutation a
-   Needs you entry for the human to decide.
+   Never "done with caveats": a REFUTED PRD gets a fix wave, or a Needs you entry after its second.
+   **Outside waits count as done.** When the only unfinished PRDs are held by their own `preflight`,
+   or wait only on such PRDs, write the final report now; never wait for them. The session then
+   closes by itself. These keep it open: any other unfinished PRD, a question or Needs you, a
+   busy chat, an unread report, a refuted or unchecked PRD that no waiting validator covers,
+   uncommitted edits, or a branch that does not merge.
 
 ### Final report
 
@@ -383,7 +392,9 @@ Rules:
    checkout's `session-manager-operations/plan-records/<epic-id>/`).
 2. **Decided:** each choice you made instead of asking, with a one-line revert.
 3. **Queued:** side plans and later waves still to run, by slug. They finish without the human.
-4. **Scheduled:** what fires on its own later, and its trigger. A reply owed to another project after a release is a
+4. **Scheduled:** what fires on its own later, its trigger and, for a held check, its last date. Say that
+   the check still runs after the session closed: a pass is recorded there and an owed 'done' reply is
+   sent; a failure reopens the session with a PLAN SETTLED digest. A reply owed to another project after a release is a
    `feedback_reply` with `release.commits` (the work's commits) whose message writes `{version}`; never hand-type a version.
    On an app newer than 0.142.0, send it at once with `deliverWhen.appVersionAbove` = `admin-api.json` `appVersion`:
    it sends itself once a release whose tag contains the commits runs, even if this Epic is closed. On 0.142.0 or older,

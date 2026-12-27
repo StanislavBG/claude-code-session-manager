@@ -10,12 +10,14 @@
  * refuse (busy chat, a merge that fails), so a sent request proves nothing:
  * the session is asked again after REASK_MS while it stays open.
  *
- * A reader that throws leaves its session open. The scheduler and the chat come
+ * A reader that throws leaves its session open. Why a session stays open is
+ * returned, and logged when the reason changes. The scheduler and the chat come
  * in as injected functions; every other reader is in `defaultReaders` and can
  * be replaced through `deps.readers`.
  */
 
 const fs = require('node:fs');
+const { spawn } = require('node:child_process');
 const { decideAutoClose } = require('./autoCloseDecision.cjs');
 const { selectOutsideWaits, onlyOutsideWaitsLeft } = require('./outsideWaits.cjs');
 const { evaluateEpicSettle } = require('./epicSettle.cjs');
@@ -31,6 +33,8 @@ const SAME_REOPEN_MS = 10_000;
 
 /** `cwd\0epicId` -> time of the last request. In memory only: a restart may ask once more. */
 const askedAt = new Map();
+/** `cwd\0epicId` -> the last logged reason for staying open. In memory only. */
+const loggedReasons = new Map();
 let running = false;
 
 const isObj = (v) => v != null && typeof v === 'object';
@@ -40,6 +44,55 @@ const ms = (at) => (typeof at === 'string' ? Date.parse(at) : NaN);
 function newestTime(list) {
   const times = list.map(ms).filter(Number.isFinite);
   return times.length > 0 ? times.reduce((a, b) => Math.max(a, b)) : null;
+}
+
+/** Top folder of the checkout that holds `dir`; git reports paths from there. */
+async function checkoutTop(dir) {
+  const out = await require('../git/gitExec.cjs').execGit(dir, ['rev-parse', '--show-toplevel']);
+  return out.replace(/\r?\n$/, '');
+}
+
+/** The status entries as { code, path }. Throws on one it cannot read. */
+async function statusEntries(top) {
+  const out = await require('../git/gitExec.cjs').execGit(
+    top, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { maxBuffer: 16 * 1024 * 1024 });
+  const fields = out.split('\0');
+  if (fields.pop() !== '') throw new Error('git status output is cut off');
+  const entries = [];
+  for (let i = 0; i < fields.length; i += 1) {
+    const m = /^([ MTADRCU?!]{2}) ([^]+)$/.exec(fields[i]);
+    if (!m) throw new Error(`cannot read the git status line ${JSON.stringify(fields[i])}`);
+    entries.push({ code: m[1], path: m[2] });
+    if (/[RC]/.test(m[1])) i += 1; // the next field is the old path
+  }
+  return entries;
+}
+
+/** The `paths` that match an ignore rule, tracked or not. Rejects on a git error. */
+function pathsMatchingIgnoreRules(top, paths) {
+  return new Promise((resolve, reject) => {
+    // Not execGit: `-z` needs the paths on stdin. Exit 1 = no path matches.
+    const cp = spawn('git', ['check-ignore', '--no-index', '-z', '--stdin'], { cwd: top, timeout: 20_000, windowsHide: true });
+    let out = '';
+    let err = '';
+    cp.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
+    cp.stderr.setEncoding('utf8').on('data', (d) => { err += d; });
+    cp.on('error', reject);
+    cp.on('close', (code) => {
+      if (code === 0 || code === 1) resolve(new Set(out.split('\0').filter(Boolean)));
+      else reject(new Error(`git check-ignore failed (${code}): ${err.trim()}`));
+    });
+    cp.stdin.on('error', () => {}); // git left early; its exit code tells
+    cp.stdin.end(`${paths.join('\0')}\0`);
+  });
+}
+
+/** The carried paths that still equal the main checkout, spelled as git status -z does. */
+async function untouchedCarriedPaths({ cwd, top, carriedPaths }) {
+  const { unchangedCarriedPaths, unquotePorcelainPath } = require('../git/gitWorktree.cjs');
+  // They were stored from `git diff --name-only`, which quotes non-ASCII names.
+  const paths = carriedPaths.map(unquotePorcelainPath);
+  return new Set(await unchangedCarriedPaths({ cwd: await checkoutTop(cwd), dir: top, paths }));
 }
 
 // Required lazily: several of these modules pull in much of the main process.
@@ -86,12 +139,28 @@ const defaultReaders = {
     }
   },
 
-  async worktreeClean(session) {
+  /**
+   * True when a close would lose no work. Closing merges commits only, so two
+   * changes do not count: a deleted file that the ignore rules match, and a
+   * file carried over from the main checkout that still equals it there.
+   */
+  async worktreeClean(session, cwd) {
     const wt = session.worktree;
     if (wt?.status === 'needs_merge_resolution') return false;
     if (wt?.status !== 'active') return true;
-    const out = await require('../git/gitExec.cjs').execGit(wt.dir, ['status', '--porcelain']);
-    return out.trim() === '';
+    const top = await checkoutTop(wt.dir);
+    let left = await statusEntries(top);
+    if (left.some((e) => /[RCU]|AA|DD/.test(e.code))) return false; // renamed or conflicted
+
+    if (left.length > 0 && wt.carriedPaths?.length > 0) {
+      const untouched = await untouchedCarriedPaths({ cwd, top, carriedPaths: wt.carriedPaths });
+      // Two different letters: the index holds content that the file on disk does not.
+      left = left.filter((e) => !(untouched.has(e.path) && (e.code === '??' || e.code.includes(' '))));
+    }
+    if (left.length === 0) return true;
+    if (left.some((e) => e.code !== ' D' && e.code !== 'D ')) return false;
+    const ignored = await pathsMatchingIgnoreRules(top, left.map((e) => e.path));
+    return left.every((e) => ignored.has(e.path));
   },
 };
 
@@ -161,7 +230,10 @@ function candidatesOf(jobs) {
   return [...byKey.values()].filter(({ cwd, epicId }) => onlyOutsideWaitsLeft({ jobs, epicId, cwd }));
 }
 
-/** The request to send for one candidate, or null when the session stays open. */
+/**
+ * { request } to send for one candidate, { kept: reason } when it stays open,
+ * or null when it is not judged (not active, or asked a short time ago).
+ */
 async function judge({ key, cwd, epicId, waits }, { jobs, now, idleMs, isTabBusy, readers }) {
   const index = await readers.index(cwd);
   const session = index.sessions?.[epicId];
@@ -186,11 +258,11 @@ async function judge({ key, cwd, epicId, waits }, { jobs, now, idleMs, isTabBusy
     (async () => readers.reportsInFlight(epicId, claudeSessionId))(),
     (async () => readers.waitingScripts(cwd, epicId))(),
     (async () => (otherCli ? newestTime(events.map((e) => e.at)) : readers.transcriptMtime(cwd, session)))(),
-    (async () => readers.worktreeClean(session))(),
+    (async () => readers.worktreeClean(session, cwd))(),
     (async () => isTabBusy(epicId))(),
   ]);
 
-  const { close } = decideAutoClose({
+  const { close, reason } = decideAutoClose({
     status: session.status,
     onlyOutsideWaits: true,
     record,
@@ -212,14 +284,16 @@ async function judge({ key, cwd, epicId, waits }, { jobs, now, idleMs, isTabBusy
     now,
     idleMs,
   });
-  if (!close) return null;
+  if (!close) return { kept: reason };
   const names = waits.map((w) => w.slug).join(', ');
   return {
-    action: 'complete-waiting',
-    cwd,
-    epicId,
-    claudeSessionId,
-    note: `Closed by itself: only jobs that wait on an outside event are left (${names}). They still run when their wait ends.`,
+    request: {
+      action: 'complete-waiting',
+      cwd,
+      epicId,
+      claudeSessionId,
+      note: `Closed by itself: only jobs that wait on an outside event are left (${names}). They still run when their wait ends.`,
+    },
   };
 }
 
@@ -231,6 +305,7 @@ function idleMsOf(env) {
 
 async function pass({ loadJobs, sendToRenderer, isTabBusy, now, env, log, readers }) {
   const asked = [];
+  const kept = [];
   let jobs;
   let candidates;
   try {
@@ -238,24 +313,38 @@ async function pass({ loadJobs, sendToRenderer, isTabBusy, now, env, log, reader
     candidates = candidatesOf(jobs);
   } catch (e) {
     log(`[autoCloseSweep] the queue could not be read: ${e?.message ?? e}`);
-    return { asked };
+    return { asked, kept };
   }
   const at = now();
   for (const [key, t] of askedAt) if (at - t >= REASK_MS) askedAt.delete(key);
+  const candidateKeys = new Set(candidates.map((c) => c.key));
+  for (const key of loggedReasons.keys()) if (!candidateKeys.has(key)) loggedReasons.delete(key);
+
+  const keep = ({ key, cwd, epicId }, reason) => {
+    kept.push({ cwd, epicId, reason });
+    if (loggedReasons.get(key) === reason) return;
+    loggedReasons.set(key, reason);
+    log(`[autoCloseSweep] ${epicId} stays open: ${reason}`);
+  };
 
   for (const candidate of candidates) {
     if (asked.length >= MAX_REQUESTS_PER_PASS) break;
     try {
-      const request = await judge(candidate, { jobs, now: at, idleMs: idleMsOf(env), isTabBusy, readers });
-      // false = no window took it.
-      if (!request || sendToRenderer(AGENT_REQUEST_CHANNEL, request) === false) continue;
-      askedAt.set(candidate.key, at);
-      asked.push({ cwd: request.cwd, epicId: request.epicId });
+      const verdict = await judge(candidate, { jobs, now: at, idleMs: idleMsOf(env), isTabBusy, readers });
+      if (!verdict) continue;
+      if (!verdict.request) {
+        keep(candidate, verdict.kept);
+      } else if (sendToRenderer(AGENT_REQUEST_CHANNEL, verdict.request) === false) {
+        keep(candidate, 'no window took the request to close it');
+      } else {
+        askedAt.set(candidate.key, at);
+        asked.push({ cwd: candidate.cwd, epicId: candidate.epicId });
+      }
     } catch (e) {
-      log(`[autoCloseSweep] ${candidate.epicId} stays open: ${e?.message ?? e}`);
+      keep(candidate, String(e?.message ?? e));
     }
   }
-  return { asked };
+  return { asked, kept };
 }
 
 /**
@@ -270,12 +359,12 @@ async function pass({ loadJobs, sendToRenderer, isTabBusy, now, env, log, reader
  *   log?: (message: string) => void,
  *   readers?: Partial<typeof defaultReaders>,
  * }} deps
- * @returns {Promise<{ asked: { cwd: string, epicId: string }[], skipped?: 'off' | 'running' }>}
+ * @returns {Promise<{ asked: { cwd: string, epicId: string }[], kept: { cwd: string, epicId: string, reason: string }[], skipped?: 'off' | 'running' }>}
  */
 async function runAutoCloseSweep(deps) {
   const { now = Date.now, env = process.env, log = console.error, readers = {} } = deps;
-  if (env.SM_AUTO_CLOSE === '0') return { asked: [], skipped: 'off' };
-  if (running) return { asked: [], skipped: 'running' };
+  if (env.SM_AUTO_CLOSE === '0') return { asked: [], kept: [], skipped: 'off' };
+  if (running) return { asked: [], kept: [], skipped: 'running' };
   running = true;
   try {
     return await pass({ ...deps, now, env, log, readers: { ...defaultReaders, ...readers } });
@@ -286,6 +375,7 @@ async function runAutoCloseSweep(deps) {
 
 function _resetForTests() {
   askedAt.clear();
+  loggedReasons.clear();
   running = false;
 }
 

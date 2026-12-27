@@ -7,6 +7,7 @@ import path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { runAutoCloseSweep, defaultReaders, _resetForTests } = require('../autoCloseSweep.cjs');
+const { captureAndCarryBaseDiff } = require('../../git/gitWorktree.cjs');
 const { appendEpicEvent } = require('../epicEventLog.cjs');
 
 const NOW = 1_800_000_000_000;
@@ -192,8 +193,8 @@ describe('runAutoCloseSweep', () => {
         events: { e1: [{ kind: 'prompt', at: at(eventAt) }, { kind: 'response', at: at(eventAt - HOUR) }] },
         readers: { transcriptMtime: () => { throw new Error('no Claude transcript'); } },
       });
-      await runAutoCloseSweep(w.deps);
-      expect(w.logs).toEqual([]);
+      const { kept } = await runAutoCloseSweep(w.deps);
+      expect(kept.map((k) => k.reason)).toEqual(w.sent.length ? [] : ['the chat was active recently']);
       return w.sent.length;
     };
     expect(await run(NOW - HOUR)).toBe(1);
@@ -271,6 +272,46 @@ describe('runAutoCloseSweep', () => {
       expect(w.logs).toEqual([expect.stringMatching(/e1.*boom/)]);
     });
 
+  describe('why a session stays open', () => {
+    it('returns the reason of each judged session, and only of those', async () => {
+      const ids = ['e1', 'e2', 'e3', 'e4'];
+      const w = world({
+        jobs: ids.map((id, i) => held(A, id, `0${i}-validate-${id}`)),
+        sessions: [session(A, 'e1'), session(A, 'e2'), session(A, 'e3', { status: 'proposed' }), session(A, 'e4')],
+        readers: {
+          openNotes: (id) => { if (id === 'e2') throw new Error('boom'); return 0; },
+          worktreeClean: (s, cwd) => { expect(cwd).toBe(A); return s.id !== 'e1'; },
+        },
+      });
+      expect(await runAutoCloseSweep(w.deps)).toEqual({
+        asked: [{ cwd: A, epicId: 'e4' }],
+        kept: [
+          { cwd: A, epicId: 'e1', reason: 'the worktree has uncommitted edits' },
+          { cwd: A, epicId: 'e2', reason: 'boom' },
+        ],
+      });
+      // e4 was asked a moment ago, so it is not judged again.
+      expect((await runAutoCloseSweep(w.deps)).kept.map((k) => k.epicId)).toEqual(['e1', 'e2']);
+    });
+
+    it('logs a reason once, and again when it changes or the session was no candidate in between', async () => {
+      let notes = 1;
+      let jobs = [held(A, 'e1', '01-validate-a')];
+      const w = one({ loadJobs: () => jobs, readers: { openNotes: () => notes, worktreeClean: () => false } });
+      const pass = async () => { const { kept } = await runAutoCloseSweep(w.deps); return [kept.length, w.logs.length]; };
+      expect(await pass()).toEqual([1, 1]);
+      expect(await pass()).toEqual([1, 1]);
+      notes = 0;
+      expect(await pass()).toEqual([1, 2]);
+      expect(w.logs).toEqual([expect.stringMatching(/e1.*note is open/), expect.stringMatching(/e1.*uncommitted edits/)]);
+      const before = jobs;
+      jobs = [];
+      expect(await pass()).toEqual([0, 2]);
+      jobs = before;
+      expect(await pass()).toEqual([1, 3]);
+    });
+  });
+
   it('a queue that cannot be read ends the pass with one log line', async () => {
     const w = one({ loadJobs: () => { throw new Error('locked'); } });
     await expect(runAutoCloseSweep(w.deps)).resolves.toMatchObject({ asked: [] });
@@ -293,6 +334,101 @@ describe('defaultReaders', () => {
     fs.writeFileSync(path.join(dir, 'new.txt'), 'x');
     expect(await defaultReaders.worktreeClean(wt('active'))).toBe(false);
     await expect(defaultReaders.worktreeClean({ worktree: { dir: path.join(dir, 'gone'), status: 'active' } })).rejects.toThrow();
+  });
+
+  describe.each([['at the top of its repo', ''], ['in a subfolder of its repo', 'apps/one']])('worktreeClean of a project %s', (_name, sub) => {
+    let repo;
+    let wtTop;
+    let cwd;
+    const git = (at_, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: at_, encoding: 'utf8', stdio: 'pipe' });
+    const write = (top, rel, text) => {
+      fs.mkdirSync(path.dirname(path.join(top, sub, rel)), { recursive: true });
+      fs.writeFileSync(path.join(top, sub, rel), text);
+    };
+    const drop = (top, rel) => fs.rmSync(path.join(top, sub, rel));
+    const clean = (carriedPaths) => defaultReaders.worktreeClean({ worktree: { dir: wtTop, status: 'active', carriedPaths } }, cwd);
+    /** The paths as createWorktree stores them. */
+    const carry = async () => {
+      const r = await captureAndCarryBaseDiff({ cwd, dir: wtTop });
+      expect(r.ok).toBe(true);
+      return r.paths;
+    };
+
+    beforeEach(() => {
+      repo = path.join(dir, 'repo');
+      wtTop = path.join(dir, 'wt');
+      cwd = path.join(repo, sub);
+      fs.mkdirSync(cwd, { recursive: true });
+      git(repo, 'init', '-q');
+      write(repo, '.gitignore', 'logs/\n');
+      for (const f of ['logs/a.log', 'logs/b c.log', 'logs/é.log', 'src.txt', 'other file.txt', 'ü.txt']) write(repo, f, `${f}\n`);
+      git(repo, 'add', '-f', '.');
+      git(repo, 'commit', '-qm', 'one');
+      git(repo, 'worktree', 'add', '-q', '-b', 'side', wtTop);
+    });
+
+    it('ignores deleted files that match the ignore rules, staged or not', async () => {
+      expect(await clean()).toBe(true);
+      for (const f of ['logs/a.log', 'logs/b c.log', 'logs/é.log']) drop(wtTop, f);
+      expect(await clean()).toBe(true);
+      git(wtTop, 'add', '-u');
+      expect(await clean()).toBe(true);
+    });
+
+    it.each([
+      ['a modified file', () => write(wtTop, 'src.txt', 'new')],
+      ['a modified file that matches the ignore rules', () => write(wtTop, 'logs/b c.log', 'new')],
+      ['an ignored file changed in the index, then deleted', () => { write(wtTop, 'logs/b c.log', 'new'); git(wtTop, 'add', '-u'); drop(wtTop, 'logs/b c.log'); }],
+      ['an untracked file', () => write(wtTop, 'new dir/n.txt', 'x')],
+      ['an added file', () => { write(wtTop, 'n.txt', 'x'); git(wtTop, 'add', '.'); }],
+      ['a deleted file that is not ignored', () => drop(wtTop, 'src.txt')],
+      ['a renamed file', () => git(path.join(wtTop, sub), 'mv', 'src.txt', 'moved.txt')],
+      ['an ignored file renamed inside its folder', () => git(path.join(wtTop, sub), 'mv', 'logs/b c.log', 'logs/d.log')],
+      ['a conflict', () => {
+        write(repo, 'src.txt', 'main\n');
+        git(repo, 'commit', '-qam', 'main');
+        const main = git(repo, 'rev-parse', 'HEAD').trim();
+        write(wtTop, 'src.txt', 'side\n');
+        git(wtTop, 'commit', '-qam', 'side');
+        expect(() => git(wtTop, 'merge', main)).toThrow();
+      }],
+    ])('stays open next to a deleted ignored file: %s', async (_case, edit) => {
+      drop(wtTop, 'logs/a.log');
+      edit();
+      expect(await clean()).toBe(false);
+    });
+
+    it('ignores carried files only while they equal the main checkout', async () => {
+      write(repo, 'other file.txt', 'wip');
+      write(repo, 'ü.txt', 'wip');
+      drop(repo, 'src.txt');
+      write(repo, 'new dir/n.txt', 'wip');
+      git(repo, 'add', '-N', '.');
+      const carried = await carry();
+      expect(carried).toHaveLength(4);
+      expect(git(wtTop, 'status', '--porcelain')).toContain('??');
+      expect(await clean(carried)).toBe(true);
+      expect(await clean(carried.filter((p) => !p.includes('n.txt')))).toBe(false);
+      expect(await clean()).toBe(false);
+
+      drop(wtTop, 'logs/a.log');
+      expect(await clean(carried)).toBe(true);
+      write(wtTop, 'new dir/more.txt', 'x');
+      expect(await clean(carried)).toBe(false);
+      drop(wtTop, 'new dir/more.txt');
+      write(wtTop, 'other file.txt', 'wip and more');
+      expect(await clean(carried)).toBe(false);
+      // Back to the carried bytes on disk, but the index still holds the edit.
+      git(wtTop, 'add', '-u');
+      write(wtTop, 'other file.txt', 'wip');
+      expect(await clean(carried)).toBe(false);
+    });
+
+    it('a git error keeps the session open', async () => {
+      drop(wtTop, 'src.txt');
+      cwd = path.join(dir, 'gone');
+      await expect(clean(['src.txt'])).rejects.toThrow();
+    });
   });
 
   it('statusChanges reads only status changes from the event log', async () => {

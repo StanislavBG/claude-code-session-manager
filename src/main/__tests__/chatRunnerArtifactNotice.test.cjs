@@ -23,6 +23,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  chatRunner.__setExecutor(null);
+  chatRunner.__resetQueueForTests();
   if (prevWtRoot === undefined) delete process.env.SM_WORKTREE_ROOT;
   else process.env.SM_WORKTREE_ROOT = prevWtRoot;
   vi.restoreAllMocks();
@@ -126,4 +128,75 @@ test('a chat whose id differs from its session: the file, event, producer and no
   expect(fs.existsSync(path.join(ops, 'events', chatId))).toBe(false);
   expect(append).toHaveBeenCalledTimes(1);
   expect(append.mock.calls[0][1]).toBe(sessionEpicId);
+});
+
+/** The session closed: the active index no longer has it. */
+function closeSessions(cwd) {
+  fs.writeFileSync(path.join(cwd, 'session-manager-operations', 'prompt-sessions', 'active-index.json'), JSON.stringify({ sessions: {}, events: {} }));
+}
+function stagedFile(name) {
+  const srcDir = fs.mkdtempSync(path.join(fs.realpathSync(tmp), 'staging-'));
+  fs.writeFileSync(path.join(srcDir, name), 'png-bytes');
+  return srcDir;
+}
+const CHAT = '1c8f3a5d-7b2e-4d4f-9a3b-7e6c5d4b3a22';
+const SESSION = 'closed-session-cd34ef';
+
+test('a file ingested after its session left the active index still lands under the session id', async () => {
+  vi.spyOn(events, 'appendResponseEventWithReason').mockResolvedValue({ ok: true });
+  const cwd = gitProject(fs.realpathSync(tmp), 'closed-');
+  const artifacts = path.join(cwd, 'session-manager-operations', 'artifacts');
+  writeSession(cwd, SESSION, CHAT);
+  await chatRunner.__ingestChatArtifacts({ cwd, sessionId: CHAT, srcDir: stagedFile('first.png') });
+
+  closeSessions(cwd);
+  const late = await chatRunner.__ingestChatArtifacts({ cwd, sessionId: CHAT, srcDir: stagedFile('late.png') });
+  expect(late.published.map((p) => p.storedPath)).toEqual([path.join(artifacts, SESSION, 'late.png')]);
+
+  // An index that cannot be read gives the remembered id too.
+  fs.writeFileSync(path.join(cwd, 'session-manager-operations', 'prompt-sessions', 'active-index.json'), '{ torn');
+  const torn = await chatRunner.__ingestChatArtifacts({ cwd, sessionId: CHAT, srcDir: stagedFile('torn.png') });
+  expect(torn.published.map((p) => p.storedPath)).toEqual([path.join(artifacts, SESSION, 'torn.png')]);
+  expect(fs.existsSync(path.join(artifacts, CHAT))).toBe(false);
+});
+
+test('accepting a silent turn looks the session id up, before any file arrives', async () => {
+  vi.spyOn(events, 'appendResponseEventWithReason').mockResolvedValue({ ok: true });
+  const cwd = gitProject(fs.realpathSync(tmp), 'silent-');
+  writeSession(cwd, SESSION, CHAT);
+  chatRunner.__setExecutor(() => Promise.resolve());
+
+  expect(chatRunner.run({ tabId: SESSION, sessionId: CHAT, prompt: '/context', cwd, resume: true, silent: true }).accepted).toBe(true);
+  closeSessions(cwd);
+
+  const res = await chatRunner.__ingestChatArtifacts({ cwd, sessionId: CHAT, srcDir: stagedFile('late.png') });
+  const artifacts = path.join(cwd, 'session-manager-operations', 'artifacts');
+  expect(res.published.map((p) => p.storedPath)).toEqual([path.join(artifacts, SESSION, 'late.png')]);
+  expect(fs.existsSync(path.join(artifacts, CHAT))).toBe(false);
+});
+
+test('the index wins over the remembered id, and only the 500 last found chats are remembered', async () => {
+  const resolve = require('../lib/claude/agentModelResolve.cjs');
+  const ingest = vi.spyOn(artifactStore, 'ingestDir').mockResolvedValue({ published: [], skipped: [] });
+  const lookup = vi.spyOn(resolve, 'findEpicByClaudeSessionId');
+  const idFor = async (chat) => {
+    await chatRunner.__ingestChatArtifacts({ cwd: tmp, sessionId: chat, srcDir: tmp });
+    return ingest.mock.calls.at(-1)[0].epicId;
+  };
+  lookup.mockReturnValue({ id: 'old' });
+  await idFor('chat-0');
+  lookup.mockReturnValue({ id: 'new' });
+  expect(await idFor('chat-0')).toBe('new');
+
+  lookup.mockImplementation((_cwd, chat) => ({ id: `s-${chat}` }));
+  for (let i = 1; i < 500; i++) await idFor(`chat-${i}`);
+  await idFor('chat-0'); // found again: chat-1 is now the oldest
+  await idFor('chat-500');
+
+  lookup.mockReturnValue(null);
+  expect(await idFor('chat-1')).toBe('chat-1');
+  expect(await idFor('chat-0')).toBe('s-chat-0');
+  expect(await idFor('chat-2')).toBe('s-chat-2');
+  expect(await idFor('chat-500')).toBe('s-chat-500');
+  expect(await idFor('never-found')).toBe('never-found');
 });

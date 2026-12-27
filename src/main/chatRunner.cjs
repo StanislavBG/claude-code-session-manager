@@ -515,16 +515,31 @@ const pendingStart = new Map();
 /** chat sessionId → { cwd, questions } for a question still waiting on a human. */
 const openQuestions = new Map();
 
+// chat sessionId → the Epic id last found for it, least recently found first. An Epic can
+// leave the active index before its last turn's files are ingested.
+const MAX_REMEMBERED_EPIC_IDS = 500;
+const rememberedEpicIds = new Map();
+
+function rememberEpicId(sessionId, epicId) {
+  rememberedEpicIds.delete(sessionId);
+  rememberedEpicIds.set(sessionId, epicId);
+  if (rememberedEpicIds.size > MAX_REMEMBERED_EPIC_IDS) rememberedEpicIds.delete(rememberedEpicIds.keys().next().value);
+}
+
 /**
- * The id of the Epic whose claudeSessionId is this chat's id; the chat id itself
- * when no Epic has it or the active index cannot be read. Never throws.
+ * The id of the Epic whose claudeSessionId is this chat's id. When the active index has
+ * no such Epic or cannot be read: the id found for this chat before, else the chat id
+ * itself. Never throws.
  */
 function epicIdForChat(cwd, sessionId) {
   try {
     const id = agentModelResolve.findEpicByClaudeSessionId(cwd, sessionId)?.id;
-    if (typeof id === 'string' && id) return id;
-  } catch { /* unreadable index: use the chat id */ }
-  return sessionId;
+    if (typeof id === 'string' && id) {
+      rememberEpicId(sessionId, id);
+      return id;
+    }
+  } catch { /* unreadable index: use the remembered id */ }
+  return rememberedEpicIds.get(sessionId) ?? sessionId;
 }
 
 function appendChatEpicEvent(cwd, sessionId, event) {
@@ -698,6 +713,7 @@ function __resetQueueForTests() {
   waiting.length = 0;
   pendingStart.clear();
   openQuestions.clear();
+  rememberedEpicIds.clear();
   relayPrompts.clear();
   sessionSlots.__resetForTests();
 }
@@ -774,6 +790,9 @@ function run(opts) {
     // still dropped, since queueing one would delay real work to no benefit.
     return { accepted: false, reason: 'tab-busy-silent' };
   }
+  // Accepted: learn the Epic's id now, silent turns too, while the Epic is still in the
+  // active index. The turn's files may be ingested after it has left.
+  epicIdForChat(opts.cwd, opts.sessionId);
   // A human prompt sent after a needs-input turn is that question's answer.
   if (!opts.silent) recordAnswerIfOpen(opts);
   // Once per prompt: the held-for-worktree re-entry below carries the mark.

@@ -168,3 +168,72 @@ test('needsReviewCount and cwd scoping: another project\'s rows never leak into 
   assert.equal(v.pending, 1);
   assert.equal(v.needsReviewCount, 1);
 });
+
+// Outside waits: rows held only by something outside (a red preflight, or a
+// dependency on such a row) are not work this queue could run.
+const HOLD = { reason: 'service down', since: new Date(NOW).toISOString() };
+const health = (jobs, over = {}) => classifyQueueHealth({
+  jobs, paused: null, launchBlocks: {}, runningSet: new Set(),
+  freeSlots: 4, totalSlots: 4, lastRunAtMs: NOW - LONG, now: NOW, cwd: CWD, ...over,
+});
+const wait = { slug: '1-wait', cwd: CWD, status: 'pending', dependsOn: [], preflightHold: HOLD, agentType: 'dev-lead' };
+const behindWait = { slug: '2-behind', cwd: CWD, status: 'pending', dependsOn: ['1-wait'] };
+const failed = { slug: '3-failed', cwd: CWD, status: 'failed', dependsOn: [] };
+
+test('only outside waits: idle, counted as waiting, and never launch-blocked', () => {
+  const v = health([wait, behindWait], { launchBlocks: { 'dev-lead': { kind: 'x', attempts: 3 } } });
+  assert.equal(v.kind, 'idle');
+  assert.equal(v.pending, 0);
+  assert.equal(v.dispatchable, 0);
+  assert.equal(v.waiting, 2);
+  assert.deepEqual(v.blockedChains, []);
+});
+
+test('a wait plus a runnable job: only the runnable job is pending', () => {
+  const v = health([wait, { slug: '4-run', cwd: CWD, status: 'pending', dependsOn: [] }]);
+  assert.equal(v.kind, 'stalled');
+  assert.equal(v.pending, 1);
+  assert.equal(v.dispatchable, 1);
+  assert.equal(v.waiting, 1);
+});
+
+test('a wait plus a really blocked job: blocked, and a held row behind a failed job is not in the blocked count', () => {
+  const heldBehindFailed = { ...wait, slug: '5-held', dependsOn: ['3-failed'] };
+  const blocked = { slug: '6-blocked', cwd: CWD, status: 'pending', dependsOn: ['3-failed'] };
+  const v = health([wait, heldBehindFailed, failed, blocked]);
+  assert.equal(v.kind, 'blocked');
+  assert.equal(v.pending, 1);
+  assert.equal(v.dispatchable, 0);
+  assert.equal(v.waiting, 2);
+  assert.deepEqual(v.blockedChains, [{ cwd: CWD, blockedBy: ['3-failed'], blocked: 1 }]);
+  assert.deepEqual(health([heldBehindFailed, failed]).blockedChains, []);
+});
+
+test('a job behind both a waiting and a failed job is still blocked', () => {
+  const v = health([wait, failed, { slug: '7-both', cwd: CWD, status: 'pending', dependsOn: ['1-wait', '3-failed'] }]);
+  assert.equal(v.kind, 'blocked');
+  assert.equal(v.pending, 1);
+  assert.equal(v.waiting, 1);
+  assert.deepEqual(v.blockedChains[0].blockedBy, ['3-failed']);
+});
+
+test('a failed job reached only through a waiting row still blocks', () => {
+  const v = health([
+    { ...wait, dependsOn: ['3-failed'] }, failed,
+    { slug: '8-far', cwd: CWD, status: 'pending', dependsOn: ['1-wait', '9-review'] },
+    { slug: '9-review', cwd: CWD, status: 'needs_review', dependsOn: [] },
+  ]);
+  assert.equal(v.kind, 'blocked');
+  assert.equal(v.waiting, 1);
+  assert.deepEqual(v.blockedChains, [{ cwd: CWD, blockedBy: ['3-failed'], blocked: 1 }]);
+});
+
+test('a paused queue leaves waits out too, and another project\'s waits never leak in', () => {
+  const v = health(
+    [wait, { slug: '4-run', cwd: CWD, status: 'pending', dependsOn: [] }, { ...wait, cwd: '/other' }],
+    { paused: { reason: 'manual', since: NOW } },
+  );
+  assert.equal(v.kind, 'paused');
+  assert.equal(v.pending, 1);
+  assert.equal(v.waiting, 1);
+});

@@ -1724,7 +1724,10 @@ export interface ScheduleBlockedChain {
 export interface ScheduleQueueHealthVerdict {
   kind: 'paused' | 'launch-blocked' | 'idle' | 'saturated' | 'blocked' | 'stalled' | 'running';
   cwd: string | null;
+  /** Pending rows, without the outside waits counted in `waiting`. */
   pending: number;
+  /** Pending rows that wait only on something outside (a red preflight, directly or through dependencies). */
+  waiting: number;
   needsReviewCount: number;
   runningCount: number;
   /** Pending rows whose dependsOn chain is fully satisfied right now — always computed, regardless of kind. */

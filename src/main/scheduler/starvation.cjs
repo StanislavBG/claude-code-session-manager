@@ -8,6 +8,7 @@
 const launchFailure = require('../lib/scheduler/launchFailure.cjs');
 const { findBlockingDep, DEP_HISTORY_FAIL_OPEN } = require('../lib/scheduler/schedulerBatch.cjs');
 const { makeDepResolver, isSatisfiedDepRow } = require('../lib/prd/depSlugResolve.cjs');
+const outsideWaits = require('../lib/epic/outsideWaits.cjs');
 const { STARVE_ESCALATION_MS } = require('../lib/scheduler/schedulerConfig.cjs');
 
 /**
@@ -35,8 +36,11 @@ const { STARVE_ESCALATION_MS } = require('../lib/scheduler/schedulerConfig.cjs')
  * Reported per project as { blockedBy: [terminal slugs], blocked: count }.
  * Transitive by construction: a row blocked by a row that is itself blocked
  * resolves through the same walk.
+ *
+ * `uncounted`: optional Set of row objects that still resolve dependencies but
+ * are never counted as blocked (classifyQueueHealth passes the outside waits).
  */
-function computeBlockedChains(jobs, satisfiedSlugsByCwd = new Map()) {
+function computeBlockedChains(jobs, satisfiedSlugsByCwd = new Map(), uncounted = new Set()) {
   const rows = (Array.isArray(jobs) ? jobs : []).filter(Boolean);
   const byCwd = new Map();
   for (const j of rows) {
@@ -83,7 +87,7 @@ function computeBlockedChains(jobs, satisfiedSlugsByCwd = new Map()) {
     const blockedBy = new Set();
     let blocked = 0;
     for (const j of projectJobs) {
-      if (j.status !== 'pending') continue;
+      if (j.status !== 'pending' || uncounted.has(j)) continue;
       const bs = blockersFor(j);
       if (bs.size === 0) continue;
       blocked += 1;
@@ -336,7 +340,7 @@ function classifyQueueStarvationByProject({ jobs, paused, runningSet: runningSlu
 /**
  * classifyQueueHealth({ jobs, paused, launchBlocks, runningSet, freeSlots,
  *                        totalSlots, lastRunAtMs, lastPauseClearedAtMs, schedulerBootedAtMs, now, cwd, thresholdMs })
- *   → { kind, cwd, pending, dispatchable, blockedChains, needsReviewCount, runningCount, ... }
+ *   → { kind, cwd, pending, waiting, dispatchable, blockedChains, needsReviewCount, runningCount, ... }
  *
  * Single source of truth for the Scheduler page's queue-health header: the
  * one thing a human staring at a stale-looking queue needs is "which of the
@@ -345,8 +349,8 @@ function classifyQueueStarvationByProject({ jobs, paused, runningSet: runningSlu
  * function names that cause instead of leaving the renderer to re-derive it.
  *
  * Reuses classifyQueueStarvation for the blocked/stalled read so the header
- * can never disagree with runQueueStarvationWatchdog's own decision to force
- * a tick: both are handed the same launch-keyed idle clock (dispatchIdleMs) and
+ * agrees with runQueueStarvationWatchdog's own decision to force a tick
+ * (outside waits aside, see below): both are handed the same launch-keyed idle clock (dispatchIdleMs) and
  * the same computeBlockedChains walk under the hood. Called here with
  * `thresholdMs: 0` first (a live header must say "blocked" the instant every
  * pending row is dependency-stuck, not wait out the watchdog's own 10-minute
@@ -360,13 +364,19 @@ function classifyQueueStarvationByProject({ jobs, paused, runningSet: runningSlu
  * or 'running' header can still say how much of the backlog is dependency-
  * blocked, not just the kinds where that's the headline cause.
  *
+ * Outside waits (lib/epic/outsideWaits.cjs) are left out of `pending`,
+ * `dispatchable`, the blocked counts and the launch-blocked test, and reported
+ * as `waiting`: no tick or fix here can move them. They still resolve
+ * dependencies, so a row behind a wait AND a failed job reads as blocked.
+ * The watchdog's classifyQueueStarvation does not leave them out.
+ *
  * Kinds, in the priority order they're checked (paused is a decision, not a
  * stall; an open launch breaker explains an otherwise-inexplicable
  * non-dispatch before slot/dependency causes are even considered):
  *   'paused'         — the scheduler itself is paused.
  *   'launch-blocked' — a pending row's persona has an active circuit-breaker
  *                       entry (lib/scheduler/launchFailure.cjs).
- *   'idle'           — nothing pending in this scope.
+ *   'idle'           — nothing pending in this scope (outside waits aside).
  *   'saturated'      — pending work exists but every session slot is in use.
  *   'blocked'        — nothing running, slots free, every pending row's
  *                       dependsOn chain terminates in a non-completed row.
@@ -387,18 +397,21 @@ function classifyQueueHealth({
 } = {}) {
   const rows = (Array.isArray(jobs) ? jobs : []).filter(Boolean);
   const projectJobs = cwd ? rows.filter((j) => j.cwd === cwd) : rows;
-  const pendingRows = projectJobs.filter((j) => j.status === 'pending');
+  // Resolved over ALL rows, before the cwd scope: a dependency may sit outside it.
+  const waitRows = new Set(outsideWaits.selectOutsideWaits({ jobs: rows }).map((w) => w.row));
+  const waiting = projectJobs.filter((j) => waitRows.has(j)).length;
+  const pendingRows = projectJobs.filter((j) => j.status === 'pending' && !waitRows.has(j));
   const runningRows = projectJobs.filter((j) => j.status === 'running' || runningSlugs?.has?.(j.slug));
   const needsReviewCount = projectJobs.filter((j) => j.status === 'needs_review').length;
 
   // computeBlockedChains is the SAME primitive classifyQueueStarvation calls
   // internally, computed once here so EVERY kind (not just 'blocked'/
   // 'stalled') carries real dispatchable-vs-blocked counts instead of a null.
-  const blockedChains = computeBlockedChains(projectJobs);
+  const blockedChains = computeBlockedChains(projectJobs, undefined, waitRows);
   const blockedTotal = blockedChains.reduce((n, c) => n + c.blocked, 0);
   const dispatchable = Math.max(0, pendingRows.length - blockedTotal);
   const base = {
-    cwd, pending: pendingRows.length, dispatchable, blockedChains, needsReviewCount, runningCount: runningRows.length,
+    cwd, pending: pendingRows.length, waiting, dispatchable, blockedChains, needsReviewCount, runningCount: runningRows.length,
   };
 
   if (paused) return { ...base, kind: 'paused', reason: paused.reason ?? null };
@@ -428,9 +441,8 @@ function classifyQueueHealth({
   // Nothing running: hand the SAME rows + idle clock to classifyQueueStarvation
   // (thresholdMs: 0 — a live header must say "blocked" the instant every
   // pending row is dependency-stuck, not wait out the watchdog's own grace
-  // period) purely for its idleMs reading; its own dispatchable/blockedChains
-  // are mathematically identical to `base`'s (same computeBlockedChains walk
-  // over the same rows), so `base` already carries them.
+  // period) purely for its idleMs reading; its own counts
+  // still include outside waits, so `base`'s are the ones reported.
   const immediate = classifyQueueStarvation({
     jobs: projectJobs, paused: false, runningCount: 0,
     lastRunAtMs, lastPauseClearedAtMs, schedulerBootedAtMs, now, thresholdMs: 0,

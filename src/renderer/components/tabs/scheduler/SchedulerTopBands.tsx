@@ -70,7 +70,7 @@ function headline(v: ScheduleQueueHealthVerdict, oldestRunningAgeMs: number | nu
     case 'launch-blocked':
       return `launch-blocked: ${v.agentType} jobs can't launch${v.block?.kind ? ` (${v.block.kind})` : ''}`
     case 'idle':
-      return 'idle: 0 pending'
+      return `idle: 0 pending${v.waiting > 0 ? `, ${v.waiting} waiting` : ''}`
     case 'saturated': {
       const oldest = oldestRunningAgeMs != null ? `, oldest ${formatRelative(oldestRunningAgeMs)}` : ''
       return `saturated: ${v.totalSlots ?? '?'} slot(s) busy${oldest}`

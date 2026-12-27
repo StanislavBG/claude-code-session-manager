@@ -280,6 +280,8 @@ const { JOB_STATUSES } = require('./lib/scheduler/scheduleJobSchema.cjs');
 const auditLogModule = require('./lib/telemetry/auditLog.cjs');
 const { appendAuditEvent } = auditLogModule;
 const heldSchedulerTurns = require('./lib/scheduler/heldSchedulerTurns.cjs');
+const { runAutoCloseSweep } = require('./lib/epic/autoCloseSweep.cjs');
+const { selectOutsideWaits } = require('./lib/epic/outsideWaits.cjs');
 const autoStartedSession = require('./lib/feedback-remote/autoStartedSession.cjs');
 const preflightCheck = require('./lib/scheduler/preflightCheck.cjs');
 const waitLimit = require('./lib/scheduler/waitLimit.cjs');
@@ -1754,6 +1756,38 @@ async function clearStaleDrainAtBoot(boot) {
   drainActive = action === 'keep';
 }
 
+const AUTO_CLOSE_SWEEP_INTERVAL_MS = 5 * 60_000;
+// Starts at the boot time, so the first sweep also waits one full interval.
+let lastAutoCloseSweepAt = Date.parse(SCHEDULER_BOOTED_AT);
+function _resetAutoCloseSweepForTests(at = Date.parse(SCHEDULER_BOOTED_AT)) { lastAutoCloseSweepAt = at; }
+
+/**
+ * Start the auto-close sweep on an already read queue when one is due. Nothing
+ * waits for it. An unreadable queue does not use up the interval: the next
+ * heartbeat tries again.
+ */
+function startAutoCloseSweepIfDue(q, deps = {}) {
+  if (!q || q.unreadable) return;
+  const now = (deps.now ?? Date.now)();
+  if (now - lastAutoCloseSweepAt < AUTO_CLOSE_SWEEP_INTERVAL_MS) return;
+  lastAutoCloseSweepAt = now;
+  const sweep = deps.runAutoCloseSweep ?? runAutoCloseSweep;
+  Promise.resolve(sweep({
+    loadJobs: () => q.jobs,
+    isTabBusy,
+    sendToRenderer: (channel, request) => {
+      // false tells the sweep that nobody was asked, so it tries again at the next pass.
+      if (!mainWindow || mainWindow.isDestroyed()) return false;
+      const { cwd, epicId } = request;
+      const waiting = selectOutsideWaits({ jobs: q.jobs, epicId, cwd }).map((w) => w.slug);
+      sendIfAlive(mainWindow, channel, request);
+      appendAuditEvent('session_auto_close_requested', { cwd, epicId, waiting });
+      console.log(`[scheduler] asked to close session ${epicId} (${cwd}): only outside waits are left (${waiting.join(', ')})`);
+      return true;
+    },
+  })).catch((e) => console.error('[scheduler] auto-close sweep error', e));
+}
+
 /**
  * heartbeatTick(deps?) — one 60 s heartbeat interval body. Each subsystem
  * (queue read + starvation watchdog, stall detector, heartbeat write) runs in
@@ -1958,6 +1992,7 @@ function heartbeatTick(deps = {}) {
     const run = deps.recoverOrphanReports ?? recoverOrphanReports;
     Promise.resolve(run()).catch(() => {});
   });
+  guard('auto-close-sweep', () => startAutoCloseSweepIfDue(s, deps));
   return entry;
 }
 
@@ -20080,6 +20115,7 @@ module.exports = {
   jobArtifactRunId,
   applyDepHoldNotices,
   _resetDepHoldNoticesForTests,
+  _resetAutoCloseSweepForTests,
   readValidatorGateMs,
   resolveValidatorEstimate,
   loadValidatorCriteriaContext,

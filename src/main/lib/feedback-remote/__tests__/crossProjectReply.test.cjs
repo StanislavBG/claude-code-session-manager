@@ -1543,3 +1543,181 @@ test('default router, cold project: a report-handler job is created and the chat
     expect(createPrd.mock.calls[0][2]).toEqual({ internalMint: true });
   });
 }, 30000);
+
+// ---------------------------------------------------------------------------
+// sendClosedSessionReply — the 'done' reply a closed session still owes
+// ---------------------------------------------------------------------------
+
+const { sendClosedSessionReply } = require('../crossProjectReply.cjs');
+const { readArchivedEpic } = require('../../epic/archivedEpicEvents.cjs');
+
+/** Close Y the way markCompleted does: out of the index, into its archive. */
+function closeY(b) {
+  const idx = readActiveIndex(b);
+  const session = { ...idx.sessions['psess-y'], status: 'completed' };
+  fs.writeFileSync(opsPath(b, 'prompt-sessions', 'psess-y.json'), JSON.stringify({
+    session, status: 'completed', events: idx.events['psess-y'], archivedAt: '2026-01-02T00:00:00.000Z',
+  }));
+  writeIndex(b, {});
+}
+
+const archivedReceipts = (b) => readArchivedEpic(b, 'psess-y').events.filter((e) => e.notice === 'cross-project-reply-sent');
+const passed = [
+  { slug: '12-live-check', title: 'Live check on 0.164.0', verdict: 'verified', reason: 'Session Manager v0.164.0 answers\nas asked' },
+  { slug: '13-phone-check', title: 'Phone check', verdict: 'verified', reason: '' },
+];
+const owed = (b, results = passed) => ({ cwd: b, epicId: 'psess-y', results });
+
+test('sendClosedSessionReply: sends one plain done reply, records it on the archive, and a repeat is skipped', async () => {
+  await withSchedulerHome(async () => {
+    const { a, b } = await setup();
+    closeY(b);
+    const d = deps('sent', { routeReport: ({ send }) => send() });
+    expect(await sendClosedSessionReply(owed(b), d)).toMatchObject({
+      ok: true, delivery: 'delivered', toEpicId: 'psess-x', receiptOnReplyingEpic: true, repliesUsed: 1,
+    });
+    expect(d.calls).toHaveLength(1);
+    const prompt = d.calls[0][1];
+    expect(prompt).toContain('outcome: done');
+    expect(prompt).toMatch(/work .* is finished/);
+    expect(prompt).toContain('last waiting checks passed');
+    expect(prompt).toContain('- Live check on this version: passed — Session Manager this version answers as asked');
+    expect(prompt).toContain('- Phone check: passed');
+    expect(prompt).not.toMatch(/\d+\.\d+\.\d+/);
+    expect(events(a, 'psess-x').at(-1)).toMatchObject({ notice: 'cross-project-reply' });
+    expect(archivedReceipts(b)).toHaveLength(1);
+    expect(archivedReceipts(b)[0].reply).toMatchObject({ outcome: 'done', toEpicId: 'psess-x' });
+    expect(events(b, 'psess-y')).toHaveLength(0);
+
+    expect(await sendClosedSessionReply(owed(b), d)).toEqual({ ok: true, skipped: 'already-replied' });
+    expect(d.calls).toHaveLength(1);
+  });
+});
+
+test('sendClosedSessionReply: two calls at once send one reply', async () => {
+  await withSchedulerHome(async () => {
+    const { b } = await setup();
+    closeY(b);
+    const d = deps('sent', { routeReport: ({ send }) => send() });
+    const got = await Promise.all([sendClosedSessionReply(owed(b), d), sendClosedSessionReply(owed(b), d)]);
+    expect(got[1]).toEqual({ ok: true, skipped: 'already-replied' });
+    expect(d.calls).toHaveLength(1);
+  });
+});
+
+test('sendClosedSessionReply: a done reply sent before the close is not repeated; a question does not count', async () => {
+  await withSchedulerHome(async () => {
+    const d = deps('sent', { routeReport: ({ send }) => send() });
+    const one = await setup();
+    await sendFeedbackReply(input(one.b), d);
+    closeY(one.b);
+    expect(await sendClosedSessionReply(owed(one.b), d)).toEqual({ ok: true, skipped: 'already-replied' });
+    const two = await setup();
+    await sendFeedbackReply(input(two.b, { outcome: 'question' }), d);
+    closeY(two.b);
+    expect(await sendClosedSessionReply(owed(two.b), d)).toMatchObject({ ok: true, delivery: 'delivered', repliesUsed: 2 });
+    expect(d.calls).toHaveLength(3);
+  });
+});
+
+test('sendClosedSessionReply: skipped while a reply is pending', async () => {
+  await withSchedulerHome(async () => {
+    const { b } = await setup();
+    const d = deps('sent');
+    await sendFeedbackReply(heldInput(b, 'Live in v{version}.'), d);
+    closeY(b);
+    expect(await sendClosedSessionReply(owed(b), d)).toEqual({ ok: true, skipped: 'reply-pending' });
+    expect(d.calls).toHaveLength(0);
+  });
+});
+
+test('sendClosedSessionReply: refused at the reply cap', async () => {
+  await withSchedulerHome(async () => {
+    const { b } = await setup();
+    const d = deps('sent');
+    for (let i = 0; i < MAX_REPLIES_PER_THREAD; i++) await sendFeedbackReply(input(b, { message: `q${i}`, outcome: 'question' }), d);
+    closeY(b);
+    expect(await sendClosedSessionReply(owed(b), d)).toEqual({ ok: false, error: expect.stringMatching(/reply limit/) });
+    expect(d.calls).toHaveLength(MAX_REPLIES_PER_THREAD);
+  });
+});
+
+test('sendClosedSessionReply: skipped for a session no project asked for, and unless every check passed', async () => {
+  await withSchedulerHome(async () => {
+    const d = deps('sent');
+    const own = await setup({ ySource: { producer: 'new-epic-ui' } });
+    closeY(own.b);
+    expect(await sendClosedSessionReply(owed(own.b), d)).toEqual({ ok: true, skipped: 'not-cross-project' });
+    const { b } = await setup();
+    closeY(b);
+    for (const results of [[], undefined, [passed[0], { ...passed[1], verdict: 'refuted' }]]) {
+      expect(await sendClosedSessionReply({ cwd: b, epicId: 'psess-y', results }, d)).toEqual({ ok: true, skipped: 'checks-not-passed' });
+    }
+    expect(d.calls).toHaveLength(0);
+    expect(archivedReceipts(b)).toHaveLength(0);
+  });
+});
+
+test('sendClosedSessionReply: asker closed → the existing fallback, receipt on the archive', async () => {
+  await withSchedulerHome(async () => {
+    const { a, b } = await setup();
+    closeY(b);
+    writeIndex(a, {});
+    const r = await sendClosedSessionReply(owed(b), deps('sent'));
+    expect(r).toMatchObject({ ok: true, delivery: 'fallback', reason: 'missing', receiptOnReplyingEpic: true });
+    expect(fallbackEpics(a)).toHaveLength(1);
+    expect(archivedReceipts(b)[0].reply).toMatchObject({ outcome: 'done', fallbackEpicId: r.fallbackEpicId });
+  });
+});
+
+test('sendClosedSessionReply: an unknown session, a failed or a throwing send → { ok: false, error }', async () => {
+  await withSchedulerHome(async () => {
+    const { a, b } = await setup();
+    expect(await sendClosedSessionReply({ ...owed(b), epicId: 'psess-none' }, deps())).toEqual({ ok: false, error: expect.any(String) });
+    closeY(b);
+    writeIndex(a, {});
+    expect(await sendClosedSessionReply(owed(b), deps('sent', { openFallback: null }))).toEqual({ ok: false, error: expect.stringContaining('missing') });
+    const throwing = deps('sent', { openFallback: async () => { throw new Error('disk full'); } });
+    expect(await sendClosedSessionReply(owed(b), throwing)).toEqual({ ok: false, error: 'disk full' });
+    expect(archivedReceipts(b)).toHaveLength(0);
+  });
+});
+
+test('receipt appends allow the archive on the replying session only', async () => {
+  await withSchedulerHome(async () => {
+    const appendsOf = async (over) => {
+      const { a, b } = await setup(over);
+      if (over.event) setEventMode(a, b);
+      closeY(b);
+      const metas = [];
+      await sendClosedSessionReply(owed(b), deps('sent', {
+        routeReport: ({ send }) => send(),
+        appendEvent: async (cwd, epicId, text, meta) => { metas.push([epicId, meta.allowArchived === true]); return { ok: true }; },
+      }));
+      return metas;
+    };
+    expect(await appendsOf({})).toEqual([['psess-x', false], ['psess-y', true]]);
+    expect(await appendsOf({ event: true })).toEqual([['psess-x', false], ['psess-y', true]]);
+    expect(await appendsOf({ xOverrides: { status: 'completed' } })).toEqual([['psess-y', true], ['psess-x', false]]);
+  });
+});
+
+test('a held done reply delivered after the close lands on the archive, so sendClosedSessionReply is skipped', async () => {
+  await withSchedulerHome(async (home) => {
+    const { b } = await setup();
+    const d = deps('sent', { routeReport: ({ send }) => send() });
+    await sendFeedbackReply(input(b, { message: 'Which port?', outcome: 'question' }), d);
+    await sendFeedbackReply(heldInput(b, 'Live in v{version}.'), d);
+    closeY(b);
+    const marks = [];
+    const pr = require('../pendingReplies.cjs');
+    d.markReplyDelivered = (id, arg) => { marks.push(arg); return pr.markReplyDelivered(id, arg); };
+    expect(await deliverDueReplies({ appVersion: '0.142.0' }, d)).toMatchObject({ due: 1, delivered: 1 });
+    // sent = the one receipt on the archive, not the ledger's count.
+    expect(marks[0].result).toMatchObject({ ok: true, receiptOnReplyingEpic: true, repliesUsed: 2 });
+    expect(readLedger(home)[0].deliveredVersion).toBe('0.142.0');
+    expect(archivedReceipts(b).map((e) => e.reply.outcome)).toEqual(['question', 'done']);
+    expect(await sendClosedSessionReply(owed(b), d)).toEqual({ ok: true, skipped: 'already-replied' });
+    expect(d.calls).toHaveLength(2);
+  });
+});

@@ -28,6 +28,10 @@
  * origin, so it is never recorded in humanPromptLedger and can never be
  * replayed as an autoStart humanRequestQuote.
  *
+ * A closed Y still owes its reply: sendClosedSessionReply (scheduler-only, no
+ * route or tool) sends one 'done' from its late check results, and a receipt
+ * on a closed Y goes to its archive (allowArchived; never set for X).
+ *
  * Single-writer law: every write goes through promptSessionEvents.cjs's
  * appendResponseEventWithReason (writer 'scheduler', the existing
  * active-index.json delegation). Reads use epicMint.cjs's readActiveIndex.
@@ -40,6 +44,7 @@ const path = require('node:path');
 const config = require('../../config.cjs');
 const { readBody, sendJson } = require('./localAdminHttp.cjs');
 const { readActiveIndex } = require('../epic/epicMint.cjs');
+const { readArchivedEpic } = require('../epic/archivedEpicEvents.cjs');
 const { appendAuditEvent } = require('../telemetry/auditLog.cjs');
 const { resolveProjectContext } = require('../projectRootResolve.cjs');
 const pendingReplies = require('./pendingReplies.cjs');
@@ -235,10 +240,12 @@ function receiptFields(appendResult) {
   };
 }
 
-/** The thread's receipts on Y — the cap count and the latest one (for the
- *  identical-retry check) come from the same read. */
+/** The thread's receipts on Y, live or archived — the cap count and the latest
+ *  one (for the identical-retry check) come from the same read. */
 function readReceipts(cwd, epicId) {
-  const events = readActiveIndex(cwd).events[epicId];
+  const index = readActiveIndex(cwd);
+  const archived = index.sessions[epicId] ? null : readArchivedEpic(cwd, epicId);
+  const events = archived ? archived.events : index.events[epicId];
   return Array.isArray(events) ? events.filter((e) => e && e.notice === RECEIPT_NOTICE) : [];
 }
 
@@ -266,6 +273,23 @@ function earlierDelivery(receipt, { targetCwd, rt, threadField, sent }) {
     repliesUsed: sent,
     repliesLeft: Math.max(0, MAX_REPLIES_PER_THREAD - sent),
   };
+}
+
+/** The asking project's validated folder for thread `rt`: { ok: true, targetCwd } or a 400. */
+function resolveTargetCwd(rt, legacy, replierCwd) {
+  let targetCwd;
+  try {
+    targetCwd = config.validatePath(path.resolve(rt.cwd));
+  } catch (e) {
+    return bad(400, `${legacy ? 'source.fromCwd' : 'replyTo.cwd'} rejected: ${e.message}`);
+  }
+  if (!feedbackConduit().isSessionManagerProject(targetCwd)) {
+    return bad(400, `${targetCwd} is not a Session Manager project`);
+  }
+  if (realOr(targetCwd) === realOr(path.resolve(replierCwd))) {
+    return bad(400, 'replyTo points at the replying project itself — use /develop inside this Epic');
+  }
+  return { ok: true, targetCwd };
 }
 
 /**
@@ -337,18 +361,9 @@ async function sendFeedbackReply(input, deps = {}) {
   if (input.toEpicId !== undefined && input.toEpicId !== null && input.toEpicId !== rt.epicId) {
     return bad(403, `this session may only reply to Epic ${rt.epicId}, the one that asked`);
   }
-  let targetCwd;
-  try {
-    targetCwd = config.validatePath(path.resolve(rt.cwd));
-  } catch (e) {
-    return bad(400, `${legacy ? 'source.fromCwd' : 'replyTo.cwd'} rejected: ${e.message}`);
-  }
-  if (!feedbackConduit().isSessionManagerProject(targetCwd)) {
-    return bad(400, `${targetCwd} is not a Session Manager project`);
-  }
-  if (realOr(targetCwd) === realOr(path.resolve(replierCwd))) {
-    return bad(400, 'replyTo points at the replying project itself — use /develop inside this Epic');
-  }
+  const target = resolveTargetCwd(rt, legacy, replierCwd);
+  if (!target.ok) return target;
+  const { targetCwd } = target;
 
   // 3b. A live release claim must be true of the running release.
   let releaseMeta = null;
@@ -544,6 +559,7 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
       {
         notice: RECEIPT_NOTICE,
         allowInactive: true,
+        allowArchived: true,
         reply: {
           fromCwd: replierCwd, fromEpicId: yId, outcome, referencePaths, hash,
           delivery: 'fallback', toEpicId: rt.epicId, fallbackEpicId: opened.epicId, reason,
@@ -624,6 +640,7 @@ async function deliverAuthorizedReply(ctx, deps = {}) {
     {
       notice: RECEIPT_NOTICE,
       allowInactive: true,
+      allowArchived: true,
       reply: {
         fromCwd: replierCwd, fromEpicId: yId, outcome, referencePaths, hash,
         delivery, toEpicId: x.id,
@@ -686,6 +703,7 @@ async function replyAsEvent({
     {
       notice: RECEIPT_NOTICE,
       allowInactive: true,
+      allowArchived: true,
       reply: {
         ...replyMeta, hash, delivery: 'event-only', reason: EVENT_MODE_REASON,
         ...(rt.epicId ? { toEpicId: rt.epicId } : {}),
@@ -820,7 +838,7 @@ function resolveThread(src) {
  * the same per-Y thread lock. The thread rule was checked when the reply was
  * scheduled; the stored thread is the only target. The scheduling Epic Y may
  * have closed since — the reply still goes, and the receipt on Y is written
- * only while Y is still in its project's active index. A delivery that throws
+ * to its active index row or its archive (neither exists: no receipt). A delivery that throws
  * or returns not-ok stays pending with lastError (attempts + 1); the 24th
  * failure gives up (gaveUpAt) and is audited GAVE_UP_SCHEDULED_AUDIT. Each
  * entry is re-read, sent and marked inside one hold of the thread lock, so a
@@ -985,17 +1003,18 @@ async function deliverOneDueReply(entry, version, deps) {
 
   let yLive = null;
   try { yLive = readActiveIndex(replierCwd).sessions[yId] || null; } catch { yLive = null; }
-  // A closed Y is rebuilt from what the ledger stored at scheduling time:
-  // its source (externalRef, proposal, replyTo) and the count this reply took.
+  const yArchived = yLive ? null : readArchivedEpic(replierCwd, yId);
+  // A closed Y with no archive is rebuilt from what the ledger stored at
+  // scheduling time: its source (externalRef, proposal, replyTo) and the count this reply took.
   const ySource = entry.ySource && typeof entry.ySource === 'object' && !Array.isArray(entry.ySource) ? entry.ySource : {};
-  const y = yLive || { id: yId, goalText: entry.goalText || '', source: ySource };
+  const y = yLive || (yArchived && yArchived.session) || { id: yId, goalText: entry.goalText || '', source: ySource };
   const atScheduling = Number.isInteger(entry.sentAtScheduling) && entry.sentAtScheduling > 0
     ? entry.sentAtScheduling - 1 : 0;
-  const sent = yLive ? readReceipts(replierCwd, yId).length : atScheduling;
+  const sent = yLive || yArchived ? readReceipts(replierCwd, yId).length : atScheduling;
   const baseAppend = deps.appendEvent || defaultAppendEvent;
-  // Receipt on Y only while Y is still in its project's active index.
+  // A closed Y with no archive has nowhere to keep a receipt.
   const appendEvent = (cwd, epicId, text, meta) => {
-    if (!yLive && epicId === yId && cwd === replierCwd) {
+    if (!yLive && !yArchived && epicId === yId && cwd === replierCwd) {
       return Promise.resolve({ ok: false, reason: 'replier-closed' });
     }
     return baseAppend(cwd, epicId, text, meta);
@@ -1099,7 +1118,86 @@ async function sendBackProposal({ cwd, epicId, comment } = {}, deps = {}) {
   });
 }
 
+const CHECK_TITLE_CHARS = 200;
+const CHECK_REASON_CHARS = 400;
+
+/** One line of check text with every version string or version placeholder
+ *  made neutral: this reply proves no release, so it may not name one. */
+function versionFree(raw, max) {
+  let text = singleLine(raw);
+  for (const token of replyClaims.findUnfilledPlaceholders(text)) text = text.split(token).join('this version');
+  return text.replace(/(?:\bv)?\d+(?:\.\d+){2,}/gi, 'this version').slice(0, max);
+}
+
+/** Pure: the 'done' message for a closed session whose late checks all passed. */
+function composeClosedSessionMessage(results) {
+  const lines = results.map((r) => {
+    const title = versionFree(r.title || r.slug || 'Check', CHECK_TITLE_CHARS);
+    const reason = versionFree(r.reason, CHECK_REASON_CHARS);
+    return `- ${title}: passed${reason ? ` — ${reason}` : ''}`;
+  });
+  return `The work you asked for is finished, and its last waiting checks passed:\n\n${lines.join('\n')}`
+    .slice(0, feedbackConduit().MAX_BODY_CHARS);
+}
+
+/**
+ * sendClosedSessionReply({ cwd, epicId, results }, deps) → Promise<result>
+ *
+ * SCHEDULER-ONLY (no admin route, no MCP tool): cwd + epicId are trusted, so an
+ * agent must never supply them. Sends the one 'done' reply session Y still owes
+ * once its last waiting checks passed after it closed, when no chat is left to
+ * write it. results: [{ slug, title, verdict, reason }].
+ *
+ * Returns deliverAuthorizedReply's result when sent; { ok: true, skipped } with
+ * 'not-cross-project' | 'checks-not-passed' | 'already-replied' | 'reply-pending'
+ * when there is nothing to send; { ok: false, error } when refused (cap, bad
+ * thread) or failed. Never throws. deps: as deliverAuthorizedReply.
+ */
+async function sendClosedSessionReply({ cwd, epicId, results } = {}, deps = {}) {
+  try {
+    const result = await closedSessionReply({ cwd, epicId, results }, deps);
+    if (result && result.ok) return result;
+    return { ok: false, error: (result && (result.error || result.reason)) || 'delivery failed' };
+  } catch (e) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+}
+
+async function closedSessionReply({ cwd, epicId, results }, deps) {
+  const replierCwd = nonEmpty(cwd) ? resolveProjectContext({ cwd }).cwd : null;
+  if (!replierCwd || !nonEmpty(epicId)) return bad(404, 'unknown session');
+  const y = readActiveIndex(replierCwd).sessions[epicId] || (readArchivedEpic(replierCwd, epicId) || {}).session;
+  if (!y) return bad(404, `unknown session ${epicId}`);
+  const resolved = resolveThread(y.source);
+  if (!resolved.ok) return { ok: true, skipped: 'not-cross-project' };
+  // The message says every check passed, so it goes only when that is true.
+  const checks = Array.isArray(results) ? results : [];
+  if (!checks.length || !checks.every((r) => r && String(r.verdict).toLowerCase() === 'verified')) {
+    return { ok: true, skipped: 'checks-not-passed' };
+  }
+  const { thread: rt, legacy } = resolved;
+  const target = resolveTargetCwd(rt, legacy, replierCwd);
+  if (!target.ok) return target;
+
+  return withThreadLock(`${realOr(replierCwd)}\u0000${epicId}`, async () => {
+    const receipts = readReceipts(replierCwd, epicId);
+    if (receipts.some((e) => e.reply && e.reply.outcome === 'done')) return { ok: true, skipped: 'already-replied' };
+    if (countPendingForThread(replierCwd, epicId) > 0) return { ok: true, skipped: 'reply-pending' };
+    if (receipts.length >= MAX_REPLIES_PER_THREAD) {
+      return bad(429, `reply limit of ${MAX_REPLIES_PER_THREAD} reached for this thread`);
+    }
+    const outcome = 'done';
+    const message = composeClosedSessionMessage(checks);
+    return deliverAuthorizedReply({
+      replierCwd, yId: epicId, y, rt, legacy, eventMode: resolved.mode === 'event',
+      threadField: legacy ? { thread: 'legacy' } : {}, targetCwd: target.targetCwd,
+      message, outcome, referencePaths: [], hash: replyHash(outcome, message), sent: receipts.length,
+    }, deps);
+  });
+}
+
 module.exports = {
+  sendClosedSessionReply,
   sendBackProposal,
   MAX_REPLIES_PER_THREAD,
   REPLY_OUTCOMES,

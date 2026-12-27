@@ -11,6 +11,7 @@ import { test, expect, beforeEach, afterEach } from 'vitest';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { withPathLock } = require('../epicMint.cjs');
 const { epicMirrorPath } = require('../epicStatusMirror.cjs');
 const { readArchivedEpic, appendArchivedEpicEvent } = require('../archivedEpicEvents.cjs');
 
@@ -100,4 +101,13 @@ test.each(['../evil', 'a/b', 'a\\b', '', null])('unsafe id %j is refused before 
   expect(readArchivedEpic(null, id)).toBeNull();
   expect(await appendArchivedEpicEvent(null, id, () => { throw new Error('built'); }))
     .toEqual({ ok: false, reason: 'unsafe-id' });
+});
+
+test('an archive that became a live mirror while waiting for the lock answers reopened, unwritten', async () => {
+  write(archive());
+  const mirror = { id: ID, cwd, status: 'active', archivedAt: null };
+  const held = withPathLock(epicMirrorPath(cwd, ID), async () => { await Promise.resolve(); write(mirror); });
+  expect(await appendArchivedEpicEvent(cwd, ID, () => { throw new Error('built'); })).toEqual({ ok: false, reason: 'reopened' });
+  await held;
+  expect(read()).toEqual(mirror);
 });

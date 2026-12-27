@@ -24,7 +24,7 @@ function defaultImpl() {
     readArchived: (/** @type {string} */ cwd, /** @type {string} */ id) => ps().readArchived(cwd, id),
     listArchived: (/** @type {string} */ cwd) => ps().listArchived(cwd),
     readSessionTranscript: (/** @type {string} */ cwd, /** @type {string} */ sid) => ps().readSessionTranscript(cwd, sid),
-    reopenEpic: (/** @type {any} */ a) => require('../../epic/epicReopen.cjs').reopenEpic(a),
+    reopenEpicWithReason: (/** @type {any} */ a) => require('../../epic/epicReopen.cjs').reopenEpicWithReason(a),
     recordOwnerComment: (/** @type {any} */ a) => require('../../epic/ownerComment.cjs').recordOwnerComment(a),
     sendBack: (/** @type {any} */ a) => require('../../epic/ownerComment.cjs').sendBackViaIpc(a),
     mergeToMain: (/** @type {string} */ cwd, /** @type {string} */ id, /** @type {string} */ branch, /** @type {string} */ dir, /** @type {any} */ carried, /** @type {{ keepCheckout?: boolean }} */ opts) =>
@@ -199,7 +199,7 @@ const ops = [
       const I = impl(ctx);
       const cwd = cwdOf(args, ctx, I);
       findEpic(I, cwd, args.epicId);
-      const r = await I.reopenEpic({ cwd, epicId: args.epicId });
+      const r = await I.reopenEpicWithReason({ cwd, epicId: args.epicId, reason: 'Reopened by an agent.', by: 'user' });
       if (!r || !r.ok) throw fail((r && r.code) || 'reopen_failed', r && r.message);
       return { epicId: args.epicId, alreadyOpen: !!r.alreadyOpen, status: r.session && r.session.status };
     },

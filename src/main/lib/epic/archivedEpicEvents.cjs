@@ -39,15 +39,18 @@ function readArchivedEpic(cwd, epicId) {
  * appendArchivedEpicEvent(cwd, epicId, buildEvent) — push `buildEvent(tail)`
  * onto the archive's events, leaving every other field as it was. Resolves to
  * `{ ok: true, event }` or `{ ok: false, reason }`, reason being 'unsafe-id',
- * 'not-archived' (no complete archive on disk) or 'no-events' (nothing to
- * chain onto). A write failure rejects.
+ * 'not-archived' (no complete archive on disk), 'reopened' (it was a complete
+ * archive until this call got the lock, so a reopen took it: append to the
+ * active index instead) or 'no-events' (nothing to chain onto). A write
+ * failure rejects.
  */
 async function appendArchivedEpicEvent(cwd, epicId, buildEvent) {
   if (!isSafeEpicId(epicId)) return { ok: false, reason: 'unsafe-id' };
   const file = epicMirrorPath(cwd, epicId);
+  const wasArchive = readCompleteArchive(file, epicId) !== null;
   return withPathLock(file, () => {
     const data = readCompleteArchive(file, epicId);
-    if (!data) return { ok: false, reason: 'not-archived' };
+    if (!data) return { ok: false, reason: wasArchive ? 'reopened' : 'not-archived' };
     const tail = data.events[data.events.length - 1];
     if (!tail) return { ok: false, reason: 'no-events' };
     const event = buildEvent(tail);

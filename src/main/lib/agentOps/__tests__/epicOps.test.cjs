@@ -36,7 +36,7 @@ function setup(over = {}) {
     readArchived: (cwd, id) => (id === 'done' ? { exists: true, data: { status: 'completed', session: { id: 'done', claudeSessionId: 'done' } } } : { exists: false, data: null }),
     listArchived: rec('listArchived', { ok: true, ids: ['done'] }),
     readSessionTranscript: rec('readSessionTranscript', { exists: true, text: '{}' }),
-    reopenEpic: rec('reopenEpic', { ok: true, session: { status: 'active' }, alreadyOpen: false }),
+    reopenEpicWithReason: rec('reopenEpicWithReason', { ok: true, session: { status: 'active' }, alreadyOpen: false }),
     recordOwnerComment: rec('recordOwnerComment', { ok: true }),
     sendBack: rec('sendBack', { ok: true, delivery: 'x', recorded: { ok: true } }),
     mergeToMain: rec('mergeToMain', { ok: true, status: 'merged', integrated: true }),
@@ -300,12 +300,17 @@ describe('epic.approve / epic.discard with a list', () => {
 });
 
 describe('main-function ops', () => {
-  test('reopen calls reopenEpic; missing quote refused', async () => {
+  test('reopen calls reopenEpicWithReason as the user; missing quote refused', async () => {
     const s = setup();
     expect((await s.set('epic.reopen', { epicId: 'done' })).status).toBe(403);
     const r = await s.set('epic.reopen', { epicId: 'done' }, { humanRequestQuote: 'yes' });
     expect(r.body.result).toEqual({ epicId: 'done', alreadyOpen: false, status: 'active' });
-    expect(s.calls).toContainEqual(['reopenEpic', { cwd: '/p', epicId: 'done' }]);
+    expect(s.calls).toContainEqual(['reopenEpicWithReason', { cwd: '/p', epicId: 'done', reason: 'Reopened by an agent.', by: 'user' }]);
+  });
+  test('a failed reopen keeps its code and message', async () => {
+    const s = setup({ epicImpl: { reopenEpicWithReason: () => ({ ok: false, code: 'transcript_missing', message: 'gone' }) } });
+    const r = await s.set('epic.reopen', { epicId: 'done' }, { humanRequestQuote: 'yes' });
+    expect(r.body.reason).toMatch(/transcript_missing: gone/);
   });
   test('comment + send_back call ownerComment', async () => {
     const s = setup();

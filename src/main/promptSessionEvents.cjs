@@ -29,12 +29,20 @@ const { appendArchivedEpicEvent } = require('./lib/epic/archivedEpicEvents.cjs')
 // chain from the main process (the scheduler's and macroJobIpc's
 // response-event appends below). Mirrors chatRunner.cjs's attachWindow/broadcast pattern.
 const EVENT_APPENDED_CHANNEL = 'promptSession:event-appended';
+// Broadcast when the main process reopened a closed session
+// (lib/epic/epicReopen.cjs, reopenEpicWithReason).
+const REOPENED_CHANNEL = 'promptSessions:reopened';
 
 let mainWindow = null;
 function attachWindow(win) { mainWindow = win; }
 
 function broadcast(channel, payload) {
   sendIfAlive(mainWindow, channel, payload);
+}
+
+/** Payload: { cwd, epicId, session, events }, as they are on disk after the reopen. */
+function broadcastEpicReopened(payload) {
+  broadcast(REOPENED_CHANNEL, payload);
 }
 
 let seq = 0;
@@ -67,6 +75,7 @@ function buildResponseEvent(sourcePromptId, text, meta, tail) {
   if (meta && meta.agentType) event.agentType = meta.agentType;
   if (meta && meta.digestKey) event.digestKey = meta.digestKey;
   if (meta && meta.notice) event.notice = meta.notice;
+  if (meta && (meta.reopenedBy === 'user' || meta.reopenedBy === 'scheduler')) event.reopenedBy = meta.reopenedBy;
   if (meta && meta.buildOutput && typeof meta.buildOutput === 'object') {
     const { kind, id, title } = meta.buildOutput;
     event.buildOutput = { kind, id, title };
@@ -198,7 +207,8 @@ function mayStillLand(cwd, sourcePromptId) {
  * fromEpicId, outcome, referencePaths }` — a cross-project reply's origin, plus
  * a receipt's optional `hash`/`delivery`/`toEpicId`/`fallbackEpicId`/`reason`/
  * `reused`/`release`). A 'verified'/'refuted' verdict also keeps its
- * `validator`, `reason` and `missKinds`. All
+ * `validator`, `reason` and `missKinds`. `reopenedBy` ('user' | 'scheduler')
+ * goes with the 'session-reopened' notice. All
  * keys are added to the event object only when present in `meta`, never as
  * `undefined`-valued keys, so events appended without them serialize
  * identically to before.
@@ -225,6 +235,8 @@ async function appendResponseEventWithReason(cwd, sourcePromptId, text, meta = {
         console.error('[promptSessionEvents] archive never completed', cwd, sourcePromptId);
         return { ok: false, reason: 'error' };
       }
+      // Reopened while we waited for the archive lock: its live chain is ready now.
+      if (archived.reason === 'reopened') continue;
       await delay(ARCHIVE_RETRY_MS);
     }
   } catch (e) {
@@ -250,5 +262,7 @@ module.exports = {
   appendResponseEventWithReason,
   promptSessionActiveIndexPath,
   attachWindow,
+  broadcastEpicReopened,
+  REOPENED_CHANNEL,
   EVENT_APPENDED_CHANNEL,
 };

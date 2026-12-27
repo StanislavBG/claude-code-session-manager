@@ -83,6 +83,11 @@ function chatFolders(...ids) {
   ]);
 }
 
+/** The folders in ~/.claude that carry a job's session id. */
+function jobFolders(...ids) {
+  return ids.flatMap((id) => chatFolders(id).slice(0, 3));
+}
+
 function writeFile(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
@@ -160,7 +165,7 @@ async function seed(m) {
  * Seed what the jobs leave outside the project: both worktree folders, a run with only
  * meta.json, a run in the project folder, an investigation without meta.json, and the
  * same for the other session. Also mission rounds and records, files with no meta.json and
- * an archived PRD's run. Returns { gone, stay }: paths by purge outcome.
+ * an archived PRD's run, and the folders named after a job's session or run. Returns { gone, stay }: paths by purge outcome.
  */
 function seedJobs(m) {
   const runs = m.schedulerPaths.runsDir();
@@ -248,6 +253,20 @@ function seedJobs(m) {
   stay.push(run('run-foreign-round', `${SLUG}.round-1.meta.json`, { slug: SLUG, cwd: home, sessionId: 'foreign-probe' }));
   stay.push(run('run-foreign-round', `${SLUG}.round-1.log`, 'other\n'));
   stay.push(run('run-foreign-round', `root-cause-${SLUG}.md`, 'other\n'));
+  // Folders named after a job's session id. 'job-old' is in two runs.
+  gone.jobFolders = jobFolders('job-old', 'job-super', 'job-wt', 'probe-1', 'probe-2', 'round-one', 'round-twice', 'round-lost');
+  const keptFolders = jobFolders('other-probe', 'other-job', 'foreign-job', 'foreign-probe');
+  // Staging folders: one run still has its files, the others are gone; one run is another project's.
+  const staged = (name) => path.join(process.env.SM_WORKTREE_ROOT, 'artifact-staging', name);
+  const [here, removed, foreign] = ['2026-12-19T17-36-27-083Z', '2026-12-18T01-02-03-004Z', '2026-12-17T01-02-03-004Z'];
+  gone.logs.push(run(here, `${SLUG}.meta.json`, { slug: SLUG, cwd }));
+  stay.push(run(foreign, `${SLUG}.meta.json`, { slug: SLUG, cwd: home }));
+  gone.jobFolders.push(...[`${here}-${SLUG}`, `${removed}-${SLUG}`, `${removed}-4009-archived`, `${removed}-4009-archived.v2`].map(staged));
+  keptFolders.push(...[`${foreign}-${SLUG}`, `${here}-${SLUG}-b`, `${here}-x-${SLUG}`, `${here}-${OTHER_SLUG}`, `${here}${SLUG}`,
+    `x${here}-${SLUG}`, `run-a-${SLUG}`, SLUG, here, '0b0e7c1e-1111-4222-8333-444455556666'].map(staged));
+  for (const dir of gone.jobFolders) writeFile(path.join(dir, 'sub', 'a.txt'), line);
+  for (const dir of keptFolders) writeFile(path.join(dir, 'a.txt'), 'other\n');
+  stay.push(...keptFolders);
   return { gone, stay };
 }
 
@@ -312,6 +331,7 @@ test('dry run lists every artifact kind the real purge removes and leaves every 
   expect(listed('job-transcript').sort()).toEqual([...jobs.gone.folders, ...jobs.gone.sessions].sort());
   expect(listed('run-log').sort()).toEqual([...jobs.gone.logs, ...[`${SLUG}.log`, `${SLUG}.meta.json`].map((n) => path.join(m.schedulerPaths.runsDir(), 'run-a', n))].sort());
   expect(listed('mission-record')).toEqual(jobs.gone.missions);
+  expect(listed('job-folder').sort()).toEqual([...jobs.gone.jobFolders].sort());
   for (const p of jobs.stay) expect(dry.artifacts.some((a) => a.path === p), p).toBe(false);
   // The bystander's artifacts are never listed.
   expect(dry.artifacts.some((a) => a.path.includes(OTHER) || a.path.includes(OTHER_CHAT) || a.path.includes(OTHER_SLUG))).toBe(false);
@@ -329,6 +349,18 @@ test('dry run lists every artifact kind the real purge removes and leaves every 
   }
   for (const p of [...jobs.stay, ...chatFolders(OTHER, OTHER_CHAT)]) expect(fs.existsSync(p), p).toBe(true);
   expect((await m.needsYou.listNeedsYou()).map((it) => it.title)).toEqual(['other step']);
+});
+
+test('dry run without any folder of a job or chat lists none and creates none', async () => {
+  const m = freshModules();
+  await seed(m);
+  seedJobs(m);
+  for (const dir of chatFolders(EPIC).map((d) => path.dirname(d))) fs.rmSync(dir, { recursive: true });
+  const before = snapshotTree();
+  const dry = await m.purge.purgeEpic({ cwd, epicId: EPIC, dryRun: true });
+  expect(dry.counts['job-folder']).toBe(0);
+  expect(dry.counts['chat-folder']).toBe(0);
+  expect(snapshotTree()).toEqual(before);
 });
 
 test('dry run needs no authority; a real purge still refuses without it', async () => {

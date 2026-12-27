@@ -15,7 +15,12 @@
  *      Job transcripts, also under ~/.claude/projects: the whole folder of each job's
  *      worktree (today's place and the earlier one in /tmp, computed, never listed),
  *      and <id>.jsonl + <id>/ of runs, mission rounds and investigations in the project
- *      folder. The ids come from the run files, so these go before step 2.
+ *      folder.
+ *      Job folders: file-history/<id>/, session-env/<id>/ and tasks/<id>/ in ~/.claude for the
+ *      session id of each run, mission round and investigation, and the staging folder for
+ *      published files, artifact-staging/<run id>-<slug>/, of each of the Epic's slugs, also
+ *      when the run folder is gone. Those of a run that belongs to another project stay.
+ *      The ids come from the run files, so all of these go before step 2.
  *   2. Run logs: every `<slug>.*` file and `root-cause-<slug>.md` of the Epic's slugs in
  *      every folder of the scheduler runs dir, with or without a meta.json: logs, records,
  *      patches, investigation files, and each mission round's `<slug>.round-<n>.*`. The
@@ -96,7 +101,7 @@ const PURGE_AUTHORITY_IPC = 'ipc:promptSessions:purge-epic';
 
 /** Every artifact kind a purge can remove, in purge order. */
 const PURGE_ARTIFACT_KINDS = Object.freeze([
-  'cli-transcript', 'chat-folder', 'job-transcript', 'run-log', 'history-rows', 'exchange-rows', 'home-note',
+  'cli-transcript', 'chat-folder', 'job-transcript', 'job-folder', 'run-log', 'history-rows', 'exchange-rows', 'home-note',
   'prd-sources', 'plan-records', 'mission-record', 'artifacts', 'event-log', 'agent-snapshot', 'pasted-image', 'conversation',
   'archived-transcript', 'epic-json', 'index-row',
 ]);
@@ -104,6 +109,10 @@ const PURGE_ARTIFACT_KINDS = Object.freeze([
 const EPIC_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 /** A slug that is one plain path segment; slugs are stored data and become folder names here. */
 const SLUG_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** The folders in ~/.claude that hold one sub-folder per session id. */
+const CLAUDE_SESSION_DIRS = Object.freeze(['file-history', 'session-env', 'tasks']);
+/** A job's staging folder: the run id (scheduler.cjs pickRunDir), then the slug. */
+const JOB_STAGING_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-(.+)$/;
 /** Where job worktrees lived before schedulerPaths.persistentWorktreeBase(). Only ever encoded, never opened. */
 const EARLIER_JOB_WORKTREE_ROOT = '/tmp/session-manager-job-worktrees';
 /** The scheduler's own line in an investigation log; one per investigation appended to it. */
@@ -301,12 +310,18 @@ function runFilesBySlug(names, slugs) {
 
 /**
  * One pass over the run folders, one directory read each; removes nothing. For the runs of `slugs`:
- *   sessions — { id, execCwd } of each run, mission round and investigation (unchecked stored data)
- *   files    — every file of those runs, except runs whose records name another project
+ *   sessions — { id, execCwd } of each run, mission round and investigation; the id is safe as a
+ *              path segment, execCwd is unchecked stored data
+ *   files    — every file of those runs
+ *   foreign  — `<run id>-<slug>` of each run whose records name another project; such a run is
+ *              in neither list above
  */
 function collectJobRuns(cwd, slugs) {
-  /** @type {{ sessions: { id: unknown, execCwd: unknown }[], files: string[] }} */
-  const out = { sessions: [], files: [] };
+  /** @type {{ sessions: { id: string, execCwd: unknown }[], files: string[], foreign: Set<string> }} */
+  const out = { sessions: [], files: [], foreign: new Set() };
+  const addSession = (id, execCwd) => {
+    if (typeof id === 'string' && EPIC_ID_RE.test(id)) out.sessions.push({ id, execCwd });
+  };
   const runsDir = slugs.size ? runsDirOrNull() : null;
   if (!runsDir) return out;
   let runDirs = [];
@@ -322,12 +337,15 @@ function collectJobRuns(cwd, slugs) {
       const supervisor = record(`${slug}.supervisor.json`);
       const rounds = own.filter((name) => ROUND_META_RE.test(name.slice(slug.length))).map(record);
       const records = [meta, supervisor, ...rounds];
-      if ([...records, record(`${slug}.investigation.supervisor.json`)].some((x) => isOtherProject(x.cwd))) continue;
-      for (const { sessionId } of records) out.sessions.push({ id: sessionId, execCwd: supervisor.execCwd });
+      if ([...records, record(`${slug}.investigation.supervisor.json`)].some((x) => isOtherProject(x.cwd))) {
+        out.foreign.add(`${runId}-${slug}`);
+        continue;
+      }
+      for (const { sessionId } of records) addSession(sessionId, supervisor.execCwd);
       if (own.includes(`${slug}.investigation.log`)) {
         // A read error stops the purge here, with every file in place.
         const log = fs.readFileSync(path.join(dir, `${slug}.investigation.log`), 'utf8');
-        for (const [, id] of log.matchAll(PROBE_SESSION_RE)) out.sessions.push({ id, execCwd: null });
+        for (const [, id] of log.matchAll(PROBE_SESSION_RE)) addSession(id, null);
       }
       for (const name of own) out.files.push(path.join(dir, name));
     }
@@ -353,7 +371,6 @@ function purgeJobTranscripts(cwd, slugs, sessions, ledger) {
   for (const folder of jobFolders) removeOwned(folder, null, 'job-transcript', ledger);
 
   for (const { id, execCwd } of sessions) {
-    if (typeof id !== 'string' || !EPIC_ID_RE.test(id)) continue;
     const folders = new Set([folderOf(cwd)]);
     if (typeof execCwd === 'string' && path.isAbsolute(execCwd)) folders.add(folderOf(execCwd));
     for (const folder of folders) {
@@ -361,6 +378,34 @@ function purgeJobTranscripts(cwd, slugs, sessions, ledger) {
       removeOwned(path.join(folder, `${id}.jsonl`), null, 'job-transcript', ledger);
       removeOwned(path.join(folder, id), null, 'job-transcript', ledger);
     }
+  }
+}
+
+/** Remove file-history/<id>/, session-env/<id>/ and tasks/<id>/ in ~/.claude; `id` is checked by the caller. */
+function removeClaudeSessionDirs(id, kind, ledger) {
+  const { claudeHome } = require('../scheduler/schedulerPaths.cjs');
+  for (const name of CLAUDE_SESSION_DIRS) removeOwned(path.join(claudeHome(), name, id), null, kind, ledger);
+}
+
+/** Where the folders for published files are. Not artifactStore.stagingDirFor: that one creates the folder. */
+function artifactStagingRoot() {
+  return path.join(require('../scheduler/schedulerPaths.cjs').worktreeBase(), 'artifact-staging');
+}
+
+/** The folders named after the jobs' sessions, and the jobs' staging folders. */
+function purgeJobFolders(slugs, { sessions, foreign }, ledger) {
+  for (const id of new Set(sessions.map((s) => s.id))) removeClaudeSessionDirs(id, 'job-folder', ledger);
+
+  if (!slugs.size) return;
+  const stagingRoot = artifactStagingRoot();
+  let names = [];
+  try { names = fs.readdirSync(stagingRoot); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
+  for (const name of names) {
+    // scheduler.cjs jobArtifactRunId uses a hash for a name the store refuses. Normal slugs
+    // never reach that case, so such a folder is not looked for.
+    const slug = (JOB_STAGING_RE.exec(name) || [])[1];
+    if (!slug || !slugs.has(slug) || foreign.has(name)) continue;
+    removeOwned(path.join(stagingRoot, name), null, 'job-folder', ledger);
   }
 }
 
@@ -390,12 +435,9 @@ function purgeCliTranscripts(cwd, sid, ledger) {
 
 /** The folders named after each of `ids` (checked by the caller) in ~/.claude and the app's state folder. */
 function purgeChatFolders(ids, ledger) {
-  const { claudeHome, worktreeBase } = require('../scheduler/schedulerPaths.cjs');
-  const parents = ['file-history', 'session-env', 'tasks'].map((name) => path.join(claudeHome(), name));
-  // Not artifactStore.stagingDirFor: that one creates the folder.
-  parents.push(path.join(worktreeBase(), 'artifact-staging'));
   for (const id of ids) {
-    for (const parent of parents) removeOwned(path.join(parent, id), null, 'chat-folder', ledger);
+    removeClaudeSessionDirs(id, 'chat-folder', ledger);
+    removeOwned(path.join(artifactStagingRoot(), id), null, 'chat-folder', ledger);
   }
 }
 
@@ -620,8 +662,9 @@ async function purgeEpic({ cwd, epicId, authority, dryRun = false } = /** @type 
   // 1. CLI transcripts — before the index row goes, since the candidate list reads it.
   purgeCliTranscripts(cwd, sid, ledger);
   purgeChatFolders(folderIds, ledger);
-  // 1b. Job transcripts — before the run files that name them.
+  // 1b. Job transcripts and job folders — before the run files that name them.
   purgeJobTranscripts(cwd, slugs, jobRuns.sessions, ledger);
+  purgeJobFolders(slugs, jobRuns, ledger);
 
   // 2-3. Run logs + history rows (scheduler), exchanges rows (epics), notes on Home.
   purgeRunLogs(jobRuns.files, ledger);

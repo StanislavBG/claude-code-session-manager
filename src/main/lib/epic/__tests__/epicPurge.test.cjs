@@ -89,6 +89,11 @@ function chatFolders(...ids) {
   ]);
 }
 
+/** The folders in ~/.claude that carry a job's session id. */
+function jobFolders(...ids) {
+  return ids.flatMap((id) => chatFolders(id).slice(0, 3));
+}
+
 function writeFile(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
@@ -194,7 +199,7 @@ async function seed(m, { jobStatus = 'completed', chatId = CHAT } = {}) {
  * Seed what the jobs leave outside the project: both worktree folders, a run with only
  * meta.json, a run in the project folder, an investigation without meta.json, and the
  * same for the other session. Also mission rounds and records, files with no meta.json and
- * an archived PRD's run. Returns { gone, stay }: paths by purge outcome.
+ * an archived PRD's run, and the folders named after a job's session or run. Returns { gone, stay }: paths by purge outcome.
  */
 function seedJobs(m) {
   const runs = m.schedulerPaths.runsDir();
@@ -282,6 +287,20 @@ function seedJobs(m) {
   stay.push(run('run-foreign-round', `${SLUG}.round-1.meta.json`, { slug: SLUG, cwd: home, sessionId: 'foreign-probe' }));
   stay.push(run('run-foreign-round', `${SLUG}.round-1.log`, 'other\n'));
   stay.push(run('run-foreign-round', `root-cause-${SLUG}.md`, 'other\n'));
+  // Folders named after a job's session id. 'job-old' is in two runs.
+  gone.jobFolders = jobFolders('job-old', 'job-super', 'job-wt', 'probe-1', 'probe-2', 'round-one', 'round-twice', 'round-lost');
+  const keptFolders = jobFolders('other-probe', 'other-job', 'foreign-job', 'foreign-probe');
+  // Staging folders: one run still has its files, the others are gone; one run is another project's.
+  const staged = (name) => path.join(process.env.SM_WORKTREE_ROOT, 'artifact-staging', name);
+  const [here, removed, foreign] = ['2026-12-19T17-36-27-083Z', '2026-12-18T01-02-03-004Z', '2026-12-17T01-02-03-004Z'];
+  gone.logs.push(run(here, `${SLUG}.meta.json`, { slug: SLUG, cwd }));
+  stay.push(run(foreign, `${SLUG}.meta.json`, { slug: SLUG, cwd: home }));
+  gone.jobFolders.push(...[`${here}-${SLUG}`, `${removed}-${SLUG}`, `${removed}-4009-archived`, `${removed}-4009-archived.v2`].map(staged));
+  keptFolders.push(...[`${foreign}-${SLUG}`, `${here}-${SLUG}-b`, `${here}-x-${SLUG}`, `${here}-${OTHER_SLUG}`, `${here}${SLUG}`,
+    `x${here}-${SLUG}`, `run-a-${SLUG}`, SLUG, here, '0b0e7c1e-1111-4222-8333-444455556666'].map(staged));
+  for (const dir of gone.jobFolders) writeFile(path.join(dir, 'sub', 'a.txt'), line);
+  for (const dir of keptFolders) writeFile(path.join(dir, 'a.txt'), 'other\n');
+  stay.push(...keptFolders);
   return { gone, stay };
 }
 
@@ -353,8 +372,11 @@ test('purge removes every artifact and leaves only a content-free audit tombston
   for (const p of [...jobs.gone.folders, ...jobs.gone.sessions, ...jobs.gone.logs, ...jobs.gone.missions]) expect(fs.existsSync(p), p).toBe(false);
   for (const p of jobs.stay) expect(fs.existsSync(p), p).toBe(true);
   for (const dir of ['run-wt', 'run-mission', 'run-archived']) expect(fs.existsSync(path.join(s.runs, dir)), dir).toBe(false);
-  // The transcripts go before the run files that name them.
-  expect(order.lastIndexOf('job-transcript')).toBeLessThan(order.indexOf('run-log'));
+  // The folders named after a job's session or run are gone, each listed once.
+  expect(ofKind('job-folder').sort()).toEqual([...jobs.gone.jobFolders].sort());
+  for (const p of jobs.gone.jobFolders) expect(fs.existsSync(p), p).toBe(false);
+  // Transcripts and folders go before the run files that name them.
+  for (const kind of ['job-transcript', 'job-folder']) expect(order.lastIndexOf(kind)).toBeLessThan(order.indexOf('run-log'));
 
   // Its notes on Home and the folders named after it are gone; the other session's stay.
   expect(ofKind('home-note')).toEqual([m.schedulerPaths.needsYouPath()]);
@@ -448,9 +470,10 @@ test('a failed note removal keeps the index row and writes no audit record, so t
   expect(readIndex().sessions[EPIC]).toBeUndefined();
 });
 
-test('a session without notes or chat folders lists neither and creates no folder', async () => {
+test('a session without notes, chat folders or job folders lists none and creates no folder', async () => {
   const m = freshModules();
   await seed(m);
+  seedJobs(m);
   const store = m.schedulerPaths.needsYouPath();
   fs.rmSync(store);
   const parents = [...new Set(chatFolders(EPIC).map((d) => path.dirname(d)))];
@@ -459,6 +482,7 @@ test('a session without notes or chat folders lists neither and creates no folde
   const res = await m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
   expect(res.counts['home-note']).toBe(0);
   expect(res.counts['chat-folder']).toBe(0);
+  expect(res.counts['job-folder']).toBe(0);
   for (const p of [store, ...parents]) expect(fs.existsSync(p), p).toBe(false);
 });
 
@@ -496,7 +520,9 @@ test('a job id or slug that is a path removes nothing outside the run logs', asy
   const m = freshModules();
   const s = await seed(m);
   const projects = path.join(home, '.claude', 'projects');
-  const safe = [path.join(projects, 'x', 'keep.txt'), path.join(projects, 'x.jsonl'), path.join(projects, m.encodeCwd(cwd), 'keep.txt')];
+  const safe = [path.join(projects, 'x', 'keep.txt'), path.join(projects, 'x.jsonl'), path.join(projects, m.encodeCwd(cwd), 'keep.txt'),
+    path.join(home, '.claude', 'x', 'keep.txt'), path.join(process.env.SM_WORKTREE_ROOT, 'x', 'keep.txt'),
+    ...chatFolders(OTHER, OTHER_CHAT, 'x').map((d) => path.join(d, 'keep.txt'))];
   for (const f of safe) writeFile(f, 'keep\n');
   const write = (name, text) => writeFile(path.join(s.runs, 'run-bad', name), text);
   write(`${SLUG}.meta.json`, JSON.stringify({ cwd, sessionId: '../x' }));
@@ -511,6 +537,7 @@ test('a job id or slug that is a path removes nothing outside the run logs', asy
 
   const res = await m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
   expect(res.counts['job-transcript']).toBe(0);
+  expect(res.counts['job-folder']).toBe(0);
   for (const f of safe) expect(fs.existsSync(f), f).toBe(true);
   expect(fs.existsSync(path.join(s.runs, 'run-bad'))).toBe(false);
 });

@@ -175,6 +175,13 @@ describe('EpicSessionActions — Purge', () => {
     expect(q(el, 'epic-purge-count')!.textContent).toBe('3 artifacts will be deleted (2 job transcripts, 1 run log).')
   })
 
+  it('names the job folders in the confirm', async () => {
+    answer({ ok: true }, { ...DRY, total: 4, counts: { 'job-transcript': 1, 'job-folder': 3 } })
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
+    await act(async () => { (q(el, 'epic-purge') as HTMLButtonElement).click() })
+    expect(q(el, 'epic-purge-count')!.textContent).toBe('4 artifacts will be deleted (1 job transcript, 3 job folders).')
+  })
+
   it('names the chat folders and the note on Home in the confirm', async () => {
     answer({ ok: true }, { ...DRY, total: 3, counts: { 'chat-folder': 2, 'home-note': 1 } })
     const el = await mount(<EpicSessionActions epicId={EPIC} />)

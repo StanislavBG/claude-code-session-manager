@@ -30,6 +30,7 @@ const PURGE_KIND_LABELS: ReadonlyArray<readonly [string, string]> = [
   ['cli-transcript', 'transcript'],
   ['chat-folder', 'chat folder'],
   ['job-transcript', 'job transcript'],
+  ['job-folder', 'job folder'],
   ['run-log', 'run log'],
   ['history-rows', 'history file'],
   ['exchange-rows', 'chat log'],

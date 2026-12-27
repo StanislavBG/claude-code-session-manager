@@ -126,4 +126,4 @@ function copyExternalIncludeApprovalSync({ fromPath, toPath, configPath } = {}) 
   } catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
 }
 
-module.exports = { claudeJsonPath, applyApproval, copyExternalIncludeApproval, copyExternalIncludeApprovalSync };
+module.exports = { tryLock, claudeJsonPath, applyApproval, copyExternalIncludeApproval, copyExternalIncludeApprovalSync };

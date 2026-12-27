@@ -36,6 +36,7 @@ const PURGE_KIND_LABELS: ReadonlyArray<readonly [string, string]> = [
   ['home-note', 'note on Home'],
   ['prd-sources', 'PRD folder'],
   ['plan-records', 'plan record'],
+  ['mission-record', 'mission record'],
   ['artifacts', 'published file folder'],
   ['event-log', 'event log'],
   ['agent-snapshot', 'agent snapshot'],

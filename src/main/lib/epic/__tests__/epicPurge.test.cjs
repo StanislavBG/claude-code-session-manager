@@ -193,7 +193,8 @@ async function seed(m, { jobStatus = 'completed', chatId = CHAT } = {}) {
 /**
  * Seed what the jobs leave outside the project: both worktree folders, a run with only
  * meta.json, a run in the project folder, an investigation without meta.json, and the
- * same for the other session. Returns { gone, stay }: paths by purge outcome.
+ * same for the other session. Also mission rounds and records, files with no meta.json and
+ * an archived PRD's run. Returns { gone, stay }: paths by purge outcome.
  */
 function seedJobs(m) {
   const runs = m.schedulerPaths.runsDir();
@@ -217,7 +218,7 @@ function seedJobs(m) {
   };
   const probe = (...ids) => ids.map((id) => `[scheduler] investigation starting\n[scheduler] sessionId=${id}\n\n${line}`).join('');
 
-  const gone = { folders: places(SLUG), sessions: [], logs: [] };
+  const gone = { folders: places(SLUG), sessions: [], logs: [], missions: [] };
   const stay = [...places(OTHER_SLUG), ...places(`${SLUG}-b`)];
   for (const dir of [...gone.folders, ...stay]) writeFile(path.join(dir, 'x.jsonl'), gone.folders.includes(dir) ? line : 'other\n');
 
@@ -249,6 +250,38 @@ function seedJobs(m) {
   stay.push(run('run-foreign', `${SLUG}.meta.json`, { slug: SLUG, cwd: home, sessionId: 'foreign-job' }));
   stay.push(run('run-foreign', `${SLUG}.log`, 'other\n'));
   stay.push(run('run-foreign', `${SLUG}.investigation.log`, '[scheduler] sessionId=foreign-probe\n'));
+
+  // Mission rounds: their files, their sessions, and the mission's own record.
+  for (const [base, id] of [['round-1', 'round-one'], ['round-1.2', 'round-twice'], ['round-2-lost-session', 'round-lost']]) {
+    gone.logs.push(run('run-mission', `${SLUG}.${base}.log`, line));
+    gone.logs.push(run('run-mission', `${SLUG}.${base}.meta.json`, { slug: SLUG, cwd, sessionId: id }));
+    gone.sessions.push(...session(cwd, id));
+  }
+  const mission = (epicId, slug) => m.ops.opsPath(cwd, 'scheduler', 'missions', epicId, slug, 'rounds', '1', 'notes.md');
+  writeFile(mission(EPIC, SLUG), line);
+  gone.missions.push(m.ops.opsPath(cwd, 'scheduler', 'missions', EPIC));
+  writeFile(mission(OTHER, OTHER_SLUG), 'other\n');
+  stay.push(mission(OTHER, OTHER_SLUG));
+  // Files with no meta.json beside them; other slugs and the batch report in that folder stay.
+  for (const name of [`${SLUG}.log`, `${SLUG}.verdicts.json`, `${SLUG}.uncommitted.patch.tmp-1-2-x`, `root-cause-${SLUG}.md`]) {
+    gone.logs.push(run('run-no-meta', name, line));
+  }
+  for (const name of [`${SLUG}-b.log`, `${SLUG}-b.meta.json`, `root-cause-${SLUG}-b.md`, `${SLUG}.b.log`, `${SLUG}.b.meta.json`,
+    `${SLUG}.b.round-1.meta.json`, `${SLUG}`, `${OTHER_SLUG}.log`, 'definition-of-done-ab12.md', '.dod-watermark.json']) {
+    stay.push(run('run-no-meta', name, 'other\n'));
+  }
+  // Archived PRDs that only their files name; one slug holds a dot and starts with the other.
+  for (const [i, slug] of ['4009-archived', '4009-archived.v2'].entries()) {
+    writeFile(m.ops.opsPath(cwd, 'scheduler', 'epics', EPIC, 'prds-archived', ...['2026-01-01', 'deep'].slice(i), `${slug}.md`), line);
+    gone.folders.push(...places(slug));
+    for (const dir of places(slug)) writeFile(path.join(dir, 'x.jsonl'), line);
+    gone.logs.push(run('run-archived', `${slug}.outcome.json`, line));
+  }
+  // Only a round record names the other project.
+  stay.push(run('run-foreign-round', `${SLUG}.meta.json`, { slug: SLUG, cwd, sessionId: 'foreign-job' }));
+  stay.push(run('run-foreign-round', `${SLUG}.round-1.meta.json`, { slug: SLUG, cwd: home, sessionId: 'foreign-probe' }));
+  stay.push(run('run-foreign-round', `${SLUG}.round-1.log`, 'other\n'));
+  stay.push(run('run-foreign-round', `root-cause-${SLUG}.md`, 'other\n'));
   return { gone, stay };
 }
 
@@ -275,6 +308,7 @@ test('purge removes every artifact and leaves only a content-free audit tombston
   const m = freshModules();
   const s = await seed(m);
   const jobs = seedJobs(m);
+  const asserted = vi.spyOn(m.ops, 'assertOpsWrite');
   const conversation = (id) => [m.transcript.transcriptPathFor(cwd, id), m.transcript.transcriptMarkdownPathFor(cwd, id)];
   const otherConversation = conversation(OTHER).map((f) => fs.readFileSync(f, 'utf8'));
 
@@ -312,10 +346,13 @@ test('purge removes every artifact and leaves only a content-free audit tombston
 
   // What the jobs left outside the project is gone; everyone else's stays.
   expect(ofKind('job-transcript').sort()).toEqual([...jobs.gone.folders, ...jobs.gone.sessions].sort());
-  expect(ofKind('run-log')).toEqual(expect.arrayContaining(jobs.gone.logs));
-  for (const p of [...jobs.gone.folders, ...jobs.gone.sessions, ...jobs.gone.logs]) expect(fs.existsSync(p), p).toBe(false);
+  expect(ofKind('run-log').sort()).toEqual([...jobs.gone.logs, ...[`${SLUG}.log`, `${SLUG}.meta.json`].map((n) => path.join(s.runs, 'run-a', n))].sort());
+  expect(ofKind('mission-record')).toEqual(jobs.gone.missions);
+  expect(asserted).toHaveBeenCalledWith(jobs.gone.missions[0], 'scheduler');
+  expect(order.indexOf('mission-record')).toBeLessThan(order.indexOf('index-row'));
+  for (const p of [...jobs.gone.folders, ...jobs.gone.sessions, ...jobs.gone.logs, ...jobs.gone.missions]) expect(fs.existsSync(p), p).toBe(false);
   for (const p of jobs.stay) expect(fs.existsSync(p), p).toBe(true);
-  expect(fs.existsSync(path.join(s.runs, 'run-wt'))).toBe(false);
+  for (const dir of ['run-wt', 'run-mission', 'run-archived']) expect(fs.existsSync(path.join(s.runs, dir)), dir).toBe(false);
   // The transcripts go before the run files that name them.
   expect(order.lastIndexOf('job-transcript')).toBeLessThan(order.indexOf('run-log'));
 

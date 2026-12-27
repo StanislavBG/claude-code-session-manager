@@ -14,11 +14,14 @@
  *      for the Epic id and the chat id.
  *      Job transcripts, also under ~/.claude/projects: the whole folder of each job's
  *      worktree (today's place and the earlier one in /tmp, computed, never listed),
- *      and <id>.jsonl + <id>/ of runs and investigations in the project folder. The ids
- *      come from the run files, so these go before step 2.
- *   2. Run logs: every `<slug>.*` file of the Epic's slugs in the scheduler runs dir
- *      (runLogRetention.cjs's scanRunEntries) and their investigation files. A run whose
- *      records name another project is left alone.
+ *      and <id>.jsonl + <id>/ of runs, mission rounds and investigations in the project
+ *      folder. The ids come from the run files, so these go before step 2.
+ *   2. Run logs: every `<slug>.*` file and `root-cause-<slug>.md` of the Epic's slugs in
+ *      every folder of the scheduler runs dir, with or without a meta.json: logs, records,
+ *      patches, investigation files, and each mission round's `<slug>.round-<n>.*`. The
+ *      slugs come from the queue, the history, and the Epic's PRD files, archived ones
+ *      included. A run whose records (round records too) name another project keeps all
+ *      its files; a run with no record that names a project counts as this project's.
  *   3. History rows: the Epic's rows in the project history shard and the legacy
  *      global history file (queueHistory.cjs).                    writer 'scheduler'
  *      Exchanges rows: the chat's rows (what the human wrote, what the agent
@@ -28,7 +31,8 @@
  *      Notes on Home: every item linked to the Epic in needs-you.json, in the scheduler
  *      home (needsYouStore.cjs removeEpicItems). A failure here stops the purge the same way.
  *   4. PRD sources + outcome records: scheduler/epics/<epicId>/ (prdOutcomeRecord.cjs
- *      layout), and plan-records/<epicId>/.                       writer 'scheduler'
+ *      layout), plan-records/<epicId>/, and the mission records (brief, round notes,
+ *      evidence) in scheduler/missions/<epicId>/ (missionStore.cjs). writer 'scheduler'
  *      Published artifacts: artifacts/<epicId>/ (artifactStore.cjs), pinned
  *      entries included — a purge removes everything.            writer 'artifacts'
  *   5. Event log: events/<epicId>/ (epicEventLog.cjs).           writer 'event-log'
@@ -72,6 +76,8 @@
  *   - queue.json rows: the live scheduler owns that file in memory. A terminal row ages
  *     into history on the next reconcile; a pending row whose PRD source is gone is skipped.
  *   - git data: commits, branches, refs/sm-*, and records committed under reviews/validation/.
+ *   - definition-of-done reports (`definition-of-done-<key>.md` in a run folder): they are
+ *     per batch, not per session, and list slugs and check results.
  *   - usage totals in history-rollup.jsonl.
  *   - the audit log (a security trace).
  *   - Tasks, notes and other sessions that mention the session.
@@ -91,8 +97,8 @@ const PURGE_AUTHORITY_IPC = 'ipc:promptSessions:purge-epic';
 /** Every artifact kind a purge can remove, in purge order. */
 const PURGE_ARTIFACT_KINDS = Object.freeze([
   'cli-transcript', 'chat-folder', 'job-transcript', 'run-log', 'history-rows', 'exchange-rows', 'home-note',
-  'prd-sources', 'plan-records', 'artifacts', 'event-log', 'agent-snapshot', 'pasted-image', 'conversation', 'archived-transcript',
-  'epic-json', 'index-row',
+  'prd-sources', 'plan-records', 'mission-record', 'artifacts', 'event-log', 'agent-snapshot', 'pasted-image', 'conversation',
+  'archived-transcript', 'epic-json', 'index-row',
 ]);
 
 const EPIC_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -102,8 +108,13 @@ const SLUG_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const EARLIER_JOB_WORKTREE_ROOT = '/tmp/session-manager-job-worktrees';
 /** The scheduler's own line in an investigation log; one per investigation appended to it. */
 const PROBE_SESSION_RE = /^\[scheduler\] sessionId=(\S+)\s*$/gm;
-/** The run files that name a session or a project; the longer suffix first. */
-const RUN_RECORD_SUFFIXES = ['.investigation.supervisor.json', '.investigation.log', '.supervisor.json', '.meta.json'];
+/** After the slug: a finished mission round's record (scheduler.cjs rotateMissionRoundFiles). */
+const ROUND_META_RE = /^\.round-.+\.meta\.json$/;
+/** The record that says a run of `<slug>` is in this folder; a round's or an investigation's says nothing new. */
+const RUN_OWNER_RE = /^(.+)\.(?:meta|supervisor)\.json$/;
+const NOT_AN_OWNER_RE = /\.(?:round-[^.]+(?:\.\d+)?|investigation)$/;
+const DOD_REPORT_RE = /^definition-of-done-.*\.md$/;
+const ROOT_CAUSE_RE = /^root-cause-(.+)\.md$/;
 
 function refuse(code, error) {
   return { ok: false, code, error };
@@ -173,7 +184,17 @@ function readLines(file) {
   try { return fs.readFileSync(file, 'utf8').split('\n'); } catch { return null; }
 }
 
-/** Slugs this Epic ran: queue rows, history rows, and its PRD sources. */
+/** Names of the `.md` files under `dir`, at any depth, without the extension; links are not followed. */
+function mdNamesUnder(dir) {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; /* no such dir */ }
+  return entries.flatMap((e) => {
+    if (e.isDirectory()) return mdNamesUnder(path.join(dir, e.name));
+    return e.name.endsWith('.md') ? [e.name.slice(0, -3)] : [];
+  });
+}
+
+/** Slugs this Epic ran: queue rows, history rows, and its PRD sources, archived ones too. */
 function collectSlugs(cwd, epicId, jobs) {
   const slugs = new Set();
   for (const j of jobs) if (rowIsEpic(j, epicId) && typeof j.slug === 'string') slugs.add(j.slug);
@@ -190,6 +211,7 @@ function collectSlugs(cwd, epicId, jobs) {
       if (name.endsWith('.md')) slugs.add(name.slice(0, -3));
     }
   } catch { /* no PRD dir */ }
+  for (const slug of mdNamesUnder(opsPath(cwd, 'scheduler', 'epics', epicId, 'prds-archived'))) slugs.add(slug);
   return slugs;
 }
 
@@ -245,14 +267,46 @@ function otherProjectTest(cwd) {
 }
 
 /**
- * One pass over the run folders, reading only; removes nothing. For the runs of `slugs`:
- *   sessions      — { id, execCwd } of each run and investigation (unchecked stored data)
- *   probeFiles    — their investigation files, with or without a meta.json beside them
- *   foreign       — `<run dir>/<slug>` of each run whose records name another project
+ * The files of `slugs` among one run folder's `names`: slug → file names. A file belongs
+ * to the longest slug before one of its dots; a run of another slug in the same folder
+ * (`a.b` beside `a`) keeps its own files. Definition-of-done reports belong to no slug.
+ * @returns {Map<string, string[]>}
+ */
+function runFilesBySlug(names, slugs) {
+  const others = new Set();
+  for (const name of names) {
+    const owner = (RUN_OWNER_RE.exec(name) || [])[1];
+    if (owner && !slugs.has(owner) && !NOT_AN_OWNER_RE.test(owner)) others.add(owner);
+  }
+  const slugOf = (name) => {
+    if (DOD_REPORT_RE.test(name)) return null;
+    const rootCause = ROOT_CAUSE_RE.exec(name);
+    if (rootCause && slugs.has(rootCause[1])) return rootCause[1];
+    for (let dot = name.lastIndexOf('.'); dot > 0; dot = name.lastIndexOf('.', dot - 1)) {
+      const slug = name.slice(0, dot);
+      if (slugs.has(slug)) return slug;
+      if (others.has(slug)) return null;
+    }
+    return null;
+  };
+  const found = new Map();
+  for (const name of names) {
+    const slug = slugOf(name);
+    if (slug === null) continue;
+    if (!found.has(slug)) found.set(slug, []);
+    found.get(slug).push(name);
+  }
+  return found;
+}
+
+/**
+ * One pass over the run folders, one directory read each; removes nothing. For the runs of `slugs`:
+ *   sessions — { id, execCwd } of each run, mission round and investigation (unchecked stored data)
+ *   files    — every file of those runs, except runs whose records name another project
  */
 function collectJobRuns(cwd, slugs) {
-  /** @type {{ sessions: { id: unknown, execCwd: unknown }[], probeFiles: string[], foreign: Set<string> }} */
-  const out = { sessions: [], probeFiles: [], foreign: new Set() };
+  /** @type {{ sessions: { id: unknown, execCwd: unknown }[], files: string[] }} */
+  const out = { sessions: [], files: [] };
   const runsDir = slugs.size ? runsDirOrNull() : null;
   if (!runsDir) return out;
   let runDirs = [];
@@ -262,31 +316,20 @@ function collectJobRuns(cwd, slugs) {
     const dir = path.join(runsDir, runId);
     let names;
     try { names = fs.readdirSync(dir); } catch { continue; /* vanished */ }
-    /** @type {Map<string, Set<string>>} */
-    const found = new Map();
-    for (const name of names) {
-      const suffix = RUN_RECORD_SUFFIXES.find((x) => name.endsWith(x));
-      const slug = suffix && name.slice(0, -suffix.length);
-      if (!slug || !slugs.has(slug)) continue;
-      if (!found.has(slug)) found.set(slug, new Set());
-      found.get(slug).add(suffix);
-    }
-    for (const [slug, suffixes] of found) {
-      const base = path.join(dir, slug);
-      const record = (suffix) => (suffixes.has(suffix) && readJson(base + suffix)) || {};
-      const meta = record('.meta.json');
-      const supervisor = record('.supervisor.json');
-      if ([meta, supervisor, record('.investigation.supervisor.json')].some((x) => isOtherProject(x.cwd))) {
-        out.foreign.add(base);
-        continue;
-      }
-      for (const { sessionId } of [meta, supervisor]) out.sessions.push({ id: sessionId, execCwd: supervisor.execCwd });
-      if (suffixes.has('.investigation.log')) {
+    for (const [slug, own] of runFilesBySlug(names, slugs)) {
+      const record = (name) => (own.includes(name) && readJson(path.join(dir, name))) || {};
+      const meta = record(`${slug}.meta.json`);
+      const supervisor = record(`${slug}.supervisor.json`);
+      const rounds = own.filter((name) => ROUND_META_RE.test(name.slice(slug.length))).map(record);
+      const records = [meta, supervisor, ...rounds];
+      if ([...records, record(`${slug}.investigation.supervisor.json`)].some((x) => isOtherProject(x.cwd))) continue;
+      for (const { sessionId } of records) out.sessions.push({ id: sessionId, execCwd: supervisor.execCwd });
+      if (own.includes(`${slug}.investigation.log`)) {
         // A read error stops the purge here, with every file in place.
-        const log = fs.readFileSync(`${base}.investigation.log`, 'utf8');
+        const log = fs.readFileSync(path.join(dir, `${slug}.investigation.log`), 'utf8');
         for (const [, id] of log.matchAll(PROBE_SESSION_RE)) out.sessions.push({ id, execCwd: null });
       }
-      for (const suffix of suffixes) if (suffix.startsWith('.investigation.')) out.probeFiles.push(base + suffix);
+      for (const name of own) out.files.push(path.join(dir, name));
     }
   }
   return out;
@@ -321,23 +364,11 @@ function purgeJobTranscripts(cwd, slugs, sessions, ledger) {
   }
 }
 
-/** Every run-log and investigation file of the Epic's slugs, except runs of another project. */
-function purgeRunLogs(slugs, { probeFiles, foreign }, ledger) {
-  const runsDir = slugs.size ? runsDirOrNull() : null;
-  if (!runsDir) return;
-  const { scanRunEntries } = require('../scheduler/runLogRetention.cjs');
-  const dirs = new Set();
-  for (const entry of scanRunEntries(runsDir)) {
-    if (!slugs.has(entry.slug) || foreign.has(path.join(entry.dir, entry.slug))) continue;
-    for (const f of entry.files) removeOwned(f, 'scheduler', 'run-log', ledger);
-    dirs.add(entry.dir);
-  }
-  for (const f of probeFiles) {
-    removeOwned(f, 'scheduler', 'run-log', ledger);
-    dirs.add(path.dirname(f));
-  }
+/** The run files collectJobRuns found, then each run folder that is empty without them. */
+function purgeRunLogs(files, ledger) {
+  for (const f of files) removeOwned(f, 'scheduler', 'run-log', ledger);
   if (ledger.dryRun) return;
-  for (const dir of dirs) {
+  for (const dir of new Set(files.map((f) => path.dirname(f)))) {
     try { if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir); } catch { /* not empty / gone */ }
   }
 }
@@ -593,14 +624,15 @@ async function purgeEpic({ cwd, epicId, authority, dryRun = false } = /** @type 
   purgeJobTranscripts(cwd, slugs, jobRuns.sessions, ledger);
 
   // 2-3. Run logs + history rows (scheduler), exchanges rows (epics), notes on Home.
-  purgeRunLogs(slugs, jobRuns, ledger);
+  purgeRunLogs(jobRuns.files, ledger);
   purgeHistoryRows(cwd, epicId, slugs, ledger);
   await purgeExchangeRows(cwd, sid, ledger);
   await purgeHomeNotes(cwd, epicId, ledger);
 
-  // 4. PRD sources + outcome records, plan records (scheduler).
+  // 4. PRD sources + outcome records, plan records, mission records (scheduler).
   removeOwned(opsPath(cwd, 'scheduler', 'epics', epicId), 'scheduler', 'prd-sources', ledger);
   removeOwned(opsPath(cwd, 'plan-records', epicId), 'scheduler', 'plan-records', ledger);
+  removeOwned(opsPath(cwd, 'scheduler', 'missions', epicId), 'scheduler', 'mission-record', ledger);
   // 4b. Published artifacts (artifacts), pinned entries too.
   for (const id of folderIds) removeOwned(opsPath(cwd, 'artifacts', id), 'artifacts', 'artifacts', ledger);
 

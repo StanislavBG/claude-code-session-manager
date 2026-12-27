@@ -452,6 +452,7 @@ A finished PRD whose queue row is gone is known from its check-in. If it ended `
 it stops blocking once it is verified after that stop, or repaired as in 2, counting from the stop. It then
 counts as `completed` in `prds`. While its queue row is still there, it blocks. A stopped plan-review or
 report job whose row is gone never blocks, because nothing repairs or verifies one; a stopped validator does.
+Such a job still counts in `prds.failed` or `prds.needsReview`, so `verified` can come with a count above zero there.
 
 ### The receipt (opt-in)
 

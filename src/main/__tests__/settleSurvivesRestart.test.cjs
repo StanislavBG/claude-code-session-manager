@@ -1,0 +1,244 @@
+/**
+ * settleSurvivesRestart.test.cjs — a settle run that an app stop or a failure
+ * interrupted runs again from the pending-settle store (rearmPendingSettles).
+ *
+ * Run: timeout 200 npx vitest run src/main/__tests__/settleSurvivesRestart.test.cjs
+ */
+'use strict';
+
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const config = require('../config.cjs');
+const { activeIndexPath } = require('../lib/epic/epicMint.cjs');
+const { epicMirrorPath } = require('../lib/epic/epicStatusMirror.cjs');
+const { readArchivedEpic } = require('../lib/epic/archivedEpicEvents.cjs');
+const { __resetCacheForTests } = require('../lib/epic/epicTranscriptPath.cjs');
+const { isSettleActive, __resetSettleForTests } = require('../lib/epic/epicValidationHook.cjs');
+const pendingSettles = require('../lib/epic/pendingSettles.cjs');
+const { encodeCwd } = require('../lib/util/encodeCwd.cjs');
+const needsYouStore = require('../lib/feedback-remote/needsYouStore.cjs');
+const { pendingSettlesPath } = require('../lib/scheduler/schedulerPaths.cjs');
+const scheduler = require('../scheduler.cjs');
+
+const EPIC = 'epic-1';
+const SID = 'sid-abc';
+const CHECK = '7-live-check';
+const HOUR = 60 * 60_000;
+const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
+
+let prevHome;
+let home;
+let cwd;
+let errors;
+beforeAll(() => { prevHome = process.env.SM_SCHEDULER_HOME; });
+afterAll(() => {
+  if (prevHome === undefined) delete process.env.SM_SCHEDULER_HOME;
+  else process.env.SM_SCHEDULER_HOME = prevHome;
+});
+beforeEach(() => {
+  __resetCacheForTests();
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-settle-restart-'));
+  process.env.SM_SCHEDULER_HOME = home;
+  cwd = path.join(home, 'project');
+  fs.mkdirSync(cwd);
+  config.addAllowedRoot(cwd);
+  errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => {
+  __resetSettleForTests();
+  delete process.env.SM_EPIC_VALIDATION_DISABLE;
+  vi.restoreAllMocks();
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+const index = () => readJson(activeIndexPath(cwd));
+const entries = () => (fs.existsSync(pendingSettlesPath()) ? readJson(pendingSettlesPath()).entries : []);
+
+function closeSession({ transcript = true, source, events = [] } = {}) {
+  fs.mkdirSync(path.dirname(activeIndexPath(cwd)), { recursive: true });
+  fs.writeFileSync(activeIndexPath(cwd), JSON.stringify({ sessions: {}, events: {}, tombstones: {} }));
+  fs.writeFileSync(epicMirrorPath(cwd, EPIC), JSON.stringify({
+    session: { id: EPIC, cwd, claudeSessionId: SID, status: 'completed', completedAt: ago(10), tag: 't', agentType: 'a', ...(source ? { source } : {}) },
+    events: [{ id: 'e1', promptSessionId: EPIC, kind: 'prompt', at: ago(20) }, ...events],
+    status: 'completed',
+    archivedAt: ago(10),
+  }));
+  if (transcript) {
+    const f = path.join(home, '.claude', 'projects', encodeCwd(cwd), `${SID}.jsonl`);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, '{"a":1}\n');
+  }
+}
+
+const verdictEvent = (validation) => ({
+  id: 'v1', promptSessionId: EPIC, kind: 'response', at: ago(1), prdSlug: CHECK, validation, text: `PRD ${CHECK}: ${validation} — It hangs.`,
+});
+const source = { producer: 'cross-project-feedback', replyTo: { cwd: '/asker', epicId: 'x', claudeSessionId: 'x' } };
+const REFUSED = { disposition: 'refused', reason: 'completed' };
+
+/** Finish a job through the real wiring: only the store and the 120 s timer know about the settle. */
+const armFromJob = () => scheduler.armSettleAfterValidatorBudgetKill({
+  slug: '8-validate-live', cwd, epicId: EPIC, agentType: 'validator', verifierVerdict: 'budget_exceeded',
+});
+
+/** What a restart does to the in-memory settle state. */
+const restart = () => __resetSettleForTests();
+
+/** Re-arm what is due at `now` and wait until the run ended. Returns false when nothing was started. */
+async function rearm({ now = Date.now(), send, rows = [], ...overrides }) {
+  scheduler.rearmPendingSettles({
+    now,
+    delayMs: 0,
+    settleDeps: {
+      loadJobs: async () => rows,
+      loadHistory: async () => [],
+      reopenDeps: { homeDir: home, createWorktree: async () => null },
+      reportDeps: { sendPrompt: send, isBusy: () => false, readCacheState: () => ({ cold: false }) },
+      ...overrides,
+    },
+  });
+  if (!isSettleActive({ cwd, epicId: EPIC })) return false;
+  await vi.waitFor(() => expect(isSettleActive({ cwd, epicId: EPIC })).toBe(false), { timeout: 5000, interval: 5 });
+  return true;
+}
+const inAnHour = () => Date.now() + HOUR + 1000;
+
+test('REFUTED on a closed session, app stopped before the timer fires: reopened, digest sent once', async () => {
+  closeSession({ events: [verdictEvent('refuted')] });
+  armFromJob();
+  expect(entries()).toMatchObject([{ cwd, epicId: EPIC, attempts: 0 }]);
+  restart();
+
+  const send = vi.fn(async () => ({ disposition: 'sent' }));
+  expect(await rearm({ send })).toBe(true);
+  expect(index().sessions[EPIC]).toMatchObject({ status: 'active', claudeSessionId: SID });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith(EPIC, expect.stringContaining('It hangs.'), expect.objectContaining({ sessionId: SID }));
+  expect(entries()).toEqual([]);
+  expect(await rearm({ send, now: inAnHour() })).toBe(false);
+});
+
+test('an entry whose timer is still active is not started again', async () => {
+  closeSession({ events: [verdictEvent('refuted')] });
+  armFromJob();
+  const loadJobs = vi.fn(async () => []);
+  scheduler.rearmPendingSettles({ delayMs: 0, settleDeps: { loadJobs } });
+  await new Promise((r) => { setTimeout(r, 30); });
+  expect(loadJobs).not.toHaveBeenCalled();
+  expect(isSettleActive({ cwd, epicId: EPIC })).toBe(true);
+});
+
+test('a job that finishes during a run keeps its own entry', async () => {
+  closeSession({ events: [verdictEvent('verified')] });
+  const { token } = (pendingSettles.add({ cwd, epicId: EPIC }), entries()[0]);
+  await rearm({ send: vi.fn(), sendReply: async () => { pendingSettles.add({ cwd, epicId: EPIC }); return { ok: true }; } });
+  expect(entries()).toHaveLength(1);
+  expect(entries()[0].token).not.toBe(token);
+});
+
+test("a refused 'REPLY OWED' prompt is sent again to the reopened session, and only once", async () => {
+  closeSession({ source, events: [verdictEvent('verified')] });
+  pendingSettles.add({ cwd, epicId: EPIC });
+  const sendReply = vi.fn(async () => ({ ok: false, error: 'reply limit reached' }));
+  const send = vi.fn(async () => ({ disposition: 'sent' })).mockResolvedValueOnce(REFUSED);
+  await rearm({ send, sendReply });
+  const prompt = send.mock.calls[0][1];
+  expect(prompt).toContain('REPLY OWED');
+  expect(entries()).toMatchObject([{ attempts: 1, undelivered: { prompt, needsChat: true } }]);
+  restart();
+  expect(await rearm({ send, sendReply })).toBe(false); // not due yet
+
+  await rearm({ send, sendReply, now: inAnHour() });
+  expect(send.mock.calls.map((c) => c[1])).toEqual([prompt, prompt]);
+  expect(sendReply).toHaveBeenCalledTimes(1);
+  expect(entries()).toEqual([]);
+  // The next settle has nothing new to say.
+  pendingSettles.add({ cwd, epicId: EPIC });
+  await rearm({ send, sendReply });
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+test('a message refused while another job finished is kept on the newer entry', async () => {
+  closeSession({ events: [verdictEvent('refuted')] });
+  pendingSettles.add({ cwd, epicId: EPIC });
+  const send = vi.fn(async () => ({ disposition: 'sent' }))
+    .mockImplementationOnce(async () => { pendingSettles.add({ cwd, epicId: EPIC }); return REFUSED; });
+  await rearm({ send });
+  const prompt = send.mock.calls[0][1];
+  expect(entries()).toMatchObject([{ attempts: 0, undelivered: { prompt } }]);
+  await rearm({ send });
+  expect(send.mock.calls.map((c) => c[1])).toEqual([prompt, prompt]);
+  expect(entries()).toEqual([]);
+});
+
+test.each([
+  ['stored by the held-turn store first', {}],
+  ['never stored', { sendPrompt: true }],
+])('a refused digest for an expired wait is sent again (%s)', async (_name, { sendPrompt }) => {
+  closeSession();
+  pendingSettles.add({ cwd, epicId: EPIC });
+  const rows = [{
+    slug: '9-later', epicId: EPIC, cwd, status: 'failed', cancelledAt: ago(1), waitExpiredAt: ago(1), finishedAt: ago(1),
+    error: 'waited for a release',
+  }];
+  const send = vi.fn(async () => ({ disposition: 'sent' })).mockResolvedValueOnce(REFUSED);
+  const opts = { send, rows, ...(sendPrompt ? { sendPrompt: send } : {}) };
+  await rearm(opts);
+  const prompt = send.mock.calls[0][1];
+  expect(prompt).toContain('waited for a release');
+  expect(entries()).toMatchObject([{ attempts: 1, undelivered: { prompt } }]);
+  restart();
+
+  await rearm({ ...opts, now: inAnHour() });
+  expect(send.mock.calls.map((c) => c[1])).toEqual([prompt, prompt]);
+  expect(entries()).toEqual([]);
+  pendingSettles.add({ cwd, epicId: EPIC });
+  await rearm(opts);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+test('gives up after 5 attempts: one event, one Needs you note that stays', async () => {
+  closeSession({ transcript: false, events: [verdictEvent('refuted')] });
+  pendingSettles.add({ cwd, epicId: EPIC });
+  const send = vi.fn();
+  const openNotes = async () => (await needsYouStore.listNeedsYou({})).filter((i) => i.status === 'open');
+  await rearm({ send });
+  const notes = await openNotes();
+  expect(notes).toHaveLength(1);
+  for (let attempt = 2; attempt <= 5; attempt += 1) {
+    expect(entries()).toMatchObject([{ attempts: attempt - 1 }]);
+    restart();
+    expect(await rearm({ send, now: inAnHour() })).toBe(true);
+  }
+  expect(entries()).toEqual([]);
+  expect(await rearm({ send, now: inAnHour() })).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  expect((await openNotes()).map((n) => n.id)).toEqual([notes[0].id]);
+  const failed = readArchivedEpic(cwd, EPIC).events.filter((e) => /could not be reopened/.test(e.text || ''));
+  expect(failed).toHaveLength(1);
+  expect(errors.mock.calls.some((c) => /given up after 5 attempts/.test(String(c[0])))).toBe(true);
+});
+
+test('SM_EPIC_VALIDATION_DISABLE=1 leaves no entry behind', async () => {
+  closeSession({ events: [verdictEvent('refuted')] });
+  pendingSettles.add({ cwd, epicId: EPIC });
+  process.env.SM_EPIC_VALIDATION_DISABLE = '1';
+  await rearm({ send: vi.fn() });
+  expect(entries()).toEqual([]);
+  armFromJob();
+  expect(entries()).toEqual([]);
+});
+
+test('the heartbeat re-arms once per beat; a throw does not stop it', () => {
+  const beat = (rearmPendingSettles) => scheduler.heartbeatTick({
+    readQueueSync: () => ({ jobs: [], paused: null, unreadable: true }),
+    drainHeldSchedulerTurns: () => {}, recoverOrphanReports: () => {}, rearmPendingSettles,
+  });
+  const step = vi.fn();
+  beat(step);
+  expect(step).toHaveBeenCalledTimes(1);
+  expect(() => beat(() => { throw new Error('boom'); })).not.toThrow();
+});

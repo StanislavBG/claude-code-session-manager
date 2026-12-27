@@ -262,7 +262,7 @@ function settleDelayMs() {
 const _rowInEpic = (r, epicId) => r && (r.epicId === epicId || r.sourcePromptId === epicId);
 
 /**
- * runEpicSettle({ cwd, epicId }, deps) → { action, reason?, slug? }
+ * runEpicSettle({ cwd, epicId, undelivered }, deps) → { action, reason?, slug? }
  * Never throws. Actions: 'none' | 'sweep-queued' | 'digest-sent' | 'digest-held' |
  * 'digest-kept' (no confirmed delivery, resent later) | 'digest-undelivered' |
  * 'digest-handed-off'.
@@ -274,9 +274,14 @@ const _rowInEpic = (r, epicId) => r && (r.epicId === epicId || r.sourcePromptId 
  * `onClosedClean({ cwd, epicId, settle, waitsLeft })` is awaited before the mark is written;
  * `reopenSession({ cwd, epicId, reason })` fails by throwing or resolving false / { ok: false };
  * `onReopenFailed({ cwd, epicId, reason, digest })` gets the digest that could not be sent.
- * `checkPreflight(row)` runs one untried row's preflight and records its hold.
+ * `checkPreflight(row)` runs one untried row's preflight and records its hold; when it throws,
+ * the reason is 'preflight-error'.
+ * `undelivered` { prompt, needsChat, digestKey? } is a message an earlier run could not deliver:
+ * an open session gets it before anything is judged. `keepUndelivered(message)` is told about
+ * every message that could not be delivered, and gets null once the earlier one was.
+ * An error of `onClosedClean` may carry such a message as `undelivered`.
  */
-async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
+async function runEpicSettle({ cwd, epicId, undelivered } = {}, deps = {}) {
   const {
     readActiveIndex = defaultReadActiveIndex,
     readClosedSession = defaultReadClosedSession,
@@ -292,6 +297,7 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
     jobBudget,
     sendPrompt,
     appendResponseEvent,
+    keepUndelivered = () => {},
     readVerdictFiles = defaultReadVerdictFiles,
     now = Date.now,
     log = console,
@@ -318,6 +324,20 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
     };
     let state = await readState();
     if (!state) return { action: 'none', reason: 'epic-not-active' };
+    if (undelivered && !state.closed) {
+      if (!await sendUndelivered({ cwd, epicId, undelivered }, { sendPrompt, log })) return { action: 'digest-undelivered' };
+      keepUndelivered(null);
+      state = await readState();
+      if (!state) return { action: 'none', reason: 'epic-not-active' };
+      // The mark says that everything up to now was reported, so it is left out when there is newer news.
+      const isCurrent = undelivered.digestKey && undelivered.digestKey === state.settle.digestKey;
+      await appendResponseEvent(
+        cwd, epicId, 'A message that could not be delivered earlier was sent',
+        isCurrent ? { outcome: 'digest', digestKey: undelivered.digestKey } : {},
+      );
+      state = await readState();
+      if (!state) return { action: 'none', reason: 'epic-not-active' };
+    }
     if (!state.settle.settled && state.settle.untried.length && typeof checkPreflight === 'function') {
       // Run the checks dispatch has not reached yet, then judge once more. The
       // checks can take minutes, so the Epic's events are read again too.
@@ -327,7 +347,7 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
           await checkPreflight(jobs.find((r) => _rowInEpic(r, epicId) && String(r.slug) === slug));
         } catch (e) {
           try { (log || console).error('[epicValidationHook] preflight check failed', epicId, slug, e); } catch { /* noop */ }
-          return { action: 'none', reason: 'not-settled' };
+          return { action: 'none', reason: 'preflight-error' };
         }
       }
       state = await readState();
@@ -435,6 +455,7 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
           }
         } catch (e) {
           try { (log || console).error('[epicValidationHook] onClosedClean failed', epicId, e); } catch { /* noop */ }
+          if (e?.undelivered) keepUndelivered({ ...e.undelivered, digestKey: settle.digestKey });
           return { action: 'none', reason: 'closed-clean-failed' };
         }
         await appendResponseEvent(
@@ -466,10 +487,9 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
         } catch (e) {
           try { (log || console).error('[epicValidationHook] onReopenFailed failed', epicId, e); } catch { /* noop */ }
         }
-        await appendResponseEvent(
-          cwd, epicId, `Checked after the session closed: ${reason}. It could not be reopened (${why})`,
-          { allowArchived: true },
-        );
+        const text = `Checked after the session closed: ${reason}. It could not be reopened (${why})`;
+        // Each retry ends here again: the same line right after itself says nothing new.
+        if (state.events.at(-1)?.text !== text) await appendResponseEvent(cwd, epicId, text, { allowArchived: true });
         return { action: 'reopen-failed' };
       }
       if (!reopened.settle.settled) return { action: 'none', reason: 'not-settled' };
@@ -499,9 +519,10 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
     }
     const meta = recorded ? {} : mark;
     if (sent && (sent.disposition === 'unconfirmed' || sent.disposition === 'refused')) {
-      // Nothing keeps this digest. Never stored: no mark, so the next settle reports
-      // the same verdicts and findings again. Stored, then finally refused: the mark
-      // stays, because that chat cannot be reached any more.
+      // The held-turn store does not keep this digest, so the caller does. Never stored:
+      // no mark, so a later settle can also report the same verdicts and findings again.
+      // Stored, then finally refused: the mark stays.
+      keepUndelivered({ prompt, needsChat, ...(recorded ? {} : { digestKey: settle.digestKey }) });
       await appendResponseEvent(cwd, epicId, `Plan digest not delivered (${sent.reason || sent.disposition})`, {});
       return { action: 'digest-undelivered' };
     }
@@ -527,6 +548,19 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
     try { (log || console).error('[epicValidationHook] settle error', epicId, e); } catch { /* noop */ }
     return { action: 'none', reason: 'error' };
   }
+}
+
+/** Send a kept message to its open session. False when it could not be delivered again. */
+async function sendUndelivered({ epicId, undelivered: { prompt, needsChat } }, { sendPrompt, log }) {
+  let sent;
+  try {
+    sent = await sendPrompt(epicId, prompt, { origin: 'scheduler', heldKind: 'settle-digest' }, { needsChat });
+  } catch (e) {
+    sent = { disposition: 'unconfirmed', reason: e?.message || String(e) };
+  }
+  if (sent?.disposition !== 'unconfirmed' && sent?.disposition !== 'refused') return true;
+  try { (log || console).error('[epicValidationHook] kept message not delivered', epicId, sent.reason || sent.disposition); } catch { /* noop */ }
+  return false;
 }
 
 const _settle = new Map(); // `${cwd}::${epicId}` -> { timer, running }
@@ -559,6 +593,11 @@ function scheduleEpicSettle({ cwd, epicId } = {}, run, { delayMs } = {}) {
   if (entry.timer && typeof entry.timer.unref === 'function') entry.timer.unref();
 }
 
+/** True while a settle timer or a settle run of this Epic exists. */
+function isSettleActive({ cwd, epicId }) {
+  return _settle.has(`${cwd}::${epicId}`);
+}
+
 /** Test hook: clear pending settle timers. */
 function __resetSettleForTests() {
   for (const e of _settle.values()) if (e.timer) clearTimeout(e.timer);
@@ -569,5 +608,6 @@ module.exports = {
   buildSettledDigest,
   runEpicSettle,
   scheduleEpicSettle,
+  isSettleActive,
   __resetSettleForTests,
 };

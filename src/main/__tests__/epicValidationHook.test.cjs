@@ -558,9 +558,9 @@ describe('runEpicSettle with untried preflight rows', () => {
     expect(deps.sendPrompt).not.toHaveBeenCalled();
   });
 
-  test('a throwing check: not-settled, logged, never an exception', async () => {
+  test('a throwing check: preflight-error, logged, never an exception', async () => {
     const { deps } = mk(() => 'held', { checkPreflight: vi.fn(async () => { throw new Error('boom'); }) });
-    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, deps)).toEqual({ action: 'none', reason: 'not-settled' });
+    expect(await runEpicSettle({ cwd: '/c', epicId: EPIC }, deps)).toEqual({ action: 'none', reason: 'preflight-error' });
     expect(deps.log.error).toHaveBeenCalled();
     expect(deps.sendPrompt).not.toHaveBeenCalled();
   });
@@ -763,6 +763,8 @@ describe('runEpicSettle on a closed session', () => {
     expect(deps.sendPrompt).not.toHaveBeenCalled();
     await run(deps);
     expect(deps.reopenSession).toHaveBeenCalledTimes(2);
+    // The same failure again adds no second event.
+    expect(deps.appendResponseEvent).toHaveBeenCalledTimes(1);
   });
 });
 

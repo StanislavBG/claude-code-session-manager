@@ -141,6 +141,7 @@ const { postArtifactReadyNotice } = require('./lib/epic/artifactNotice.cjs');
 const { buildReviewNotice, selectDueReviewNotices, formatReviewNotice, holdMsFromEnv, buildPreflightHoldNotice, preflightHoldNoticeKey } = require('./lib/scheduler/reviewNotice.cjs');
 const { phaseOfJob } = require('./lib/phaseProjection.cjs');
 const epicValidationHook = require('./lib/epic/epicValidationHook.cjs');
+const pendingSettles = require('./lib/epic/pendingSettles.cjs');
 const { reopenEpicWithReason } = require('./lib/epic/epicReopen.cjs');
 const { readArchivedEpic } = require('./lib/epic/archivedEpicEvents.cjs');
 const prdCreate = require('./lib/prd/prdCreate.cjs');
@@ -1992,6 +1993,7 @@ function heartbeatTick(deps = {}) {
     const run = deps.recoverOrphanReports ?? recoverOrphanReports;
     Promise.resolve(run()).catch(() => {});
   });
+  guard('pending-settles', () => (deps.rearmPendingSettles ?? rearmPendingSettles)());
   guard('auto-close-sweep', () => startAutoCloseSweepIfDue(s, deps));
   return entry;
 }
@@ -5894,13 +5896,16 @@ function epicSettleDeps({ cwd }, { reopenDeps, reportDeps, sendReply, ...overrid
       throw new Error(`owed reply not sent (${error}) and session not reopened (${reopenError})`);
     }
     // After the reopen: sendEpicReport reads the chat's session id from the active index.
+    const prompt = owedReplyPrompt({ session: res.session, results, error });
     const report = await sendEpicReport({
-      cwd: root, epicId, kind: 'settled', needsChat: true,
-      prompt: owedReplyPrompt({ session: res.session, results, error }),
+      cwd: root, epicId, kind: 'settled', needsChat: true, prompt,
       extra: { origin: 'scheduler', heldKind: 'settle-digest' },
     }, reportDeps);
     if (report?.disposition === 'refused' || report?.disposition === 'unconfirmed') {
-      throw new Error(`owed-reply prompt not delivered: ${report.reason || report.disposition}`);
+      throw Object.assign(
+        new Error(`owed-reply prompt not delivered: ${report.reason || report.disposition}`),
+        { undelivered: { prompt, needsChat: true } },
+      );
     }
   };
 
@@ -5932,9 +5937,64 @@ function epicSettleDeps({ cwd }, { reopenDeps, reportDeps, sendReply, ...overrid
   };
 }
 
+/** Settle results that are no final answer: the session is judged again in an hour. */
+const SETTLE_RETRY_RESULTS = new Set([
+  'closed-clean-failed', 'preflight-error', 'error', // reasons
+  'reopen-failed', 'digest-undelivered', // actions
+]);
+
+/**
+ * One settle run for a pendingSettles entry: judge the session, then forget the entry
+ * or keep it for a retry. `settleDeps` overrides epicSettleDeps.
+ */
+async function runPendingSettle({ cwd, epicId, token }, settleDeps) {
+  /** @type {{ prompt: string, needsChat: boolean, digestKey?: string } | undefined} */
+  let undelivered;
+  const result = await epicValidationHook.runEpicSettle(
+    { cwd, epicId, undelivered: pendingSettles.undeliveredFor({ cwd, epicId }) },
+    {
+      ...epicSettleDeps({ cwd }, settleDeps),
+      // At once, not only when the run ends: an app stop in between neither loses nor repeats it.
+      keepUndelivered: (message) => {
+        undelivered = message ?? undefined;
+        pendingSettles.setUndelivered({ cwd, epicId, undelivered: message });
+      },
+    },
+  );
+  if (!SETTLE_RETRY_RESULTS.has(result.reason) && !SETTLE_RETRY_RESULTS.has(result.action)) {
+    pendingSettles.done({ cwd, epicId, token });
+    return;
+  }
+  const { gaveUp } = pendingSettles.retryLater({ cwd, epicId, token, undelivered });
+  if (gaveUp) {
+    console.error(`[scheduler] settle of ${epicId} (${cwd}) given up after ${pendingSettles.MAX_ATTEMPTS} attempts:`, result.reason || result.action);
+  }
+}
+
+function armPendingSettle(entry, { settleDeps, delayMs } = {}) {
+  const { cwd, epicId } = entry;
+  epicValidationHook.scheduleEpicSettle({ cwd, epicId }, () => runPendingSettle(entry, settleDeps), { delayMs });
+}
+
 function defaultScheduleSettle({ cwd, epicId }) {
-  const deps = epicSettleDeps({ cwd });
-  epicValidationHook.scheduleEpicSettle({ cwd, epicId }, (args) => epicValidationHook.runEpicSettle(args, deps));
+  if (!cwd || !epicId || process.env.SM_EPIC_VALIDATION_DISABLE === '1') return;
+  // The timer below is lost when the app stops; this entry is not (rearmPendingSettles).
+  const token = pendingSettles.add({ cwd, epicId });
+  armPendingSettle({ cwd, epicId, token });
+}
+
+/**
+ * Arm the settle run again for every pendingSettles entry that is due: after a restart, an
+ * hour after a failed run, or when a run was asked for while another was in flight. An
+ * entry whose timer or run exists is left alone.
+ * @param {{ now?: number, settleDeps?: object, delayMs?: number }} [opts] `now` in epoch
+ *   milliseconds; `settleDeps` overrides epicSettleDeps; `delayMs` replaces the settle delay.
+ */
+function rearmPendingSettles({ now = Date.now(), settleDeps, delayMs } = {}) {
+  for (const { cwd, epicId, token } of pendingSettles.due(now)) {
+    if (epicValidationHook.isSettleActive({ cwd, epicId })) continue;
+    armPendingSettle({ cwd, epicId, token }, { settleDeps, delayMs });
+  }
 }
 
 /**
@@ -18869,6 +18929,7 @@ async function init() {
     // whose hold has since cleared (never rejects).
     drainHeldSchedulerTurns();
     recoverOrphanReports();
+    rearmPendingSettles();
   } catch (e) {
     console.error('[scheduler] boot phase failed — starting timers anyway:', e?.message);
     try {
@@ -20392,6 +20453,7 @@ module.exports = {
   isNotifiableTerminalStatus,
   armSettleAfterValidatorBudgetKill,
   epicSettleDeps,
+  rearmPendingSettles,
   extractResultTextFromLog,
   extractStructuredOutputFromLog,
   extractModelFromLog,

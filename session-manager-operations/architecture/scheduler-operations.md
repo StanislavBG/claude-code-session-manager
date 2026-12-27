@@ -278,6 +278,9 @@ The scheduler never prompts the planning session per finished PRD. Instead:
 - **Settle trigger.** Every terminal (completed/failed) check-in arms a per-Epic in-memory
   debounce timer (`SM_EPIC_SETTLE_SECONDS`, default 120). When it fires and the Epic has no
   pending or running PRD, the Epic is settled.
+- **Pending settle runs.** Each armed run is also kept in `pending-settles.json` in the scheduler home
+  (`pendingSettles.cjs`) until it reaches a final answer. What is left runs again after a restart, and a
+  failed run is retried every hour, at most 5 attempts in all.
 - **Sweep.** Completed non-validator PRDs since the last digest (24-hour horizon) with no
   VERIFIED/REFUTED verdict get one scheduler-queued headless validator, slug
   `validate-sweep-<yyyymmddhhmmss>` (stamp has seconds), at most 25 PRDs each. Its budget is
@@ -290,8 +293,8 @@ The scheduler never prompts the planning session per finished PRD. Instead:
   `digestKey`) dedups a repeat for the same state. Not validated appears only when the validator
   persona could not be queued or a sweep already ran without checking a slug.
 - **Kill switch.** `SM_EPIC_VALIDATION_DISABLE=1` turns all of it off.
-- **No boot-time sweep.** The timer is in memory; a boot sweep would message every active Epic at
-  once. needs_review grouped notices (§4) are unchanged.
+- **No boot-time sweep.** A boot re-arms only the pending settle runs; a sweep would message every
+  active Epic at once. needs_review grouped notices (§4) are unchanged.
 
 ### Reports to an idle chat
 
@@ -472,7 +475,7 @@ human clears it via Resume/Run now.
 | `lastTickReason` `load-deferred`; detail reads `CPU load gate: loadavg1 … = ratio > threshold, CPU N% busy over Ms (or no CPU sample yet), held Nm with slots and memory free` | The detail's CPU figure is the ~1-minute sample (`cpuBusy`); under 50% busy the gate stands down, `no CPU sample yet` means loadavg decided (and yields at the limit). `held Nm with slots and memory free` counts only time THIS gate held a batch that slots and memory admitted (each gated tick credits at most 2 min), not wall-clock since the last launch. Audit kinds in `audit-log.jsonl`: `launch_load_gated` (held, rate-limited to one per 10 min), `load_gate_stood_down` (loadavg high, CPU sample mostly idle, launch allowed), `load_gate_yielded` (45-min limit at 50-85% busy or no sample, one job let through), `load_gate_escalated` (85%+ busy: no launch, repeats every 45 min with a toast), `load_gate_last_resort` (starvation watchdog bypass on a saturated CPU: one job launched; a human Run now bypasses with the full batch) | **Automatic** — releases when loadavg falls or the sample shows under half busy; at 50-85% busy (or no sample) the 45-min limit yields one job; at 85%+ it keeps holding and escalates until load drops. Size a hold by counting heartbeats per `lastTickReason` (see §3), not from the detail's minutes |
 | Every project pending, nothing dispatching, `lastTickReason` `held` | Heartbeat `dispatch.lastTickDetail` (quiet-machine lease, untracked running rows, `dependsOn` hold) | A quiet-machine lease releases when its job ends; it is meant only for timing-measurement PRDs |
 | All projects held, 0-1 running, many pending, for long | Heartbeat `dispatch.quietLeaseHolder` names the slug; or `grep -l '^quietMachine: *true'` over the Epics' `prds/*.md` | If that PRD has no timing criteria: `scheduler_cancel_job`, `scheduler_update_prd {quietMachine:false}`, `scheduler_reset_job`; dispatch resumes in ~25 s |
-| Epic got no PLAN SETTLED digest | Whether the app restarted inside the settle window (`SM_EPIC_SETTLE_SECONDS`, default 120) after the Epic's last terminal check-in; the timer is in memory | The next terminal check-in re-arms it. Also check `SM_EPIC_VALIDATION_DISABLE` is not set |
+| Epic got no PLAN SETTLED digest | Whether `pending-settles.json` in the scheduler home still has the Epic: `attempts` and `dueAt` say when its settle runs again (§4a) | **Automatic** — a restart or the hourly retry runs it. Also check `SM_EPIC_VALIDATION_DISABLE` is not set |
 | Auditing a claim that a run's work was lost / "completed" without landing | `<slug>.outcome.json` (final verdict, incl. spawn-level overrides), not `<slug>.verdicts.json` (verifyRun only); commit evidence is the job worktree's HEAD reflog (`git commit -q` leaves no transcript event), readable only before teardown | Audit on outcome.json; for older losses `git fsck --no-reflogs --unreachable` crossed with the run window, confirmed by subject on the base branch (windows overlap siblings) |
 | PRD skipped `prd-missing` (exit 0) while its file exists | Whether the project fell out of `allProjectCwds` at the skip time: its newest transcript's tail had no `cwd` line (huge lines) | Simulate the tail scan over that jsonl before persona/path theories. `activeSessions.cjs` now grows the tail (to 1 MB) and tries 5 newest files, and the retire re-checks first; `scheduler_reset_job` `force:true` re-runs it |
 | Need to restart the live app without killing jobs | — | From the repo: `node -e "require('./src/main/lib/scheduler/upgradeDrain.cjs').requestRestart({reason:'…',requestedBy:'user'})"` writes `restart-request.json`; the heartbeat drains dispatch, waits for running jobs, relaunches via npx (same as UI Reboot, no force); it ends the calling chat |

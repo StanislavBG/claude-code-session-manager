@@ -10,7 +10,8 @@
  * - addedAt, dueAt: epoch milliseconds. An entry is dropped 30 days after its last add.
  * - token: new on every add. done and retryLater ignore any other token, so a run that
  *   ends after a newer add leaves the newer entry alone.
- * - undelivered { prompt, needsChat }: a message the session still has to get.
+ * - undelivered { prompt, needsChat, digestKey? }: a message the session still has to get.
+ *   digestKey is there while no digest event records that message yet.
  *
  * Every read-modify-write is synchronous. A failed write is logged, never thrown: the
  * in-memory timer still judges the session while the app runs.
@@ -45,6 +46,10 @@ function save(entries) {
   } catch (err) {
     console.error('[pendingSettles] could not write the store:', err instanceof Error ? err.message : err);
   }
+}
+
+function storedMessage({ prompt, needsChat, digestKey }) {
+  return { prompt, needsChat, ...(digestKey ? { digestKey } : {}) };
 }
 
 const isSame = (e, { cwd, epicId }) => e.cwd === cwd && e.epicId === epicId;
@@ -82,9 +87,27 @@ function retryLater({ cwd, epicId, token, undelivered }) {
     return { gaveUp: true };
   }
   entry.dueAt = now + RETRY_MS;
-  if (undelivered) entry.undelivered = { prompt: undelivered.prompt, needsChat: undelivered.needsChat };
+  if (undelivered) entry.undelivered = storedMessage(undelivered);
   save(entries);
   return { gaveUp: false };
+}
+
+/**
+ * Set the message a session still has to get, or drop it with null once it was delivered.
+ * Takes no token: a message belongs to the session, so an entry added meanwhile gets it too.
+ */
+function setUndelivered({ cwd, epicId, undelivered }) {
+  const entries = readLive(Date.now());
+  const entry = entries.find((e) => isSame(e, { cwd, epicId }));
+  if (!entry || (!undelivered && !entry.undelivered)) return;
+  if (undelivered) entry.undelivered = storedMessage(undelivered);
+  else delete entry.undelivered;
+  save(entries);
+}
+
+/** The message a session still has to get, or null. */
+function undeliveredFor({ cwd, epicId }) {
+  return readLive(Date.now()).find((e) => isSame(e, { cwd, epicId }))?.undelivered ?? null;
 }
 
 /** The sessions to judge at `now` (epoch milliseconds); undelivered is null when there is none. */
@@ -96,4 +119,4 @@ function due(now) {
     }));
 }
 
-module.exports = { MAX_ATTEMPTS, add, done, retryLater, due };
+module.exports = { MAX_ATTEMPTS, add, done, retryLater, setUndelivered, undeliveredFor, due };

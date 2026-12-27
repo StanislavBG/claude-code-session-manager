@@ -682,7 +682,7 @@ The key is `app` + `id`. The answer to every route carries the stored item with 
 | `options` | string[] or null | Optional. 2 to 5 distinct answers, each 1 to 80 characters. |
 | `externalRef` | string or null | Optional; same rules as in section 2. A re-post to an open item replaces it. |
 | `status` | string | `open`, `answered` or `withdrawn`. |
-| `answer` | string or null | The option the owner picked. |
+| `answer` | string or null | The option the owner picked, or `Done` for an item without `options`. |
 | `createdAt`, `updatedAt` | string | ISO times. |
 | `answeredAt` | string or null | ISO time of the answer. |
 
@@ -691,8 +691,10 @@ The key is `app` + `id`. The answer to every route carries the stored item with 
 - **One decision per item.** Post a second item for a second question.
 - **A question the owner answers in Session Manager** has `options`: 2 to 5 of them. The owner sees one
   button per option.
-- **A notice the owner settles in your app** has no `options`, only a `link`. The owner sees an **Open**
-  button. Session Manager cannot answer it; it stays `open` until you withdraw it.
+- **A notice the owner settles in your app** has no `options`, usually a `link`. The owner sees a **Done**
+  button, plus **Open** when there is a `link`. The item stays `open` until the owner presses Done or you
+  withdraw it. Done makes it `answered` with the answer `Done`. That takes the notice off the owner's
+  list; it does not settle anything in your app.
 - **At most 10 open items per app**, and at most 50 open items in total. A new item over either limit is
   `429` with the reason. Answered and withdrawn items do not count.
 - Posting the same `app` + `id` again while the item is `open` replaces every caller field: `title`,
@@ -706,13 +708,14 @@ The key is `app` + `id`. The answer to every route carries the stored item with 
 ### What the owner sees
 
 The row shows `title`, then `why`, and your `app` name when opened. All item text is shown as **plain
-text**; no HTML or Markdown is rendered. The **Open** button appears when the item has a `link`. The link
+text**; no HTML or Markdown is rendered. The opened row has one button per option, or a single **Done**
+button when the item has no `options`. The **Open** button appears when the item has a `link`. The link
 opens in the system browser only when it is `http` or `https`; the app refuses any other scheme.
 
 ### How the answer comes back
 
-When the owner picks an option, the item turns `answered` and one `needs_you_answered` audit row is
-written:
+When the owner picks an option, or presses Done on an item without `options`, the item turns `answered`
+and one `needs_you_answered` audit row is written:
 
 | Field | Meaning |
 | --- | --- |
@@ -720,7 +723,7 @@ written:
 | `kind` | `"needs_you_answered"`. |
 | `app` | The item's `app`. |
 | `id` | The item's `id`. |
-| `answer` | The option the owner picked. |
+| `answer` | The option the owner picked, or `Done` for an item without `options`. |
 | `externalRef` | Present only when the item has one. |
 
 Read the rows with `GET /admin/events?kinds=needs_you_answered` (cursor rules as in section 4). Or read
@@ -729,7 +732,8 @@ the item's `status` and `answer` with `GET /admin/needs-you?app=<app>`. On a `ga
 
 When a question no longer matters (it was settled in your app, or the work went away), **withdraw it**
 with `POST /admin/needs-you/withdraw`. It leaves the owner's list at once. A withdrawal of an item that is
-not `open` is `404`.
+not `open` is `404`. That includes a notice the owner already cleared with Done: treat that `404` as
+"already off the list", not as a failure.
 
 Post:
 

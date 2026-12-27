@@ -1,4 +1,4 @@
-<!-- PRD_AUTHORING.md v45 -->
+<!-- PRD_AUTHORING.md v46 -->
 # PRD Authoring Guide — Scheduler Safety Rules
 
 Rule: every PRD you queue follows the rules below.
@@ -123,6 +123,9 @@ Rule: declare it on a PRD whose work needs an external state a person controls �
 Rule: the executor still ends `SCHEDULER_VERDICT: FAIL` naming what is missing when it meets the missing state; a red preflight at that point reroutes the run to the hold instead of a park.
 Rule: no shell runs it, so it cannot `source` a file, and Node's `--env-file` expands no variables (`$HOME` stays literal). Write absolute paths, or put `NAME=value` words before `timeout`; an environment variable wins over the file's value. The scheduler sets `TMPDIR` itself and drops a `TMPDIR=` word.
 Rule: a blocker no API can read (an agreement accepted only in a web console) can still be held: check a marker file whose path names the step, e.g. `test -f /abs/path/apple-paid-apps-agreement-accepted`. The PRECONDITION HOLD notice prints the command, so that path is what tells the person what to do.
+Rule: with every `preflight`, set `waitsFor` and `waitUntil`.
+1. `waitsFor` — one plain line, at most 200 characters, saying what the PRD waits for, e.g. `the 0.166.0 release`. Why: a person can read it; the command alone often does not say it.
+2. `waitUntil` — the last date it may wait, as `YYYY-MM-DD`, at most 180 days ahead. Pick the date after which the work is no longer worth waiting for. The default limit and what happens at the last date are in the same §4b.
 Why: a human-only blocker used to park `needs_review` and spend the recovery ladder on work no model can do.
 
 ### What the API writes
@@ -272,7 +275,7 @@ Before queueing a new PRD, verify each of these:
 - [ ] **§11 End green:** the gate runs last; any intentional failure runs early and is captured.
 - [ ] **Gate baseline:** every gate command ran green once at HEAD in the main checkout; a red suite is scoped to the PRD's own test files and the PRD notes say why. Why: a gate already red on base parks as `sentinel_fail`.
 - [ ] **No human-only gates:** no gate or criterion needs a human or the passage of time (cron install, live post wait, live payment, dashboard action); keep them out of the PRD at authoring time; an executor that meets one ends `SCHEDULER_VERDICT: FAIL` naming what is missing. Why: no executor can pass them.
-- [ ] **§6 Preflight:** a PRD whose work needs an external state a person controls declares a read-only `preflight` (exit 0 = precondition holds); every other PRD omits it.
+- [ ] **§6 Preflight:** a PRD whose work needs an external state a person controls declares a read-only `preflight` (exit 0 = precondition holds) with `waitsFor` (what it waits for) and `waitUntil` (the last date it may wait); every other PRD omits all three.
 - [ ] **No interactive AC:** no criterion asks to launch the app, click through, capture a screenshot, run under xvfb or open a browser. Why: a headless run stalls on a rendered frame and is SIGTERM'd uncommitted; recommend manual visual confirmation in the report instead.
 - [ ] **Contract consumers gated:** a PRD that changes a return shape, IPC payload or remote contract greps `tests/` (and `src/**/__tests__`) for every spec using it and puts each in its gate and files. Why: scoped gates let other specs go red unseen until the release gate.
 - [ ] **Doc links gated:** a PRD that adds, moves or renames a markdown file runs the project's doc-link check in its gate when the project has one (in session-manager: `timeout 120 npm run lint:docs`). Why: PRD kit-cast-playbook added `src/main/lib/demo-video-kit/cast.md` with only the kit tests in its gate, so the orphan doc landed on 2026-11-23 and turned lint:docs red for the next PRD.

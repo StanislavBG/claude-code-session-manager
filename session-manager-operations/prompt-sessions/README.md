@@ -178,7 +178,7 @@ Epic's stage reads this field.
 | --- | --- | --- | --- |
 | `proposed` | Not started — the human opened the Epic (including a draft they saved or switched away from, still editable), or a cross-project finding was routed here, but it has not started. | One of the two declared mint authorities (`lib/epic/epicMint.cjs`'s `MINT_AUTHORITIES`), both going through `ensureEpic(..., { mintAuthority })`: the New Epic IPC handler (`lib/epic/promptSessionsCreateEpic.cjs`, `mintAuthority: 'new-epic-ui'`), or `src/main/lib/feedback-remote/crossProjectFeedback.cjs` (`mintAuthority: 'cross-project-feedback'`) landing feedback from another project | No |
 | `active` | The Epic's session is running. It authors PRDs and receives scheduler updates. | Human presses **Approve & start**, or finishes the draft — the same transition | Yes |
-| `completed` | Archived. The session and its transcript are kept, so **Resume / Reopen** can bring the same Epic back to `active`. | `markCompleted()`, or **Discard** on a proposal | No |
+| `completed` | Archived. The session and its transcript are kept, so **Resume / Reopen** can bring the same Epic back to `active`. | `markCompleted()` (also [by itself](#closing-by-itself)), or **Discard** on a proposal | No |
 
 **There is no `draft` state.** A half-typed Epic is simply `proposed`: it has not started and has
 spent nothing, which is exactly what `proposed` already means. "The human is still typing" and
@@ -282,8 +282,9 @@ and takes the shared `proposed → active` transition, `epicDisplayStatus` no lo
    of `active-index.json` (persist keeps only `'proposed'` and `'active'` rows for the cwd — a
    completed Epic matches neither). The session and its transcript are kept (gzip
    sidecar), so the Epic can be reopened (next item).
-4. **Reopen** — `completed → active`, a transition, not a state (still exactly three states). Human-only:
-   EpicDetail's **Resume** button or the Sessions row menu's **Reopen**. Main-side
+4. **Reopen** — `completed → active`, a transition, not a state (still exactly three states). A human uses
+   EpicDetail's **Resume** button or the Sessions row menu's **Reopen**. The scheduler reopens a closed session
+   itself on a [bad late result](#late-results-on-a-closed-session). Main-side
    `reopenEpic({ cwd, epicId })` (`src/main/lib/epic/epicReopen.cjs`), reached over IPC
    `promptSessions:reopen` from the renderer store's `reopenEpic` (`src/renderer/state/promptSessions.ts`).
    It keeps the same `id`, `claudeSessionId`, `tag`, `agentType`, model/effort and event chain; clears the
@@ -298,3 +299,38 @@ and takes the shared `proposed → active` transition, `epicDisplayStatus` no lo
    id collision; disk-deleted Epics are reconciled out, but only once no write to that path is
    still in flight). `hydrateArchived(cwd)` separately walks every `*.json` file in this folder
    (excluding `active-index.json`) to backfill completed Epics.
+
+### Closing by itself
+
+`active → completed` also happens without a human when only outside waits are left. It is the same
+transition, not a new state. An outside wait is a pending PRD held by its own red `preflight`, or one whose
+every unmet dependency is such a PRD (`lib/epic/outsideWaits.cjs`). The held PRDs stay in the queue and run
+when their wait ends. How they wait, and the two settings for this rule:
+[scheduler-operations.md §4b](../architecture/scheduler-operations.md#4b-preflight-holds--waiting-on-a-person-not-a-park).
+
+A sweep in the main process (`autoCloseSweep.cjs`) gathers the facts and `autoCloseDecision.cjs` decides. The
+app window then runs `markCompleted()`, and the `closed` event names the PRDs that still wait.
+
+Any one of these keeps the session open:
+
+- Another PRD of the session is not over. Over means completed, skipped or cancelled.
+- A question, a Needs you note or a video script waits for the human.
+- The chat is busy, or was active recently.
+- A report is still on its way to the chat, or the newest results were not given to it yet.
+- A PRD failed its check and has no finished repair, or no waiting validator covers that repair.
+- A finished PRD was not checked, and no waiting validator covers it.
+- The session was reopened and nothing has dealt with that yet.
+- Its worktree has uncommitted edits, or its branch does not merge.
+- A fact is missing or cannot be read. A session left open costs little; a wrongly closed one hides work.
+
+### Late results on a closed session
+
+PRDs that still ran after the close are judged like any others (`runEpicSettle` in
+`epicValidationHook.cjs`). This holds for every closed session, whoever closed it.
+
+- **Good result.** It is recorded on the archive and the session stays closed. When no wait is left, a reply the
+  session owes another project is sent. If that fails, the session reopens to send it.
+- **Bad result.** The same session reopens, with the reason on its timeline, and gets the normal digest. Bad means
+  a failed check, a check with a finding, a failed or parked PRD, a wait that ran out, or a PRD that could not be
+  checked. Only news from after the close and after the last digest counts.
+- **Reopen fails.** A Needs you note says what went wrong.

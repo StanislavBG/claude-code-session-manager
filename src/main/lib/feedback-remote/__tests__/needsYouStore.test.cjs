@@ -425,3 +425,99 @@ test('fifty open items in all: a new note is refused, a replace still works', as
   expect(await store.postSessionNote(note({ step: 'New' }))).toMatchObject({ title: 'New', status: 'open' });
   expect(await openItems()).toHaveLength(50);
 });
+
+// --- removeEpicItems -------------------------------------------------------------
+
+/** Two items of epic-1 in `proj` (one closed note, one outside item) among three others. */
+async function seedEpicItems() {
+  const cwd = path.join(tmp, 'proj');
+  const { item: unlinked } = await store.postNeedsYou(base({ id: 'unlinked' }));
+  const mine = await store.postSessionNote(note());
+  await store.answerNeedsYou({ app: mine.app, id: mine.id, answer: store.DONE_ANSWER });
+  const otherCwd = await store.postSessionNote(note({ cwd: path.join(tmp, 'proj2'), sessionId: 's-2' }));
+  await store.postNeedsYou(base({ id: 'linked', epicId: 'epic-1', cwd }));
+  const otherEpic = await store.postSessionNote(note({ epicId: 'epic-10', sessionId: 's-3' }));
+  return { cwd, others: [unlinked, otherCwd, otherEpic] };
+}
+
+/** Name → text of every file under tmp: equal snapshots mean nothing was written, renamed or appended. */
+const snapshot = () => Object.fromEntries(filesUnderTmp()
+  .filter((f) => fs.statSync(path.join(tmp, f)).isFile())
+  .map((f) => [f, `${fs.statSync(path.join(tmp, f), { bigint: true }).ino}:${fs.readFileSync(path.join(tmp, f), 'utf8')}`]));
+
+test('removeEpicItems drops open and closed items of one session and keeps the rest in order', async () => {
+  const { cwd, others } = await seedEpicItems();
+  const logs = () => { const { 'needs-you.json': _store, ...rest } = snapshot(); return rest; };
+  const before = logs();
+  expect(await store.removeEpicItems({ cwd, epicId: 'epic-1' })).toEqual({ removed: 2, file: paths.needsYouPath() });
+  expect(readFile()).toEqual({ version: 1, items: others });
+  expect(logs()).toEqual(before);
+});
+
+test('removeEpicItems with dryRun gives the same answer and writes nothing', async () => {
+  const { cwd } = await seedEpicItems();
+  const before = snapshot();
+  const dry = await store.removeEpicItems({ cwd, epicId: 'epic-1', dryRun: true });
+  expect(snapshot()).toEqual(before);
+  expect(await store.removeEpicItems({ cwd, epicId: 'epic-1' })).toEqual(dry);
+});
+
+test('removeEpicItems writes nothing when none matches or the file is missing', async () => {
+  const none = { removed: 0, file: paths.needsYouPath() };
+  const cwd = path.join(tmp, 'proj');
+  expect(await store.removeEpicItems({ cwd, epicId: 'epic-1' })).toEqual(none);
+  expect(filesUnderTmp()).toEqual([]);
+  await seedEpicItems();
+  const before = snapshot();
+  expect(await store.removeEpicItems({ cwd, epicId: 'epic-2' })).toEqual(none);
+  // cwd is compared as the exact stored text
+  expect(await store.removeEpicItems({ cwd: `${cwd}/`, epicId: 'epic-1' })).toEqual(none);
+  expect(snapshot()).toEqual(before);
+});
+
+test('removeEpicItems counts only matched items when the write also prunes old ones', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-11-01T00:00:00Z'));
+  await store.postNeedsYou(base({ id: 'old' }));
+  await store.withdrawNeedsYou({ app: 'portfolio', id: 'old' });
+  await store.postSessionNote(note());
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+  expect(await store.removeEpicItems({ cwd: path.join(tmp, 'proj'), epicId: 'epic-1' })).toMatchObject({ removed: 1 });
+  expect(readFile().items).toEqual([]);
+});
+
+test('removeEpicItems waits its turn in the write queue', async () => {
+  const [, result, { item: later }] = await Promise.all([
+    store.postSessionNote(note()),
+    store.removeEpicItems({ cwd: path.join(tmp, 'proj'), epicId: 'epic-1' }),
+    store.postNeedsYou(base()),
+  ]);
+  expect(result.removed).toBe(1);
+  expect(readFile().items).toEqual([later]);
+});
+
+test.each([
+  ['epicId missing', { epicId: undefined }],
+  ['epicId unsafe', { epicId: '../x' }],
+  ['cwd missing', { cwd: undefined }],
+  ['cwd relative', { cwd: 'proj' }],
+])('removeEpicItems refuses %s', async (_name, over) => {
+  const { cwd } = await seedEpicItems();
+  const before = snapshot();
+  await expect(store.removeEpicItems({ cwd, epicId: 'epic-1', ...over })).rejects.toThrow();
+  expect(snapshot()).toEqual(before);
+});
+
+test.each([[false], [true]])('removeEpicItems rejects on a corrupt or unreadable store (dryRun %s)', async (dryRun) => {
+  const file = paths.needsYouPath();
+  const args = { cwd: path.join(tmp, 'proj'), epicId: 'epic-1', dryRun };
+  fs.writeFileSync(file, '{not json');
+  const before = snapshot();
+  await expect(store.removeEpicItems(args)).rejects.toThrow(file);
+  expect(snapshot()).toEqual(before);
+  // a folder in its place cannot be read as a file
+  fs.rmSync(file);
+  fs.mkdirSync(file);
+  await expect(store.removeEpicItems(args)).rejects.toThrow(file);
+  expect(filesUnderTmp()).toEqual(['needs-you.json']);
+});

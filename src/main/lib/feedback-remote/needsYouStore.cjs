@@ -519,6 +519,27 @@ async function clearSessionNotes({ sessionId }) {
   });
 }
 
+/**
+ * Delete every item, open or closed, linked to one session (epicId + the exact
+ * stored cwd). For a purge, so a store that cannot be read is an error, never
+ * "0 removed", and a corrupt file is left in place. Appends no Epic event.
+ * @param {{ cwd: string, epicId: string, dryRun?: boolean }} args
+ * @returns {Promise<{ removed: number, file: string }>}
+ */
+async function removeEpicItems({ cwd, epicId, dryRun = false }) {
+  const root = CwdSchema.parse(cwd);
+  const epic = EpicIdSchema.parse(epicId);
+  const file = needsYouPath();
+  return serialize(async () => {
+    const { state, items } = await readStore(file);
+    if (state === 'corrupt' || state === 'unreadable') throw new Error(`needs-you store is ${state}: ${file}`);
+    const kept = items.filter((it) => it.epicId !== epic || it.cwd !== root);
+    const removed = items.length - kept.length;
+    if (removed > 0 && !dryRun) await writeStore(file, kept);
+    return { removed, file };
+  });
+}
+
 /** The one answer an item without options accepts: the owner has read it and cleared it. */
 const DONE_ANSWER = 'Done';
 
@@ -554,6 +575,7 @@ module.exports = {
   withdrawNeedsYou,
   postSessionNote,
   clearSessionNotes,
+  removeEpicItems,
   answerNeedsYou,
   postConfirmationRequest,
   drainConfirmationRequests,

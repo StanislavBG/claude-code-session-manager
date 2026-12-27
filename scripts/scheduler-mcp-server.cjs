@@ -2382,11 +2382,15 @@ async function handleCallTool(request) {
       // calling Epic and real project (prdCreate.cjs, projectRootResolve.cjs).
       const payload = withCreateOrigin({ ...args });
       const result = await adminRequest('POST', '/admin/scheduler/create-prd', payload);
+      const repeated = result?.ok !== false && result?.alreadyExisted === true;
       if (result?.ok !== false && singleMission.expected.length && result?.mission !== true) {
+        if (repeated) {
+          return errorResult(`scheduler_create_prd: nothing was written, because a PRD with this slug already exists without a mission loop (${result.filename ?? 'filename not reported'}). `
+            + 'Use another slug, or cancel the existing PRD first (scheduler_cancel_job, then scheduler_dismiss_cancelled to free the slug).');
+        }
         return errorResult(`scheduler_create_prd: the app wrote ${result?.filename ?? 'the PRD'} WITHOUT its mission loop, so it will run as an ordinary job. `
           + 'Cancel that PRD now with scheduler_cancel_job.');
       }
-      const repeated = result?.ok !== false && result?.alreadyExisted === true;
       if (repeated && result.fileEcho === true) {
         const diffs = existingPrdDiffs(result, single.expected.get(0), singleWait.expected.get(0));
         if (diffs.length) {

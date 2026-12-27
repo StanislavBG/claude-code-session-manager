@@ -208,6 +208,38 @@ describe('wait fields at call time', () => {
     });
   });
 
+  describe('scheduler_create_prd with a mission brief', () => {
+    const mission = { outcome: 'A good poster.', qualities: [{ id: 'shape', name: 'Shape', guide: 'Good shape.', pass: 7 }] };
+    const answer = (extra) => {
+      setApp({ appVersion: '0.166.0', features: ['mission-loop'] });
+      reply = (b) => ({ ...appReply(b), ...extra });
+      return call('scheduler_create_prd', prd({ mission }));
+    };
+
+    it.each([[true], [false]])('says nothing was written when the existing PRD has no mission loop (fileEcho %s)', async (fileEcho) => {
+      const r = await answer({ alreadyExisted: true, fileEcho, mission: false });
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toContain('nothing was written');
+      expect(textOf(r)).toContain('a PRD with this slug already exists without a mission loop (900-held.md)');
+      expect(textOf(r)).toContain('Use another slug, or cancel the existing PRD first (scheduler_cancel_job, then scheduler_dismiss_cancelled');
+      expect(textOf(r)).not.toContain('the app wrote');
+      expect(textOf(r)).not.toContain('scheduler_update_prd');
+    });
+
+    it('keeps the error for a first write that lost its mission loop', async () => {
+      const r = await answer({ mission: false });
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toContain('scheduler_create_prd: the app wrote 900-held.md WITHOUT its mission loop, so it will run as an ordinary job. '
+        + 'Cancel that PRD now with scheduler_cancel_job.');
+    });
+
+    it('is a normal success when the existing PRD has a mission loop', async () => {
+      const r = await answer({ alreadyExisted: true, fileEcho: true, mission: true });
+      expect(r.isError).toBeUndefined();
+      expect(textOf(r)).toContain('PRD file written');
+    });
+  });
+
   describe('scheduler_update_prd', () => {
     it('passes the fields on, and a blank value to clear one', async () => {
       expect((await update({ waitsFor: 'a reply', waitUntil: '' })).isError).toBeUndefined();

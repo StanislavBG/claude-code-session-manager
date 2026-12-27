@@ -1356,6 +1356,8 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
     // The preflight actually written (null = no key) — the MCP server checks
     // it against what the caller sent, so a dropped key is never silent.
     preflight: input.preflight || null,
+    waitsFor: input.waitsFor || null,
+    waitUntil: input.waitUntil || null,
     mission: Boolean(input.mission),
     // Advisory only (PRD 1403 sizing warnings + gate-and-files-in-PRD-body
     // absent/none-gate warnings) — never blocks the write. See prdSizing.cjs
@@ -1576,7 +1578,8 @@ async function createPrdBatch(inputs, remote, opts = {}) {
         const w = await remote.writePrd(filenameSlug, body, p.input.cwd);
         if (!w?.ok) throw new Error(w?.error ?? 'write failed');
         written.push({ filenameSlug, path: w.path ?? null, cwd: p.input.cwd });
-        results.push({ slug: p.slug, nn, filename: `${filenameSlug}.md`, preflight: p.input.preflight || null, mission: Boolean(p.input.mission),
+        results.push({ slug: p.slug, nn, filename: `${filenameSlug}.md`, preflight: p.input.preflight || null,
+          waitsFor: p.input.waitsFor || null, waitUntil: p.input.waitUntil || null, mission: Boolean(p.input.mission),
           ...(stampReview.has(i) ? { planReview: 'required' } : {}),
           warnings: [...p.warnings, ...overlapWarnings[i], ...(stampReview.has(i) ? ['plan held for plan review before dispatch'] : [])] });
       } catch (e) {
@@ -1667,6 +1670,8 @@ function registerAdminRoute(adminHttp, remote) {
       gate: result.gate,
       files: result.files,
       preflight: result.preflight ?? null,
+      waitsFor: result.waitsFor ?? null,
+      waitUntil: result.waitUntil ?? null,
       mission: result.mission === true,
       warnings: result.warnings,
     });

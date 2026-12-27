@@ -126,6 +126,12 @@ const ScheduleJobSchema = z
     missionProgress: ScheduleJobMissionProgressSchema.optional(),
     // PRD frontmatter `missionParent` — the mission row that split this one off.
     missionParent: z.string().nullable().optional(),
+    // PRD frontmatter `waitsFor` / `waitUntil` (waitLimit.cjs): what the row's
+    // preflight waits for and the last local date (YYYY-MM-DD) it may wait.
+    waitsFor: z.string().nullable().optional(),
+    waitUntil: z.string().nullable().optional(),
+    // ISO time the row's wait ran out.
+    waitExpiredAt: z.string().nullable().optional(),
     statusHistory: z.array(ScheduleJobStatusHistoryEntrySchema).optional(),
     // PRD frontmatter `fixes` — the earlier PRDs this one repairs, copied onto
     // the row at discovery by reconcile() (validationQuality.cjs reads it).

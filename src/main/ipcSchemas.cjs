@@ -463,6 +463,11 @@ const RiskToolsSchema = z.array(z.string().min(1).max(200)).max(20);
 // every adminCreatePrds entry) and adminPrdFrontmatterPatch. One gate-syntax
 // command; its grammar is re-checked by the PRD library, not here.
 const PreflightSchema = z.string().max(500);
+// What that preflight waits for, and the last date it may wait — same three
+// users. Type and length only; lib/scheduler/waitLimit.cjs owns the rules (its
+// limits are tighter, so its clearer message is the one a caller sees).
+const WaitsForSchema = z.string().max(500);
+const WaitUntilSchema = z.string().max(40);
 // Wave-authoring decision (scheduler wave-disposition PRD), shared between
 // schedulerCreatePrd (authoring time) and adminPrdFrontmatterPatch (the
 // after-the-fact change path) so both can never disagree on what a valid
@@ -529,6 +534,8 @@ const schedulerCreatePrd = z.object({
   // preflight-api-schemas). Passed through unchanged; prdCreate.cjs owns the
   // grammar check and writes it as `preflight` frontmatter.
   preflight: PreflightSchema.optional(),
+  waitsFor: WaitsForSchema.optional(),
+  waitUntil: WaitUntilSchema.optional(),
   // The mission brief: a loose object here; lib/scheduler/missionBrief.cjs owns
   // its rules, applied by prdCreate.cjs. Create only, never patchable.
   mission: z.record(z.string(), z.unknown()).optional(),
@@ -762,6 +769,8 @@ const adminPrdFrontmatterPatch = z.object({
   riskTools: RiskToolsSchema.optional(),
   // Patchable after creation too, same shape as create (see PreflightSchema).
   preflight: PreflightSchema.optional(),
+  waitsFor: WaitsForSchema.optional(),
+  waitUntil: WaitUntilSchema.optional(),
 });
 
 const adminUpdatePrd = z.object({

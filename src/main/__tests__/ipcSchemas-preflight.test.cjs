@@ -50,3 +50,37 @@ test('create without preflight leaves it absent', () => {
   expect(r.success).toBe(true);
   expect('preflight' in r.data).toBe(false);
 });
+
+// The wait fields that go with preflight: type and length only here;
+// lib/scheduler/waitLimit.cjs owns the date and one-line rules.
+const WAIT = { waitsFor: 'Apple to approve the build', waitUntil: '2027-01-15' };
+const parseWith = {
+  create: (extra) => schemas.schedulerCreatePrd.safeParse({ ...basePrd, ...extra }),
+  'batch entry': (extra) => schemas.adminCreatePrds.safeParse({ prds: [{ ...basePrd, ...extra }] }),
+  update: (extra) => schemas.adminUpdatePrd.safeParse({ slug: '12-some-prd', frontmatter: { preflight: CMD, ...extra } }),
+};
+const dataOf = {
+  create: (r) => r.data,
+  'batch entry': (r) => r.data.prds[0],
+  update: (r) => r.data.frontmatter,
+};
+
+describe.each(Object.keys(parseWith))('%s schema waitsFor and waitUntil', (name) => {
+  test('accepts both and keeps them unchanged; a blank value passes', () => {
+    const r = parseWith[name](WAIT);
+    expect(r.success).toBe(true);
+    expect(dataOf[name](r)).toMatchObject(WAIT);
+    expect(dataOf[name](parseWith[name]({ waitsFor: '', waitUntil: '' }))).toMatchObject({ waitsFor: '', waitUntil: '' });
+  });
+  test('rejects a non-string and an over-long value', () => {
+    for (const key of ['waitsFor', 'waitUntil']) {
+      expect(parseWith[name]({ [key]: 42 }).success).toBe(false);
+      expect(parseWith[name]({ [key]: 'x'.repeat(501) }).success).toBe(false);
+    }
+  });
+  test('leaves absent fields absent, and still drops an unknown key', () => {
+    const r = parseWith[name]({ waitsFro: 'typo' });
+    expect(r.success).toBe(true);
+    for (const key of ['waitsFor', 'waitUntil', 'waitsFro']) expect(dataOf[name](r)).not.toHaveProperty(key);
+  });
+});

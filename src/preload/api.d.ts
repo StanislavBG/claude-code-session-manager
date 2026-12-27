@@ -1400,6 +1400,12 @@ export interface ScheduleJob {
   uncommittedSnapshot?: { sha: string; ref: string };
   /** Why a pending row is not being dispatched this tick (worktree cap, launch circuit breaker). */
   heldReason?: string;
+  /** What this row's preflight waits for, one plain line (PRD `waitsFor`). */
+  waitsFor?: string | null;
+  /** Last local date (YYYY-MM-DD) this row may wait (PRD `waitUntil`). */
+  waitUntil?: string | null;
+  /** ISO time the row's wait ran out. */
+  waitExpiredAt?: string | null;
   /** Set when this row's last dispatch never got a model turn (issue #11): the
    *  API's own message, and how many times in a row it has happened. Cleared
    *  by the next run that finalizes. */

@@ -27,7 +27,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { evaluateEpicSettle } = require('./epicSettle.cjs');
 const { buildSweepValidatorInput, isSweepValidatorSlug } = require('./epicSweepValidator.cjs');
-const { bareSlug } = require('../prd/depSlugResolve.cjs');
+const { bareSlug, makeDepResolver } = require('../prd/depSlugResolve.cjs');
 
 /**
  * Default active-index reader: the same on-disk file
@@ -151,6 +151,27 @@ function parkedAt(row) {
 }
 
 /**
+ * The row whose wait ran out and stopped `row` too, or null when `row` waited itself, that
+ * row is gone, or the dependencies form a cycle. One stop (stopExpiredWait in scheduler.cjs)
+ * gives all its rows the same waitExpiredAt, so an older stop of a dependency does not count.
+ */
+function expiredWaitRoot(row, resolver) {
+  const seen = new Set([row]);
+  const stoppedDeps = (r) => (Array.isArray(r.dependsOn) ? r.dependsOn : [])
+    .flatMap((d) => resolver.rowsForDep(d, r))
+    .filter((d) => d.waitExpiredAt === row.waitExpiredAt);
+  const queue = stoppedDeps(row);
+  for (const r of queue) { // grows while it is read
+    if (seen.has(r)) continue;
+    seen.add(r);
+    const next = stoppedDeps(r);
+    if (!next.length) return r;
+    queue.push(...next);
+  }
+  return null;
+}
+
+/**
  * What went wrong on a closed session after its floor: the later of its newest
  * digest and its close. Older records were settled by that digest or by whoever
  * closed the session. An item with no readable time (`t` NaN) counts as new.
@@ -166,7 +187,13 @@ function closedSessionNews({ epicId, cwd, state, verdicts }) {
   const newestEvent = (slug, matches) => events
     .filter((e) => e && typeof e.prdSlug === 'string' && bareSlug(e.prdSlug) === bareSlug(slug) && matches(e))
     .reduce((best, e) => (best && atMs(best.at) > atMs(e.at) ? best : e), null);
-  const rows = jobs.filter((r) => _rowInEpic(r, epicId) && (r.cwd == null || r.cwd === cwd));
+  const projectRows = jobs.filter((r) => r && (r.cwd == null || r.cwd === cwd));
+  const rows = projectRows.filter((r) => _rowInEpic(r, epicId));
+  const resolver = makeDepResolver(projectRows);
+  const expired = rows
+    .filter((r) => r.waitExpiredAt && r.status !== 'completed')
+    .map((r) => ({ r, root: expiredWaitRoot(r, resolver) }))
+    .sort((a, b) => Number(!!a.root) - Number(!!b.root)); // the jobs that waited come first
   const why = (text) => (oneLine(text) ? `: ${oneLine(text)}` : '');
 
   const items = [
@@ -182,9 +209,11 @@ function closedSessionNews({ epicId, cwd, state, verdicts }) {
       t: parkedAt(rows.find((r) => String(r.slug) === slug && r.status === 'needs_review')),
       reason: `PRD ${slug} stopped and needs review`,
     })),
-    ...rows.filter((r) => r.waitExpiredAt && r.status !== 'completed').map((r) => ({
+    ...expired.map(({ r, root }) => ({
       t: atMs(r.waitExpiredAt),
-      reason: `PRD ${r.slug} waited too long for its precondition`,
+      reason: root
+        ? `PRD ${r.slug} stopped because it was behind ${root.slug}, which waited too long`
+        : `PRD ${r.slug} waited too long for its precondition`,
     })),
     ...(Array.isArray(verdicts) ? verdicts : []).flatMap((v) => {
       const [first] = collectFindings([v], null);

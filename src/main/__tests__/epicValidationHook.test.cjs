@@ -710,6 +710,39 @@ describe('runEpicSettle on a closed session', () => {
     expect(deps.appendResponseEvent.mock.calls[0][3]).toEqual({ outcome: 'digest', digestKey: expect.any(String) });
   });
 
+  // A row as stopExpiredWait (scheduler.cjs) leaves it: one stop gives all its rows the same time, and none keeps preflightHold.
+  const stopped = (slug, error, over = {}, min = 40) => row(slug, 'failed', {
+    error, cancelledAt: at(min), waitExpiredAt: at(min), finishedAt: at(min),
+    statusHistory: [{ from: 'pending', to: 'failed', at: at(min), reason: error, source: 'scheduler:wait-expired' }],
+    ...over,
+  });
+  const waited = (slug, over, min) => stopped(slug, 'waited until the last date', { preflight: 'test -e a', ...over }, min);
+  const behind = (slug, dep, over) => stopped(slug, 'stopped because it depends on another PRD', { dependsOn: [dep], ...over });
+  const waitedText = (slug) => `PRD ${slug} waited too long for its precondition`;
+  const behindText = (slug, root) => `PRD ${slug} stopped because it was behind ${root}, which waited too long`;
+
+  test.each([
+    ['a direct wait', [waited('20-wait')], waitedText('20-wait')],
+    ['a direct wait with a finished dependency', [row('19-done', 'completed'), waited('20-wait', { dependsOn: ['done'] })], waitedText('20-wait')],
+    ['a direct wait after an older wait of its dependency', [waited('19-old', {}, 10), waited('20-wait', { dependsOn: ['19-old'] })], waitedText('20-wait')],
+    ['a dependent listed before the job that waited', [behind('21-next', 'wait'), waited('20-wait')], waitedText('20-wait')],
+    ['a dependent of a job in another session', [behind('21-next', '20-wait'), waited('20-wait', { epicId: 'epic-other' })], behindText('21-next', '20-wait')],
+    ['a dependent two steps behind, through another session',
+      [behind('22-last', '21-next'), behind('21-next', 'wait', { epicId: 'epic-other' }), waited('20-wait', { epicId: 'epic-other' })],
+      behindText('22-last', '20-wait')],
+    ['a dependent with its own preflight',
+      [behind('21-next', '20-wait', { preflight: 'test -e b' }), waited('20-wait', { epicId: 'epic-other' })], behindText('21-next', '20-wait')],
+    ['a dependent whose other dependency is finished',
+      [row('19-done', 'completed'), behind('21-next', '19-done', { dependsOn: ['19-done', '20-wait'] }), waited('20-wait', { epicId: 'epic-other' })],
+      behindText('21-next', '20-wait')],
+    ['a dependent of a job with no row', [behind('21-next', '20-wait')], waitedText('21-next')],
+    ['a dependent of a same-named job in another project', [behind('21-next', '20-wait'), waited('20-wait', { cwd: '/other' })], waitedText('21-next')],
+    ['a dependency cycle', [behind('21-next', '22-last'), behind('22-last', '21-next')], waitedText('21-next')],
+  ])('expired wait, %s: the reopen reason names the job that waited', async (_name, jobs, reason) => {
+    const { deps } = closedDeps([], { jobs });
+    expectReopened(deps, await run(deps), reason);
+  });
+
   test('a finding with no readable time is new and is named in the digest', async () => {
     const { deps } = closedDeps([digestEvent(20), checkin('12-x', 40), verdict('12-x', 'verified', 45)], {
       verdictFiles: [finding('x', null)],

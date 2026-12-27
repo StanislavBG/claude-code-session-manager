@@ -95,3 +95,35 @@ test('real store + real git: a chat-turn ingest leaves nothing visible to git', 
   expect(stored).toBe(path.join(cwd, 'session-manager-operations', 'artifacts', EPIC, 'shot.png'));
   assertGitInvisible(cwd, stored);
 });
+
+/** An active session whose own id differs from its chat's id. */
+function writeSession(cwd, id, claudeSessionId) {
+  const dir = path.join(cwd, 'session-manager-operations', 'prompt-sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  const row = { id, cwd, goalText: 'Two ids', claudeSessionId, status: 'active', tag: 'feature', createdAt: '2026-12-01T00:00:00.000Z' };
+  fs.writeFileSync(path.join(dir, 'active-index.json'), JSON.stringify({ sessions: { [id]: row }, events: {} }));
+}
+
+test('a chat whose id differs from its session: the file, event, producer and notice carry the session id', async () => {
+  const append = vi.spyOn(events, 'appendResponseEventWithReason').mockResolvedValue({ ok: true });
+  const cwd = gitProject(fs.realpathSync(tmp), 'two-ids-');
+  const chatId = '0b7e2f4c-9a1d-4c3e-8f2a-6d5b4c3a2f11';
+  const sessionEpicId = 'two-ids-session-ab12cd';
+  writeSession(cwd, sessionEpicId, chatId);
+  const srcDir = path.join(fs.realpathSync(tmp), 'staging-two-ids');
+  fs.mkdirSync(srcDir, { recursive: true });
+  fs.writeFileSync(path.join(srcDir, 'shot.png'), 'png-bytes');
+
+  const res = await chatRunner.__ingestChatArtifacts({ cwd, sessionId: chatId, srcDir });
+
+  const ops = path.join(cwd, 'session-manager-operations');
+  expect(res.published).toHaveLength(1);
+  expect(res.published[0].storedPath).toBe(path.join(ops, 'artifacts', sessionEpicId, 'shot.png'));
+  expect(res.published[0].entry.producer).toMatchObject({ epicId: sessionEpicId, sessionId: chatId });
+  expect(fs.existsSync(path.join(ops, 'artifacts', chatId))).toBe(false);
+  const log = fs.readFileSync(path.join(ops, 'events', sessionEpicId, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  expect(log.map((e) => e.kind)).toEqual(['artifact.published']);
+  expect(fs.existsSync(path.join(ops, 'events', chatId))).toBe(false);
+  expect(append).toHaveBeenCalledTimes(1);
+  expect(append.mock.calls[0][1]).toBe(sessionEpicId);
+});

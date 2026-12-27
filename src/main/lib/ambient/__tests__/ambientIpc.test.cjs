@@ -275,6 +275,22 @@ test('needs-input: addNeeds gets title and question trimmed to 140', async () =>
   expect(svc.say).toHaveBeenCalledWith('Fix login needs you.');
 });
 
+test('needs-input: epicId names the session, sessionId keys the 60 s limit', async () => {
+  const t = mkDesk();
+  t.service.setEnabled(true, { silent: true });
+  let fire;
+  const stamps = new Map();
+  const getEpicTitle = vi.fn(async (_cwd, id) => (id === 'epic-1' ? 'Fix login' : ''));
+  wireNeedsYou({ svc: t.service, onNeedsInput: (fn) => { fire = fn; return () => {}; }, getEpicTitle, now: () => 0, stamps });
+  await fire({ sessionId: 'chat-1', epicId: 'epic-1', cwd: '/p', text: 'A or B?' });
+  expect(getEpicTitle).toHaveBeenCalledWith('/p', 'epic-1');
+  expect(t.spoken).toContain('Fix login needs you.');
+  expect(t.service.status().needs).toEqual([{ epicId: 'epic-1', title: 'Fix login', question: 'A or B?' }]);
+  expect([...stamps.keys()]).toEqual(['chat-1']);
+  t.service.reportFocus('epic-1');
+  expect(t.service.status().needs).toEqual([]);
+});
+
 test('fit, set-mode, speak-state', async () => {
   const t = mk();
   expect(await t.call('ambient:fit', { width: 300, height: 400 })).toEqual({ ok: true, bounds: { x: 1, y: 2, width: 300, height: 400 } });

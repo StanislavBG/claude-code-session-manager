@@ -566,13 +566,14 @@ function chatArtifactsDir(sessionId) {
 }
 
 /**
- * Ingest a finished turn's staging folder into artifacts/<epic-id>/. An Epic chat's sessionId IS
- * its Epic id. Fire-and-forget: errors and skipped files are logged, never thrown.
+ * Ingest a finished turn's staging folder into artifacts/<epic-id>/. Takes the chat id; everything
+ * it publishes goes under epicIdForChat's id. Fire-and-forget: errors and skipped files are logged, never thrown.
  */
 function ingestChatArtifacts({ cwd, sessionId, srcDir }) {
+  const epicId = epicIdForChat(cwd, sessionId);
   let p;
   try {
-    p = artifactStore.ingestDir({ projectRoot: cwd, epicId: sessionId, srcDir, producer: { epicId: sessionId, sessionId } });
+    p = artifactStore.ingestDir({ projectRoot: cwd, epicId, srcDir, producer: { epicId, sessionId } });
   } catch (err) {
     p = Promise.reject(err);
   }
@@ -580,7 +581,7 @@ function ingestChatArtifacts({ cwd, sessionId, srcDir }) {
     for (const s of res?.skipped || []) console.error('[chatRunner] artifact not ingested', s.path, s.reason);
     // One 'artifact-ready' notice per ingest batch, only when something landed (never throws).
     if (res && Array.isArray(res.published) && res.published.length > 0) {
-      await postArtifactReadyNotice({ cwd, epicId: sessionId, entries: res.published });
+      await postArtifactReadyNotice({ cwd, epicId, entries: res.published });
     }
     return res;
   }).catch((err) => {
@@ -1940,13 +1941,13 @@ function noteTurnResult({ sessionId, silent, subtype, text }) {
   }
 }
 
-/** @type {Set<(e: { sessionId: string, cwd: string }) => void>} */
+/** @type {Set<(e: { sessionId: string, epicId: string, cwd: string, text: string }) => void>} */
 const needsInputListeners = new Set();
 
 /**
  * Subscribe to finished human-facing turns that end with the needs-input stop
  * signal. Returns an unsubscribe.
- * @param {(e: { sessionId: string, cwd: string, text: string }) => void} listener  text = the turn with the stop sentinel stripped
+ * @param {(e: { sessionId: string, epicId: string, cwd: string, text: string }) => void} listener  sessionId = the chat id; epicId = its session's id; text = the turn with the stop sentinel stripped
  */
 function onNeedsInput(listener) {
   if (typeof listener !== 'function') return () => {};
@@ -1966,8 +1967,9 @@ function noteNeedsInput({ sessionId, cwd, silent, origin, subtype, text }) {
     const split = splitStopSignal(text);
     if (!split) return;
     const body = split.answerBody;
+    const epicId = epicIdForChat(cwd, sessionId);
     for (const l of [...needsInputListeners]) {
-      try { l({ sessionId, cwd, text: body }); } catch { /* listener errors ignored */ }
+      try { l({ sessionId, epicId, cwd, text: body }); } catch { /* listener errors ignored */ }
     }
   } catch { /* never throws */ }
 }

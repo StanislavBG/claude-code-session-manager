@@ -36,20 +36,21 @@ function makePush(getWindows) {
 
 const ANNOUNCE_WINDOW_MS = 60_000;
 
-async function defaultGetEpicTitle(cwd, sessionId) {
+async function defaultGetEpicTitle(cwd, epicId) {
   const { getEpicRecord } = require('../epic/epicOutsideRead.cjs');
-  const rec = await getEpicRecord(cwd, { id: sessionId });
+  const rec = await getEpicRecord(cwd, { id: epicId });
   return rec && typeof rec.title === 'string' ? rec.title : '';
 }
 
 /**
  * While Ambient is on, say '<title> needs you.' when an Epic chat turn ends
  * asking the human a question. At most one announcement per sessionId per 60 s.
+ * sessionId is the chat id; epicId is the session's id, which the title and the needs entry go by.
  */
 function wireNeedsYou({ svc, onNeedsInput, getEpicTitle = defaultGetEpicTitle, now = () => Date.now(), stamps = new Map() }) {
   const last = stamps;
   const inFlight = new Set();
-  return onNeedsInput(async ({ sessionId, cwd, text }) => {
+  return onNeedsInput(async ({ sessionId, epicId = sessionId, cwd, text }) => {
     let marked = false;
     try {
       const st = svc.status();
@@ -62,10 +63,10 @@ function wireNeedsYou({ svc, onNeedsInput, getEpicTitle = defaultGetEpicTitle, n
       inFlight.add(sessionId);
       marked = true;
       let title = '';
-      try { title = String((await getEpicTitle(cwd, sessionId)) || '').trim(); } catch { title = ''; }
+      try { title = String((await getEpicTitle(cwd, epicId)) || '').trim(); } catch { title = ''; }
       if (typeof svc.addNeeds === 'function') {
         const question = String(text || '').trim().slice(0, 140);
-        try { svc.addNeeds({ epicId: sessionId, title: title || 'A session', question }); } catch { /* */ }
+        try { svc.addNeeds({ epicId, title: title || 'A session', question }); } catch { /* */ }
       }
       await svc.say(`${title || 'A session'} needs you.`);
       last.set(sessionId, now());

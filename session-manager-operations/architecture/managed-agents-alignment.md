@@ -131,6 +131,9 @@ exceptions are named in `CREDENTIAL_EXCEPTIONS`.
   `external.message` (`via: 'admin-api'`, `POST /admin/chat/send-prompt`, which agents also call). The
   relay is noted at the source and consumed once by `chatRunner.run()`; untagged external, scheduler,
   inbound-proposal and boot-recovery prompts log nothing. Auto-approval's human-prompt ledger is separate.
+- Folder names: the folders `events/` and `artifacts/` keep for a session carry the session's own id, never
+  its chat id (`claudeSessionId`); `epicIdForChat` in `chatRunner.cjs` maps one to the other. A folder named
+  after a chat id holds data from before this change (2026-12-26).
 - Why: state-snapshot watchers raced and lost transitions; an ordered log with a replay cursor cannot.
 
 ## Legality

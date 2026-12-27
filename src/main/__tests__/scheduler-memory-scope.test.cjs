@@ -154,7 +154,13 @@ realTest('real scope: sampling a running sleep gives peak > 0 and no oom kills',
     }
     expect(dir).not.toBeNull();
     const state = { cgroupDir: dir };
-    scheduler.sampleJobScope(state);
+    // The kernel may not have counted any memory yet on a busy machine, so sample until it has.
+    const sampleBy = Date.now() + 1000;
+    do {
+      scheduler.sampleJobScope(state);
+      if (state.peak > 0) break;
+      await new Promise((r) => setTimeout(r, 50));
+    } while (Date.now() < sampleBy);
     expect(state.peak).toBeGreaterThan(0);
     expect(state.oomKills).toBe(0);
   } finally {

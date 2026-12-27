@@ -28,5 +28,6 @@ describe('tailwind elev/hi colour aliases', () => {
     expect(ruleBody(css, '.bg-bg-elev')).toContain(elev)
     expect(ruleBody(css, '.hover\\:bg-elev:hover')).toContain(elev)
     expect(ruleBody(css, '.border-elev')).toContain(elev)
-  })
+    // One Tailwind build takes 4-5 s, right at the 5 s default, so a busy machine timed it out.
+  }, 30_000)
 })

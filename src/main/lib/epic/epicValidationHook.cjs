@@ -18,7 +18,9 @@
  * and the digest goes through the chat queue's pump, which does the same.
  *
  * Join-only: nothing here can create an Epic (epicMint.cjs's SINGLE-CREATOR
- * LAW). If no active authoring Epic exists, do nothing.
+ * LAW). A closed Epic is judged too: a clean result is only recorded on its
+ * archive, a bad one reopens that same Epic for the normal digest. If neither
+ * an active Epic nor a complete archive exists, do nothing.
  */
 
 const fs = require('node:fs');
@@ -109,15 +111,15 @@ function findingLines(findings) {
 /**
  * Flatten verdict records ({ prd, at, findings[] }) to digest findings, keeping
  * only verdicts saved after `sinceMs` (null = keep all). A verdict with no
- * parseable `at` is kept only when there is no previous digest.
+ * parseable `at` is kept only when there is no previous digest, or with `keepUndated`.
  */
-function collectFindings(verdicts, sinceMs) {
+function collectFindings(verdicts, sinceMs, { keepUndated = false } = {}) {
   const out = [];
   for (const v of Array.isArray(verdicts) ? verdicts : []) {
     if (!v || !Array.isArray(v.findings) || !v.findings.length) continue;
     if (sinceMs != null) {
       const t = typeof v.at === 'string' ? Date.parse(v.at) : NaN;
-      if (!Number.isFinite(t) || t <= sinceMs) continue;
+      if (Number.isFinite(t) ? t <= sinceMs : !keepUndated) continue;
     }
     for (const f of v.findings) {
       if (!f || typeof f !== 'object') continue;
@@ -133,6 +135,63 @@ function defaultReadVerdictFiles(cwd, epicId) {
   } catch {
     return [];
   }
+}
+
+function defaultReadClosedSession(cwd, epicId) {
+  return require('./archivedEpicEvents.cjs').readArchivedEpic(cwd, epicId);
+}
+
+const atMs = (at) => (typeof at === 'string' ? Date.parse(at) : NaN);
+
+/** When a parked row was parked (ms), or NaN: the same reading epicSettle.cjs uses for its own news rule. */
+function parkedAt(row) {
+  const hist = Array.isArray(row?.statusHistory) ? row.statusHistory : [];
+  const entry = hist.findLast((h) => h && h.to === row.status);
+  return [entry?.at, row?.finishedAt].map(atMs).find(Number.isFinite) ?? NaN;
+}
+
+/**
+ * What went wrong on a closed session after its floor: the later of its newest
+ * digest and its close. Older records were settled by that digest or by whoever
+ * closed the session. An item with no readable time (`t` NaN) counts as new.
+ * @returns {{ t: number, reason: string }[]} one sentence per bad item, worst kind first
+ */
+function closedSessionNews({ epicId, cwd, state, verdicts }) {
+  const { events, jobs, settle, session, archivedAt } = state;
+  const floor = Math.max(-Infinity, ...[
+    ...events.filter((e) => e && e.outcome === 'digest').map((e) => e.at),
+    session.completedAt, session.archivedAt, archivedAt,
+  ].map(atMs).filter(Number.isFinite));
+
+  const newestEvent = (slug, matches) => events
+    .filter((e) => e && typeof e.prdSlug === 'string' && bareSlug(e.prdSlug) === bareSlug(slug) && matches(e))
+    .reduce((best, e) => (best && atMs(best.at) > atMs(e.at) ? best : e), null);
+  const rows = jobs.filter((r) => _rowInEpic(r, epicId) && (r.cwd == null || r.cwd === cwd));
+  const why = (text) => (oneLine(text) ? `: ${oneLine(text)}` : '');
+
+  const items = [
+    ...settle.refuted.map(({ slug, reason }) => {
+      const e = newestEvent(slug, (x) => x.validation === 'refuted');
+      return { t: atMs(e?.at), reason: `check ${e?.prdSlug || slug} failed${why(reason)}` };
+    }),
+    ...settle.failed.map((slug) => ({
+      t: atMs(newestEvent(slug, (x) => x.outcome === 'failed')?.at),
+      reason: `PRD ${slug} failed`,
+    })),
+    ...settle.parked.map((slug) => ({
+      t: parkedAt(rows.find((r) => String(r.slug) === slug && r.status === 'needs_review')),
+      reason: `PRD ${slug} stopped and needs review`,
+    })),
+    ...rows.filter((r) => r.waitExpiredAt && r.status !== 'completed').map((r) => ({
+      t: atMs(r.waitExpiredAt),
+      reason: `PRD ${r.slug} waited too long for its precondition`,
+    })),
+    ...(Array.isArray(verdicts) ? verdicts : []).flatMap((v) => {
+      const [first] = collectFindings([v], null);
+      return first ? [{ t: atMs(v.at), reason: `check ${v.prd} found a problem${why(first.text)}` }] : [];
+    }),
+  ];
+  return items.filter((i) => !(i.t <= floor));
 }
 
 function buildSettledDigest(settle, { epicId, notValidatedReason, cwd, findings } = {}) {
@@ -203,11 +262,20 @@ const _rowInEpic = (r, epicId) => r && (r.epicId === epicId || r.sourcePromptId 
  * `sendPrompt(epicId, prompt, extra, { onStored })` may await onStored() once it has
  * stored the digest, before the send; the digest event is written then. Its fourth argument
  * also has `needsChat`: a stopped or held PRD, which the report-handler mission always hands back.
+ * A closed session (`readClosedSession`) adds 'closed-clean' (recorded, stays closed) and
+ * 'reopen-failed' (recorded without a mark, so the next settle tries again). Its deps:
+ * `onClosedClean({ cwd, epicId, settle, waitsLeft })` is awaited before the mark is written;
+ * `reopenSession({ cwd, epicId, reason })` fails by throwing or resolving false / { ok: false };
+ * `onReopenFailed({ cwd, epicId, reason, digest })` gets the digest that could not be sent.
  * `checkPreflight(row)` runs one untried row's preflight and records its hold.
  */
 async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
   const {
     readActiveIndex = defaultReadActiveIndex,
+    readClosedSession = defaultReadClosedSession,
+    reopenSession,
+    onClosedClean,
+    onReopenFailed,
     loadJobs = async () => [],
     loadHistory = async () => [],
     createPrd,
@@ -227,12 +295,19 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
 
     const readState = async () => {
       const index = readActiveIndex(cwd);
-      const session = index && index.sessions && index.sessions[epicId];
-      if (!session || session.status !== 'active') return null;
-      const events = (index.events && index.events[epicId]) || [];
+      let session = index && index.sessions && index.sessions[epicId];
+      let events = (index && index.events && index.events[epicId]) || [];
+      const closed = !session || session.status !== 'active';
+      let archivedAt = null;
+      if (closed) {
+        const archive = await readClosedSession(cwd, epicId);
+        if (!archive || !archive.session) return null;
+        ({ session, archivedAt = null } = archive);
+        events = archive.events || [];
+      }
       const jobs = (await loadJobs()) || [];
       const history = (await loadHistory()) || [];
-      return { events, jobs, history, settle: evaluateEpicSettle({ epicId, cwd, events, jobs, now: now() }) };
+      return { closed, session, archivedAt, events, jobs, history, settle: evaluateEpicSettle({ epicId, cwd, events, jobs, now: now() }) };
     };
     let state = await readState();
     if (!state) return { action: 'none', reason: 'epic-not-active' };
@@ -251,9 +326,14 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
       state = await readState();
       if (!state) return { action: 'none', reason: 'epic-not-active' };
     }
-    const { events, jobs, history, settle } = state;
+    const { events, jobs, history } = state;
+    let { settle } = state;
     if (!settle.settled) return { action: 'none', reason: 'not-settled' };
-    if (!settle.hasContent) return { action: 'none', reason: 'no-content' };
+    // An expired wait or a late finding is news the settle evaluator does not see.
+    const news = state.closed
+      ? closedSessionNews({ epicId, cwd, state, verdicts: await readVerdictFiles(cwd, epicId) })
+      : [];
+    if (!settle.hasContent && !news.length) return { action: 'none', reason: 'no-content' };
 
     // Macro builds (rows carrying macroId): the artifact check and gate are the
     // done-check; no sweep validator, no digest chat turn.
@@ -270,12 +350,14 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
 
     let newestDigest = null;
     for (const e of events) if (e && e.outcome === 'digest') newestDigest = e;
-    if (newestDigest && newestDigest.digestKey === settle.digestKey) {
+    // The key holds no times, so a second failure of the same PRD has the same key.
+    // Undated news never passes here: it would reopen the session on every settle.
+    const datedNews = news.some((n) => Number.isFinite(n.t));
+    if (newestDigest && newestDigest.digestKey === settle.digestKey && !datedNews) {
       return { action: 'none', reason: 'already-digested' };
     }
 
     let notValidatedReason = null;
-    let digestSettle = settle;
     if (settle.uncovered.length) {
       const swept = new Set();
       for (const r of [...jobs, ...history]) {
@@ -323,17 +405,71 @@ async function runEpicSettle({ cwd, epicId } = {}, deps = {}) {
       }
     }
 
-    let findings = [];
-    try {
-      const sinceMs = newestDigest ? Date.parse(newestDigest.at) : null;
-      findings = collectFindings(
-        (await readVerdictFiles(cwd, epicId)) || [],
-        sinceMs != null && Number.isFinite(sinceMs) ? sinceMs : null,
-      );
-    } catch (e) {
-      try { (log || console).error('[epicValidationHook] readVerdictFiles failed', epicId, e); } catch { /* noop */ }
+    const buildDigest = async () => {
+      let findings = [];
+      try {
+        const sinceMs = newestDigest ? Date.parse(newestDigest.at) : null;
+        findings = collectFindings(
+          (await readVerdictFiles(cwd, epicId)) || [],
+          sinceMs != null && Number.isFinite(sinceMs) ? sinceMs : null,
+          { keepUndated: state.closed },
+        );
+      } catch (e) {
+        try { (log || console).error('[epicValidationHook] readVerdictFiles failed', epicId, e); } catch { /* noop */ }
+      }
+      return buildSettledDigest(settle, { epicId, notValidatedReason, cwd, findings });
+    };
+
+    if (state.closed) {
+      if (!news.length && !settle.uncovered.length) {
+        try {
+          if (typeof onClosedClean === 'function') {
+            await onClosedClean({ cwd, epicId, settle, waitsLeft: settle.held.length > 0 });
+          }
+        } catch (e) {
+          try { (log || console).error('[epicValidationHook] onClosedClean failed', epicId, e); } catch { /* noop */ }
+          return { action: 'none', reason: 'closed-clean-failed' };
+        }
+        await appendResponseEvent(
+          cwd, epicId,
+          `Checked after the session closed: ${settle.verified.length} verified, nothing to fix`,
+          { outcome: 'digest', digestKey: settle.digestKey, allowArchived: true },
+        );
+        return { action: 'closed-clean' };
+      }
+      const reason = news.length
+        ? news[0].reason
+        : `PRD ${settle.uncovered[0].slug} was not checked: ${oneLine(notValidatedReason)}`;
+      let error = null;
+      let reopened = null;
+      try {
+        const res = await reopenSession({ cwd, epicId, reason });
+        if (res === false || (res && res.ok === false)) error = res.message || res.error || res.reason || 'refused';
+        else reopened = await readState();
+      } catch (e) {
+        error = e && e.message ? e.message : String(e);
+      }
+      if (!reopened || reopened.closed) {
+        const why = oneLine(error || 'the session is still closed');
+        try { (log || console).error('[epicValidationHook] reopen failed', epicId, why); } catch { /* noop */ }
+        try {
+          if (typeof onReopenFailed === 'function') {
+            await onReopenFailed({ cwd, epicId, reason, digest: await buildDigest() });
+          }
+        } catch (e) {
+          try { (log || console).error('[epicValidationHook] onReopenFailed failed', epicId, e); } catch { /* noop */ }
+        }
+        await appendResponseEvent(
+          cwd, epicId, `Checked after the session closed: ${reason}. It could not be reopened (${why})`,
+          { allowArchived: true },
+        );
+        return { action: 'reopen-failed' };
+      }
+      if (!reopened.settle.settled) return { action: 'none', reason: 'not-settled' };
+      settle = reopened.settle;
     }
-    const prompt = buildSettledDigest(digestSettle, { epicId, notValidatedReason, cwd, findings });
+
+    const prompt = await buildDigest();
     const mark = { outcome: 'digest', digestKey: settle.digestKey };
     const counts = `${settle.verified.length} verified, ${settle.refuted.length} refuted, ${settle.uncovered.length} not validated`;
     // The mark closes the settle window. A sender that stores the digest first calls

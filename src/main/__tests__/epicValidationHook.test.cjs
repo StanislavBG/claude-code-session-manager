@@ -578,6 +578,191 @@ describe('runEpicSettle with untried preflight rows', () => {
   });
 });
 
+// ─── a closed session is judged too ─────────────────────────────────────────
+
+describe('runEpicSettle on a closed session', () => {
+  const CLOSED_MIN = 30; // events before this minute are older than the close
+  const run = (deps) => runEpicSettle({ cwd: '/c', epicId: EPIC }, deps);
+  const digestEvent = (min, digestKey = 'old') => ({ id: 'd', kind: 'response', at: at(min), text: 'x', outcome: 'digest', digestKey });
+  const row = (slug, status, over = {}) => ({ slug, epicId: EPIC, cwd: '/c', status, ...over });
+  const finding = (prd, min, severity = 'Minor') => ({
+    prd, at: min == null ? null : at(min), findings: [{ severity, text: `finding of ${prd}`, file: 'a.cjs' }],
+  });
+
+  /** A closed session whose archive and queue live in `store`; reopenSession makes it active. */
+  function closedDeps(events, { jobs = [], verdictFiles = [], ...over } = {}) {
+    const store = { events: [...events], open: false };
+    const calls = [];
+    const deps = settleDeps([], {
+      readActiveIndex: vi.fn(() => (store.open ? settleIndex(store.events) : { sessions: {}, events: {} })),
+      readClosedSession: vi.fn(() => (store.open ? null : {
+        session: { id: EPIC, status: 'completed', completedAt: at(CLOSED_MIN) }, events: store.events, archivedAt: at(CLOSED_MIN),
+      })),
+      loadJobs: vi.fn(async () => jobs),
+      readVerdictFiles: vi.fn(() => verdictFiles),
+      reopenSession: vi.fn(async () => { calls.push('reopen'); store.open = true; return { ok: true }; }),
+      onClosedClean: vi.fn(async () => { calls.push('clean'); }),
+      onReopenFailed: vi.fn(async () => {}),
+      sendPrompt: vi.fn(async () => { calls.push('digest'); }),
+      appendResponseEvent: vi.fn(async (_cwd, _id, text, meta) => {
+        calls.push('event');
+        store.events.push({ id: `e${store.events.length}`, kind: 'response', at: new Date(NOW).toISOString(), text, ...meta });
+        return true;
+      }),
+      ...over,
+    });
+    return { deps, store, calls };
+  }
+
+  const expectClean = (deps, res) => {
+    expect(res).toEqual({ action: 'closed-clean' });
+    expect(deps.reopenSession).not.toHaveBeenCalled();
+    expect(deps.sendPrompt).not.toHaveBeenCalled();
+    expect(deps.onClosedClean).toHaveBeenCalledTimes(1);
+  };
+  const expectReopened = (deps, res, reason) => {
+    expect(res).toEqual({ action: 'digest-sent' });
+    expect(deps.reopenSession).toHaveBeenCalledTimes(1);
+    expect(deps.reopenSession).toHaveBeenCalledWith({ cwd: '/c', epicId: EPIC, reason });
+    expect(deps.sendPrompt).toHaveBeenCalledTimes(1);
+    expect(deps.onClosedClean).not.toHaveBeenCalled();
+  };
+
+  test('clean: onClosedClean first, then the mark on the archive, no digest; a second run does nothing', async () => {
+    const { deps, calls } = closedDeps([checkin('12-x', 40), verdict('12-x', 'verified', 45)]);
+    expectClean(deps, await run(deps));
+    expect(deps.readClosedSession).toHaveBeenCalledWith('/c', EPIC);
+    expect(calls).toEqual(['clean', 'event']);
+    expect(deps.onClosedClean).toHaveBeenCalledWith({
+      cwd: '/c', epicId: EPIC, settle: expect.objectContaining({ verified: ['x'] }), waitsLeft: false,
+    });
+    expect(deps.appendResponseEvent).toHaveBeenCalledWith(
+      '/c', EPIC, expect.any(String), { outcome: 'digest', digestKey: expect.any(String), allowArchived: true },
+    );
+    expect((await run(deps)).action).toBe('none');
+    expect(calls).toEqual(['clean', 'event']);
+  });
+
+  test('clean with a held row left says waitsLeft', async () => {
+    const { deps } = closedDeps([checkin('12-x', 40), verdict('12-x', 'verified', 45)], {
+      jobs: [row('13-wait', 'pending', { preflightHold: { attempts: 1 } })],
+    });
+    expectClean(deps, await run(deps));
+    expect(deps.onClosedClean.mock.calls[0][0].waitsLeft).toBe(true);
+  });
+
+  test('a throwing onClosedClean writes no mark, so the next settle calls it again', async () => {
+    const onClosedClean = vi.fn(async () => {}).mockRejectedValueOnce(new Error('busy'));
+    const { deps } = closedDeps([checkin('12-x', 40), verdict('12-x', 'verified', 45)], { onClosedClean });
+    expect((await run(deps)).action).toBe('none');
+    expect(deps.appendResponseEvent).not.toHaveBeenCalled();
+    expect(await run(deps)).toEqual({ action: 'closed-clean' });
+    expect(onClosedClean).toHaveBeenCalledTimes(2);
+  });
+
+  test('an old parked row, refutation, expiry and finding stay closed after a passing check', async () => {
+    const { deps } = closedDeps([
+      verdict('9-old', 'refuted', 10, 'PRD 9-old: refuted — no test'),
+      checkin('8-old', 11, { outcome: 'failed' }),
+      checkin('12-x', 40), verdict('12-x', 'verified', 45),
+    ], {
+      jobs: [
+        row('10-parked', 'needs_review', { finishedAt: at(12) }),
+        row('11-wait', 'pending', { preflightHold: { attempts: 1 }, waitExpiredAt: at(13) }),
+      ],
+      verdictFiles: [finding('old', 14, 'Critical')],
+    });
+    expectClean(deps, await run(deps));
+  });
+
+  test('a digest newer than the close moves the floor', async () => {
+    const { deps } = closedDeps([digestEvent(42), checkin('12-x', 43), verdict('12-x', 'verified', 45)], {
+      jobs: [row('10-parked', 'needs_review', { finishedAt: at(41) })],
+    });
+    expectClean(deps, await run(deps));
+  });
+
+  test('a cancelled-only change is recorded without reopening', async () => {
+    const { deps } = closedDeps([checkin('14-c', 40, { outcome: 'failed' })], {
+      jobs: [row('14-c', 'failed', { cancelledAt: at(40), verifierVerdict: 'cancelled', finishedAt: at(40) })],
+    });
+    const res = await run(deps);
+    expectClean(deps, res);
+    expect(deps.onClosedClean.mock.calls[0][0].settle.cancelled).toEqual(['14-c']);
+  });
+
+  test.each([
+    ['refuted', [checkin('12-x', 40), verdict('12-x', 'refuted', 45, 'PRD 12-x: refuted — no test')], {}, 'check 12-x failed: no test'],
+    ['failed', [checkin('12-x', 40, { outcome: 'failed' })], {}, 'PRD 12-x failed'],
+    ['parked', [], { jobs: [row('12-x', 'needs_review', { finishedAt: at(40) })] }, 'PRD 12-x stopped and needs review'],
+    ['parked with no readable time', [], { jobs: [row('12-x', 'needs_review')] }, 'PRD 12-x stopped and needs review'],
+    ['expired wait only', [], { jobs: [row('12-x', 'pending', { preflightHold: { attempts: 9 }, waitExpiredAt: at(40) })] },
+      'PRD 12-x waited too long for its precondition'],
+    ['minor finding', [checkin('12-x', 40), verdict('12-x', 'verified', 45)], { verdictFiles: [finding('x', 45)] },
+      'check x found a problem: finding of x'],
+  ])('bad (%s): reopened once, then the normal digest', async (_name, events, over, reason) => {
+    const { deps, calls } = closedDeps(events, over);
+    expectReopened(deps, await run(deps), reason);
+    expect(calls).toEqual(['reopen', 'digest', 'event']);
+    expect(deps.sendPrompt.mock.calls[0][1]).toContain('PLAN SETTLED');
+    expect(deps.appendResponseEvent.mock.calls[0][3]).toEqual({ outcome: 'digest', digestKey: expect.any(String) });
+  });
+
+  test('a finding with no readable time is new and is named in the digest', async () => {
+    const { deps } = closedDeps([digestEvent(20), checkin('12-x', 40), verdict('12-x', 'verified', 45)], {
+      verdictFiles: [finding('x', null)],
+    });
+    expectReopened(deps, await run(deps), 'check x found a problem: finding of x');
+    expect(deps.sendPrompt.mock.calls[0][1]).toContain('finding of x');
+  });
+
+  test('a second refutation of the same PRD reopens although the digest key is the same', async () => {
+    const refuted = (min) => [checkin('12-x', min), verdict('12-x', 'refuted', min + 1, 'x — no test')];
+    const first = closedDeps(refuted(40));
+    await run(first.deps);
+    const { digestKey } = first.deps.appendResponseEvent.mock.calls[0][3];
+    const { deps } = closedDeps([...refuted(10), digestEvent(20, digestKey), ...refuted(40)]);
+    expectReopened(deps, await run(deps), 'check 12-x failed: no test');
+  });
+
+  test('uncovered work gets one sweep validator without reopening', async () => {
+    const { deps } = closedDeps([checkin('12-x', 40)]);
+    expect((await run(deps)).action).toBe('sweep-queued');
+    expect(deps.createPrd).toHaveBeenCalledTimes(1);
+    for (const f of ['reopenSession', 'onClosedClean', 'sendPrompt', 'appendResponseEvent']) expect(deps[f]).not.toHaveBeenCalled();
+  });
+
+  test('uncovered work no sweep can take reopens the session', async () => {
+    const swept = closedDeps([checkin('12-x', 40)], {
+      jobs: [row('15-validate-sweep-202610150000', 'completed', { dependsOn: ['x'] })],
+    });
+    expectReopened(swept.deps, await run(swept.deps), 'PRD 12-x was not checked: a sweep validator already ran and did not check them');
+    expect(swept.deps.createPrd).not.toHaveBeenCalled();
+
+    const refused = closedDeps([checkin('12-x', 40)], { createPrd: vi.fn(async () => ({ ok: false, error: 'nope' })) });
+    expectReopened(refused.deps, await run(refused.deps), 'PRD 12-x was not checked: the validator could not be queued: nope');
+    expect(refused.deps.createPrd).toHaveBeenCalledTimes(1);
+    expect(refused.deps.sendPrompt.mock.calls[0][1]).toContain('Not validated (1)');
+  });
+
+  test.each([
+    ['ok:false', async () => ({ ok: false, message: 'no transcript' })],
+    ['a throw', async () => { throw new Error('no transcript'); }],
+  ])('a reopen that fails (%s) is reported and recorded without a mark, then tried again', async (_name, reopen) => {
+    const { deps } = closedDeps([checkin('12-x', 40), verdict('12-x', 'refuted', 45, 'x — no test')], { reopenSession: vi.fn(reopen) });
+    expect(await run(deps)).toEqual({ action: 'reopen-failed' });
+    expect(deps.onReopenFailed).toHaveBeenCalledWith({
+      cwd: '/c', epicId: EPIC, reason: 'check 12-x failed: no test', digest: expect.stringContaining('REFUTED (1)'),
+    });
+    expect(deps.appendResponseEvent).toHaveBeenCalledWith(
+      '/c', EPIC, expect.stringContaining('check 12-x failed: no test'), { allowArchived: true },
+    );
+    expect(deps.sendPrompt).not.toHaveBeenCalled();
+    await run(deps);
+    expect(deps.reopenSession).toHaveBeenCalledTimes(2);
+  });
+});
+
 // ─── digest routing: a cold chat's digest goes to a fresh session ───────────
 
 describe('runEpicSettle with sendEpicReport', () => {

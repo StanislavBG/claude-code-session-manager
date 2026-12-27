@@ -54,6 +54,9 @@ function freshModules() {
     jobWorktree: require('../../git/jobWorktree.cjs'),
     encodeCwd: require('../../util/encodeCwd.cjs').encodeCwd,
     needsYou: require('../../feedback-remote/needsYouStore.cjs'),
+    reports: require('../chatReportStore.cjs'),
+    heldTurns: require('../../scheduler/heldSchedulerTurns.cjs'),
+    replies: require('../../feedback-remote/pendingReplies.cjs'),
   };
 }
 
@@ -196,6 +199,53 @@ async function seed(m, { jobStatus = 'completed', chatId = CHAT } = {}) {
 }
 
 /**
+ * Seed the texts kept outside the project folder: a prompt typed in the Terminal view with a
+ * pasted text, a report, a held message, and a waiting and a delivered reply, for both sessions;
+ * also a reply that another project's session with the same id holds. Returns the files, and
+ * `left()`: what each file still holds.
+ */
+function seedMessages(m) {
+  const claude = path.join(home, '.claude');
+  const history = path.join(claude, 'history.jsonl');
+  const paste = (hash) => path.join(claude, 'paste-cache', `${hash}.txt`);
+  const typed = (sessionId, display, contentHash) => `${JSON.stringify({
+    display, pastedContents: { 1: { id: 1, type: 'text', contentHash } }, timestamp: 1, project: cwd, sessionId,
+  })}\n`;
+  const otherLine = typed(OTHER_CHAT, 'other prompt', 'bb22');
+  writeFile(history, typed(CHAT, MESSAGE, 'aa11') + otherLine);
+  writeFile(paste('aa11'), MESSAGE);
+  writeFile(paste('bb22'), 'other paste');
+
+  const reply = (replierCwd, yId, message) => m.replies.addPendingReply({
+    replierCwd, yId, message, outcome: 'done', appVersionAbove: '1.0.0', thread: { cwd: home, epicId: 'asker', claudeSessionId: 'asker' },
+  });
+  for (const [epicId, chat, text] of [[EPIC, CHAT, MESSAGE], [OTHER, OTHER_CHAT, 'other']]) {
+    m.reports.open({ cwd, epicId, sessionId: chat, kind: 'plan-settled', prompt: text, handlerSlug: `handler-${epicId}` });
+    m.heldTurns.defer({ tabId: chat, sessionId: chat, cwd, kind: 'plan-settled', prompt: text });
+    reply(cwd, epicId, text);
+    m.replies.markReplyDelivered(reply(cwd, epicId, text).id, { version: '1.0.1', result: { ok: true } });
+  }
+  reply(home, EPIC, 'other project');
+
+  const files = {
+    history, paste: paste('aa11'), otherPaste: paste('bb22'),
+    reports: m.schedulerPaths.chatReportsPath(), heldTurns: m.schedulerPaths.heldSchedulerTurnsPath(), replies: m.replies.ledgerPath(),
+  };
+  const entries = (file) => JSON.parse(fs.readFileSync(file, 'utf8')).entries;
+  const left = () => ({
+    history: fs.readFileSync(history, 'utf8'),
+    reports: entries(files.reports).map((e) => e.epicId),
+    heldTurns: entries(files.heldTurns).map((e) => e.tabId),
+    replies: entries(files.replies).map((e) => [e.replierCwd, e.yId, !!e.deliveredAt]),
+  });
+  const onlyOthers = {
+    history: otherLine, reports: [OTHER], heldTurns: [OTHER_CHAT],
+    replies: [[cwd, OTHER, false], [cwd, OTHER, true], [home, EPIC, false]],
+  };
+  return { files, left, onlyOthers };
+}
+
+/**
  * Seed what the jobs leave outside the project: both worktree folders, a run with only
  * meta.json, a run in the project folder, an investigation without meta.json, and the
  * same for the other session. Also mission rounds and records, files with no meta.json and
@@ -327,6 +377,7 @@ test('purge removes every artifact and leaves only a content-free audit tombston
   const m = freshModules();
   const s = await seed(m);
   const jobs = seedJobs(m);
+  const messages = seedMessages(m);
   const asserted = vi.spyOn(m.ops, 'assertOpsWrite');
   const conversation = (id) => [m.transcript.transcriptPathFor(cwd, id), m.transcript.transcriptMarkdownPathFor(cwd, id)];
   const otherConversation = conversation(OTHER).map((f) => fs.readFileSync(f, 'utf8'));
@@ -384,6 +435,16 @@ test('purge removes every artifact and leaves only a content-free audit tombston
   expect(ofKind('chat-folder')).toEqual(chatFolders(EPIC, CHAT));
   for (const dir of chatFolders(EPIC, CHAT)) expect(fs.existsSync(dir), dir).toBe(false);
   for (const dir of chatFolders(OTHER, OTHER_CHAT)) expect(fs.existsSync(path.join(dir, 'a.txt')), dir).toBe(true);
+
+  // Its typed prompts, reports, held messages and replies are gone, waiting ones too; everyone else's stay.
+  const { files: kept } = messages;
+  expect(ofKind('prompt-history')).toEqual([kept.history]);
+  expect(ofKind('pasted-text')).toEqual([kept.paste]);
+  expect(ofKind('scheduler-messages')).toEqual([kept.reports, kept.heldTurns]);
+  expect(ofKind('held-replies')).toEqual([kept.replies]);
+  expect(messages.left()).toEqual(messages.onlyOthers);
+  expect(fs.existsSync(kept.paste)).toBe(false);
+  expect(fs.readFileSync(kept.otherPaste, 'utf8')).toBe('other paste');
 
   // Each artifact is gone.
   expect(fs.existsSync(m.ops.opsPath(cwd, 'prompt-sessions', `${EPIC}.json`))).toBe(false);
@@ -469,6 +530,31 @@ test('a failed note removal keeps the index row and writes no audit record, so t
   expect(await m.needsYou.listNeedsYou()).toEqual([s.otherNote]);
   expect(readIndex().sessions[EPIC]).toBeUndefined();
 });
+
+test.each(['history', 'reports', 'heldTurns', 'replies'])(
+  'a failed removal from the %s file keeps the index row and writes no audit record, so the purge can run again',
+  async (name) => {
+    const m = freshModules();
+    await seed(m);
+    const messages = seedMessages(m);
+    const file = messages.files[name];
+    const content = fs.readFileSync(file);
+    fs.rmSync(file);
+    fs.mkdirSync(file); // reading a folder fails with EISDIR
+    const run = () => m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
+
+    await expect(run()).rejects.toThrow(/EISDIR/);
+    const readIndex = () => JSON.parse(fs.readFileSync(m.ops.opsPath(cwd, 'prompt-sessions', 'active-index.json'), 'utf8'));
+    expect(readIndex().sessions[EPIC].claudeSessionId).toBe(CHAT);
+    expect(fs.existsSync(m.schedulerPaths.auditLogPath())).toBe(false);
+
+    fs.rmdirSync(file);
+    fs.writeFileSync(file, content);
+    expect((await run()).ok).toBe(true);
+    expect(messages.left()).toEqual(messages.onlyOthers);
+    expect(readIndex().sessions[EPIC]).toBeUndefined();
+  },
+);
 
 test('a session without notes, chat folders or job folders lists none and creates no folder', async () => {
   const m = freshModules();

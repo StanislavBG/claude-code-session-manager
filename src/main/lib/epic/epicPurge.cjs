@@ -35,6 +35,12 @@
  *      while the index row still exists, so it can be run again.  writer 'epics'
  *      Notes on Home: every item linked to the Epic in needs-you.json, in the scheduler
  *      home (needsYouStore.cjs removeEpicItems). A failure here stops the purge the same way.
+ *      Prompts typed in the Terminal view: the session's rows in ~/.claude/history.jsonl and
+ *      the pasted texts only they name (cliPromptHistory.cjs). Automatic reports and waiting
+ *      messages: its entries in chat-reports.json and held-scheduler-turns.json, in the
+ *      scheduler home (chatReportStore.cjs, heldSchedulerTurns.cjs). Replies between it and
+ *      other projects in pending-replies.json (pendingReplies.cjs); one still waiting is then
+ *      never sent. A failure in any of these stops the purge the same way.
  *   4. PRD sources + outcome records: scheduler/epics/<epicId>/ (prdOutcomeRecord.cjs
  *      layout), plan-records/<epicId>/, and the mission records (brief, round notes,
  *      evidence) in scheduler/missions/<epicId>/ (missionStore.cjs). writer 'scheduler'
@@ -88,6 +94,11 @@
  *   - Tasks, notes and other sessions that mention the session.
  *   - transcripts of earlier attempts of a job whose run record is already gone: nothing
  *     names them any more.
+ *   - ambient-audit.jsonl and ambient-audit.1.jsonl (spoken and typed Ambient text): their rows
+ *     carry no session id, so none can be matched to a session. The log rolls over at 1 MB.
+ *   - files with ids or consent records only: external-refs.json, task-switches.json,
+ *     video-script-runs.json, video-script-switches.json, remote-services.json, and the error
+ *     logs in the ops folder logs/.
  */
 
 const fs = require('node:fs');
@@ -102,6 +113,7 @@ const PURGE_AUTHORITY_IPC = 'ipc:promptSessions:purge-epic';
 /** Every artifact kind a purge can remove, in purge order. */
 const PURGE_ARTIFACT_KINDS = Object.freeze([
   'cli-transcript', 'chat-folder', 'job-transcript', 'job-folder', 'run-log', 'history-rows', 'exchange-rows', 'home-note',
+  'prompt-history', 'pasted-text', 'scheduler-messages', 'held-replies',
   'prd-sources', 'plan-records', 'mission-record', 'artifacts', 'event-log', 'agent-snapshot', 'pasted-image', 'conversation',
   'archived-transcript', 'epic-json', 'index-row',
 ]);
@@ -260,6 +272,25 @@ async function purgeHomeNotes(cwd, epicId, ledger) {
   const { removeEpicItems } = require('../feedback-remote/needsYouStore.cjs');
   const { removed, file } = await removeEpicItems({ cwd, epicId, dryRun: ledger.dryRun });
   if (removed > 0) ledger.add('home-note', file);
+}
+
+/** Remove the prompts typed in the Terminal view; rejects when that fails, which stops the purge. */
+async function purgePromptHistory(ids, ledger) {
+  const { removeSessionPrompts } = require('../claude/cliPromptHistory.cjs');
+  const { rows, file, pastes } = await removeSessionPrompts({ ids, dryRun: ledger.dryRun });
+  if (rows > 0) ledger.add('prompt-history', file);
+  for (const paste of pastes) ledger.add('pasted-text', paste);
+}
+
+/** Remove the session's reports, held messages and replies; throws when that fails, which stops the purge. */
+function purgeStoredMessages(cwd, ids, ledger) {
+  const { dryRun } = ledger;
+  const record = (kind, { removed, file }) => { if (removed > 0) ledger.add(kind, file); };
+  record('scheduler-messages', require('./chatReportStore.cjs').removeForSession({ ids, dryRun }));
+  record('scheduler-messages', require('../scheduler/heldSchedulerTurns.cjs').removeForSession({ ids, dryRun }));
+  const isOther = otherProjectTest(cwd);
+  record('held-replies', require('../feedback-remote/pendingReplies.cjs')
+    .removeForSession({ ids, isThisProject: (dir) => !isOther(dir), dryRun }));
 }
 
 /** The scheduler runs dir, or null when there is no scheduler home. */
@@ -666,11 +697,14 @@ async function purgeEpic({ cwd, epicId, authority, dryRun = false } = /** @type 
   purgeJobTranscripts(cwd, slugs, jobRuns.sessions, ledger);
   purgeJobFolders(slugs, jobRuns, ledger);
 
-  // 2-3. Run logs + history rows (scheduler), exchanges rows (epics), notes on Home.
+  // 2-3. Run logs + history rows (scheduler), exchanges rows (epics), notes on Home, typed
+  //      prompts, reports, held messages and replies.
   purgeRunLogs(jobRuns.files, ledger);
   purgeHistoryRows(cwd, epicId, slugs, ledger);
   await purgeExchangeRows(cwd, sid, ledger);
   await purgeHomeNotes(cwd, epicId, ledger);
+  await purgePromptHistory(folderIds, ledger);
+  purgeStoredMessages(cwd, folderIds, ledger);
 
   // 4. PRD sources + outcome records, plan records, mission records (scheduler).
   removeOwned(opsPath(cwd, 'scheduler', 'epics', epicId), 'scheduler', 'prd-sources', ledger);

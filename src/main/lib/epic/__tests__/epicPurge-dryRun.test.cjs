@@ -48,6 +48,9 @@ function freshModules() {
     jobWorktree: require('../../git/jobWorktree.cjs'),
     encodeCwd: require('../../util/encodeCwd.cjs').encodeCwd,
     needsYou: require('../../feedback-remote/needsYouStore.cjs'),
+    reports: require('../chatReportStore.cjs'),
+    heldTurns: require('../../scheduler/heldSchedulerTurns.cjs'),
+    replies: require('../../feedback-remote/pendingReplies.cjs'),
   };
 }
 
@@ -159,6 +162,53 @@ async function seed(m) {
   for (const dir of chatFolders(EPIC, CHAT, OTHER, OTHER_CHAT)) writeFile(path.join(dir, 'a.txt'), 'a\n');
   await m.needsYou.postSessionNote({ cwd, epicId: EPIC, sessionId: CHAT, step: 'my step' });
   await m.needsYou.postSessionNote({ cwd, epicId: OTHER, sessionId: OTHER_CHAT, step: 'other step' });
+}
+
+/**
+ * Seed the texts kept outside the project folder: a prompt typed in the Terminal view with a
+ * pasted text, a report, a held message, and a waiting and a delivered reply, for both sessions;
+ * also a reply that another project's session with the same id holds. Returns the files, and
+ * `left()`: what each file still holds.
+ */
+function seedMessages(m) {
+  const claude = path.join(home, '.claude');
+  const history = path.join(claude, 'history.jsonl');
+  const paste = (hash) => path.join(claude, 'paste-cache', `${hash}.txt`);
+  const typed = (sessionId, display, contentHash) => `${JSON.stringify({
+    display, pastedContents: { 1: { id: 1, type: 'text', contentHash } }, timestamp: 1, project: cwd, sessionId,
+  })}\n`;
+  const otherLine = typed(OTHER_CHAT, 'other prompt', 'bb22');
+  writeFile(history, typed(CHAT, 'my words', 'aa11') + otherLine);
+  writeFile(paste('aa11'), 'my words');
+  writeFile(paste('bb22'), 'other paste');
+
+  const reply = (replierCwd, yId, message) => m.replies.addPendingReply({
+    replierCwd, yId, message, outcome: 'done', appVersionAbove: '1.0.0', thread: { cwd: home, epicId: 'asker', claudeSessionId: 'asker' },
+  });
+  for (const [epicId, chat, text] of [[EPIC, CHAT, 'my words'], [OTHER, OTHER_CHAT, 'other']]) {
+    m.reports.open({ cwd, epicId, sessionId: chat, kind: 'plan-settled', prompt: text, handlerSlug: `handler-${epicId}` });
+    m.heldTurns.defer({ tabId: chat, sessionId: chat, cwd, kind: 'plan-settled', prompt: text });
+    reply(cwd, epicId, text);
+    m.replies.markReplyDelivered(reply(cwd, epicId, text).id, { version: '1.0.1', result: { ok: true } });
+  }
+  reply(home, EPIC, 'other project');
+
+  const files = {
+    history, paste: paste('aa11'), otherPaste: paste('bb22'),
+    reports: m.schedulerPaths.chatReportsPath(), heldTurns: m.schedulerPaths.heldSchedulerTurnsPath(), replies: m.replies.ledgerPath(),
+  };
+  const entries = (file) => JSON.parse(fs.readFileSync(file, 'utf8')).entries;
+  const left = () => ({
+    history: fs.readFileSync(history, 'utf8'),
+    reports: entries(files.reports).map((e) => e.epicId),
+    heldTurns: entries(files.heldTurns).map((e) => e.tabId),
+    replies: entries(files.replies).map((e) => [e.replierCwd, e.yId, !!e.deliveredAt]),
+  });
+  const onlyOthers = {
+    history: otherLine, reports: [OTHER], heldTurns: [OTHER_CHAT],
+    replies: [[cwd, OTHER, false], [cwd, OTHER, true], [home, EPIC, false]],
+  };
+  return { files, left, onlyOthers };
 }
 
 /**
@@ -293,6 +343,7 @@ test('dry run lists every artifact kind the real purge removes and leaves every 
   const m = freshModules();
   await seed(m);
   const jobs = seedJobs(m);
+  const messages = seedMessages(m);
   const before = snapshotTree();
 
   const dry = await m.purge.purgeEpic({ cwd, epicId: EPIC, dryRun: true });
@@ -327,6 +378,10 @@ test('dry run lists every artifact kind the real purge removes and leaves every 
   }
   expect(listed('chat-folder')).toEqual(chatFolders(EPIC, CHAT));
   expect(listed('home-note')).toEqual([m.schedulerPaths.needsYouPath()]);
+  expect(listed('prompt-history')).toEqual([messages.files.history]);
+  expect(listed('pasted-text')).toEqual([messages.files.paste]);
+  expect(listed('scheduler-messages')).toEqual([messages.files.reports, messages.files.heldTurns]);
+  expect(listed('held-replies')).toEqual([messages.files.replies]);
   // Each path once, also when two runs share a session id.
   expect(listed('job-transcript').sort()).toEqual([...jobs.gone.folders, ...jobs.gone.sessions].sort());
   expect(listed('run-log').sort()).toEqual([...jobs.gone.logs, ...[`${SLUG}.log`, `${SLUG}.meta.json`].map((n) => path.join(m.schedulerPaths.runsDir(), 'run-a', n))].sort());
@@ -343,12 +398,15 @@ test('dry run lists every artifact kind the real purge removes and leaves every 
   expect(sortArtifacts(real.artifacts)).toEqual(sortArtifacts(dry.artifacts));
   expect(real.counts).toEqual(dry.counts);
   expect([...real.removed].sort()).toEqual(dry.artifacts.map((a) => a.path).sort());
+  const rewritten = ['history-rows', 'exchange-rows', 'home-note', 'prompt-history', 'scheduler-messages', 'held-replies', 'index-row'];
   for (const a of dry.artifacts) {
-    if (['history-rows', 'exchange-rows', 'home-note', 'index-row'].includes(a.kind)) continue; // rewritten, not deleted
+    if (rewritten.includes(a.kind)) continue;
     expect(fs.existsSync(a.path), a.path).toBe(false);
   }
   for (const p of [...jobs.stay, ...chatFolders(OTHER, OTHER_CHAT)]) expect(fs.existsSync(p), p).toBe(true);
   expect((await m.needsYou.listNeedsYou()).map((it) => it.title)).toEqual(['other step']);
+  expect(messages.left()).toEqual(messages.onlyOthers);
+  expect(fs.existsSync(messages.files.otherPaste)).toBe(true);
 });
 
 test('dry run without any folder of a job or chat lists none and creates none', async () => {

@@ -4371,6 +4371,7 @@ export interface EpicRefreshAgentSnapshotPayload { cwd: string; epicId: string }
 export interface EpicPurgePayload { cwd: string; epicId: string; dryRun?: boolean }
 export type EpicPurgeArtifactKind =
   | 'cli-transcript' | 'chat-folder' | 'job-transcript' | 'job-folder' | 'run-log' | 'history-rows' | 'exchange-rows' | 'home-note'
+  | 'prompt-history' | 'pasted-text' | 'scheduler-messages' | 'held-replies'
   | 'prd-sources' | 'plan-records' | 'mission-record' | 'artifacts' | 'event-log' | 'agent-snapshot' | 'pasted-image' | 'conversation'
   | 'archived-transcript' | 'epic-json' | 'index-row'
 export interface EpicPurgeArtifact { kind: EpicPurgeArtifactKind; path: string }

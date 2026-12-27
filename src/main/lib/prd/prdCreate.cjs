@@ -36,6 +36,7 @@ const { isIncomplete, resolveChainTerminals, isValidPlanId, mintPlanId, resolveI
 const { splitFrontmatter, parsePrdFile, PRD_EFFORT_LEVELS, formatQuotedInlineList, formatMission, isValidMissionParent } = require('./prdFrontmatter.cjs');
 const { parseRule: parseToolRiskRule } = require('../claude/toolRiskMarks.cjs');
 const { normalizePreflight } = require('../scheduler/preflightCheck.cjs');
+const { normalizeWaitFields } = require('../scheduler/waitLimit.cjs');
 const { normalizeMissionBrief } = require('../scheduler/missionBrief.cjs');
 const { loadCraftNotes, listCraftNotes } = require('../scheduler/missionCraft.cjs');
 const { missionLoopReady, MISSION_LOOP_NOT_READY_ERROR } = require('../scheduler/missionLoopSwitch.cjs');
@@ -266,7 +267,7 @@ function isValidMacroId(id) {
 function buildPrdBody(input) {
   const {
     title, cwd, estimateMinutes, goal, acceptanceCriteria,
-    implementationNotes, outOfScope, sourcePromptId, sourceTabId, tag, agentType, dependsOn, quietMachine, disposition, deliverable, artifactPaths, planId, macroId, effort, voiceId, riskTools, preflight, planReview,
+    implementationNotes, outOfScope, sourcePromptId, sourceTabId, tag, agentType, dependsOn, quietMachine, disposition, deliverable, artifactPaths, planId, macroId, effort, voiceId, riskTools, preflight, waitsFor, waitUntil, planReview,
     gate, files, budgetExempt, fixes, mission, missionParent,
   } = input;
   // Structured criteria (prdCriteria.cjs): createPrd() normalizes once and
@@ -335,6 +336,9 @@ function buildPrdBody(input) {
   // Precondition command — validated by createPrd() via normalizePreflightField.
   // JSON-string form, matching prdFrontmatter.cjs's serializer.
   if (typeof preflight === 'string' && preflight) fmLines.push(`preflight: ${JSON.stringify(preflight)}`);
+  // What that preflight waits for, and until when — validated by createPrd() via normalizeWaitFields.
+  if (typeof waitsFor === 'string' && waitsFor) fmLines.push(`waitsFor: ${JSON.stringify(waitsFor)}`);
+  if (typeof waitUntil === 'string' && waitUntil) fmLines.push(`waitUntil: ${waitUntil}`);
   if (planReview === 'required') fmLines.push('planReview: required');
   if (quietMachine === true) fmLines.push('quietMachine: true');
   // Budget exemption is for a sweep validator that cannot be split further;
@@ -860,6 +864,12 @@ async function createPrdInner(input, remote, ctl, opts = {}) {
     const pf = normalizePreflightField(input.preflight);
     if (!pf.ok) return { ok: false, applied: false, status: 400, error: pf.error };
     input = { ...input, preflight: pf.value || undefined };
+  }
+  // waitsFor / waitUntil go with the preflight (waitLimit.cjs). Refused before NN allocation.
+  if (input.waitsFor !== undefined || input.waitUntil !== undefined) {
+    const wf = normalizeWaitFields(input);
+    if (!wf.ok) return { ok: false, applied: false, status: 400, error: wf.error };
+    input = { ...input, waitsFor: wf.waitsFor || undefined, waitUntil: wf.waitUntil || undefined };
   }
   // mission: before the gate check and NN allocation, since it settles agentType.
   if (input.mission !== undefined) {

@@ -25,6 +25,7 @@ const { pickStat, sameStat } = require('../lib/prd/prdListCache.cjs');
 const { parseFilesSection } = require('../lib/prd/prdGateFiles.cjs');
 const { reportDanglingAgentTypeOnce } = require('../lib/prd/prdAgentType.cjs');
 const { VOICE_ID_RE } = require('../lib/demo-video-kit/voiceLibrary.cjs');
+const { isCalendarDate } = require('../lib/scheduler/waitLimit.cjs');
 
 /**
  * Expand a PRD `cwd` value to an absolute path.
@@ -163,6 +164,9 @@ async function parsePrdRaw(filePath) {
     // Optional precondition command (preflightCheck.cjs); reconcile copies it
     // onto the queue row so spawnJob can hold the job while it exits non-zero.
     preflight: typeof fm.preflight === 'string' ? parsePreflightValue(rawFrontmatterValue(text, 'preflight')) : null,
+    // What the preflight waits for, and the last date it may wait (waitLimit.cjs).
+    waitsFor: typeof fm.waitsFor === 'string' ? parsePreflightValue(rawFrontmatterValue(text, 'waitsFor')) : null,
+    waitUntil: isCalendarDate(fm.waitUntil) ? fm.waitUntil : null,
     // A mission PRD's brief (one-line JSON object); null when absent or broken.
     mission: typeof fm.mission === 'string' ? parseMission(rawFrontmatterValue(text, 'mission')) : null,
     // Full slug of the mission PRD that split this one off (missionChildren.cjs).

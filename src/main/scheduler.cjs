@@ -282,6 +282,7 @@ const { appendAuditEvent } = auditLogModule;
 const heldSchedulerTurns = require('./lib/scheduler/heldSchedulerTurns.cjs');
 const autoStartedSession = require('./lib/feedback-remote/autoStartedSession.cjs');
 const preflightCheck = require('./lib/scheduler/preflightCheck.cjs');
+const waitLimit = require('./lib/scheduler/waitLimit.cjs');
 const missionStore = require('./lib/scheduler/missionStore.cjs');
 const { missionDir } = missionStore;
 const { buildFirstRoundSection, buildNextRoundPrompt, buildRestartPrompt, buildWakeSection, buildSplitRefusedSection, buildSavedWorkSection } = require('./lib/scheduler/missionPrompts.cjs');
@@ -19452,7 +19453,21 @@ const remote = {
           else fm.riskTools = riskTools;
           continue;
         }
+        if (key === 'waitsFor' || key === 'waitUntil') continue; // set below, once the preflight is known
         fm[key] = frontmatter[key];
+      }
+      // waitsFor / waitUntil: same validator createPrd uses, against the
+      // preflight as patched. A blank value removes the key; clearing the
+      // preflight removes both.
+      const wait = waitLimit.normalizeWaitFields({
+        preflight: fm.preflight, waitsFor: frontmatter.waitsFor, waitUntil: frontmatter.waitUntil,
+      });
+      if (!wait.ok) return { ok: false, error: wait.error };
+      const preflightCleared = frontmatter.preflight !== undefined && !waitLimit.hasPreflight(fm.preflight);
+      if (preflightCleared) delete fm.preflight;
+      for (const key of ['waitsFor', 'waitUntil']) {
+        if (wait[key]) fm[key] = wait[key];
+        else if (preflightCleared || frontmatter[key] !== undefined) delete fm[key];
       }
     }
     let newBody = body !== undefined ? body : origBody;

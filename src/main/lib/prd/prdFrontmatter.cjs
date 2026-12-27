@@ -24,6 +24,7 @@
 'use strict';
 
 const { PRD_WORK_TYPES } = require('./workTypeLibrary.cjs');
+const { isCalendarDate } = require('../scheduler/waitLimit.cjs');
 
 const PRD_TAG_VALUES = new Set(PRD_WORK_TYPES);
 
@@ -88,8 +89,8 @@ function splitFrontmatter(raw) {
  * only the scheduler writes it (lib/scheduler/missionChildren.cjs).
  */
 
-const RECOGNIZED_KEYS = new Set(['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'criteria', 'mission', 'missionParent', 'planReview']);
-const EMIT_ORDER = ['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'criteria', 'mission', 'missionParent', 'planReview'];
+const RECOGNIZED_KEYS = new Set(['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'waitsFor', 'waitUntil', 'criteria', 'mission', 'missionParent', 'planReview']);
+const EMIT_ORDER = ['title', 'cwd', 'estimateMinutes', 'parallelGroup', 'sourcePromptId', 'sourceTabId', 'tag', 'agentType', 'createdVia', 'issuedAt', 'dependsOn', 'fixes', 'quietMachine', 'disposition', 'planId', 'deliverable', 'artifactPaths', 'macroId', 'effort', 'voiceId', 'riskTools', 'preflight', 'waitsFor', 'waitUntil', 'criteria', 'mission', 'missionParent', 'planReview'];
 // Mirrors modelCatalog.cjs CATALOG_FLOOR.effortLevels. A closed set so the
 // value is always safe as a frontmatter line and as a --effort argv token.
 const PRD_EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
@@ -393,6 +394,16 @@ function applyKey(fm, key, after) {
       if (s) fm.preflight = s;
       return;
     }
+    case 'waitsFor': {
+      // What the preflight waits for (waitLimit.cjs); a JSON string, like preflight.
+      const s = parsePreflightValue(after);
+      if (s) fm.waitsFor = s;
+      return;
+    }
+    case 'waitUntil':
+      // Last date it may wait. A past date is kept: only setting one is refused.
+      if (isCalendarDate(v)) fm.waitUntil = v;
+      return;
   }
 }
 
@@ -440,7 +451,7 @@ function parsePrdFile(text) {
 
     if (RECOGNIZED_KEYS.has(key)) {
       applyKey(fm, key, after);
-      if (key === 'dependsOn' || key === 'artifactPaths' || key === 'fixes' || key === 'riskTools' || key === 'preflight' || key === 'criteria' || key === 'mission') {
+      if (key === 'dependsOn' || key === 'artifactPaths' || key === 'fixes' || key === 'riskTools' || key === 'preflight' || key === 'waitsFor' || key === 'criteria' || key === 'mission') {
         if (fm[key]) {
           if (!fm._raw) fm._raw = {};
           fm._raw[key] = { line, parsed: fm[key] };
@@ -520,7 +531,7 @@ function serializePrdFile(fm, body) {
       out.push(`${key}: ${formatQuotedInlineList(v)}`);
       continue;
     }
-    if (key === 'preflight') {
+    if (key === 'preflight' || key === 'waitsFor') {
       out.push(`${key}: ${JSON.stringify(String(v))}`);
       continue;
     }

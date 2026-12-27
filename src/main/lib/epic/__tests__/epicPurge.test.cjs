@@ -3,9 +3,9 @@
  *
  * Seeds every artifact an Epic leaves behind (Epic JSON + index row, archived
  * transcript, CLI JSONL, run logs, event log, outcome records, PRD sources,
- * agent snapshot, history rows) in a temp ops root + temp ~/.claude + temp
+ * agent snapshot, history rows, exchanges, folders named after its chat) in a temp ops root + temp ~/.claude + temp
  * scheduler home, purges, and proves no file anywhere still holds the Epic's
- * title, objective or transcript text.
+ * title, objective, transcript or published text.
  *
  * Run: timeout 300 npx vitest run src/main/lib/epic/__tests__/epicPurge.test.cjs
  */
@@ -19,9 +19,12 @@ const zlib = require('node:zlib');
 
 const EPIC = 'epic-purge-me';
 const OTHER = 'epic-keep-me';
+const CHAT = 'chat-of-purge-me';
+const OTHER_CHAT = 'chat-of-keep-me';
 const TITLE = 'Zebra-Quantum-Title-7f3a';
 const OBJECTIVE = 'Objective-Marmalade-Secret-91bc';
 const TRANSCRIPT = 'Transcript-Hidden-Words-55de';
+const PUBLISHED = 'Published-File-Words-c3d8';
 const SLUG = '4001-purge-me-thing';
 const OTHER_SLUG = '4002-keep-me-thing';
 
@@ -73,7 +76,7 @@ function writeFile(file, text) {
 }
 
 /** Seed every artifact for EPIC plus a control set for OTHER. Returns paths to check. */
-async function seed(m, { jobStatus = 'completed' } = {}) {
+async function seed(m, { jobStatus = 'completed', chatId = CHAT } = {}) {
   const { ops } = m;
   const wtDir = path.join(home, 'gone-worktree', EPIC);
 
@@ -81,11 +84,11 @@ async function seed(m, { jobStatus = 'completed' } = {}) {
   const theirs = await m.snap.writeAgentSnapshot(cwd, { name: 'architect', body: 'other persona' });
 
   const session = {
-    id: EPIC, claudeSessionId: EPIC, title: TITLE, objective: OBJECTIVE, cwd,
+    id: EPIC, claudeSessionId: chatId, title: TITLE, objective: OBJECTIVE, cwd,
     status: 'completed', agentSnapshotId: mine.id, worktree: { dir: wtDir },
   };
   const other = {
-    id: OTHER, claudeSessionId: OTHER, title: 'Other title', objective: 'other', cwd,
+    id: OTHER, claudeSessionId: OTHER_CHAT, title: 'Other title', objective: 'other', cwd,
     status: 'completed', agentSnapshotId: theirs.id,
   };
   writeFile(ops.opsPath(cwd, 'prompt-sessions', 'active-index.json'), JSON.stringify({
@@ -99,10 +102,10 @@ async function seed(m, { jobStatus = 'completed' } = {}) {
   m.archived.writeSidecar(cwd, EPIC, `{"text":"${TRANSCRIPT}"}\n`);
 
   const projects = path.join(home, '.claude', 'projects');
-  const cliMain = path.join(projects, m.encodeCwd(cwd), `${EPIC}.jsonl`);
-  const cliWt = path.join(projects, m.encodeCwd(wtDir), `${EPIC}.jsonl`);
-  const cliSub = path.join(projects, m.encodeCwd(cwd), EPIC, 'subagents', 'a.jsonl');
-  const cliOther = path.join(projects, m.encodeCwd(cwd), `${OTHER}.jsonl`);
+  const cliMain = path.join(projects, m.encodeCwd(cwd), `${CHAT}.jsonl`);
+  const cliWt = path.join(projects, m.encodeCwd(wtDir), `${CHAT}.jsonl`);
+  const cliSub = path.join(projects, m.encodeCwd(cwd), CHAT, 'subagents', 'a.jsonl');
+  const cliOther = path.join(projects, m.encodeCwd(cwd), `${OTHER_CHAT}.jsonl`);
   writeFile(cliMain, `{"message":"${TRANSCRIPT} ${OBJECTIVE}"}\n`);
   writeFile(cliWt, `{"message":"${TRANSCRIPT}"}\n`);
   writeFile(cliSub, `{"message":"${TRANSCRIPT}"}\n`);
@@ -110,6 +113,14 @@ async function seed(m, { jobStatus = 'completed' } = {}) {
 
   await m.events.appendEpicEvent(cwd, EPIC, { kind: 'epic.minted', summary: TITLE });
   await m.events.appendEpicEvent(cwd, OTHER, { kind: 'epic.minted', summary: 'other' });
+  await m.events.appendEpicEvent(cwd, CHAT, { kind: 'epic.minted', summary: OBJECTIVE });
+  await m.events.appendEpicEvent(cwd, OTHER_CHAT, { kind: 'epic.minted', summary: 'other chat' });
+
+  const exchanges = ops.opsPath(cwd, 'prompt-sessions', 'exchanges.jsonl');
+  const oldExchanges = path.join(home, '.claude', 'knowledge-log', 'exchanges', `${m.encodeCwd(cwd)}.jsonl`);
+  const myRow = JSON.stringify({ ts: '2026-01-01T00:00:00Z', sessionId: CHAT, cwd, prompt: OBJECTIVE, result: TRANSCRIPT });
+  const otherRow = JSON.stringify({ ts: '2026-01-01T00:00:01Z', sessionId: OTHER_CHAT, cwd, prompt: 'other', result: 'other' });
+  for (const f of [exchanges, oldExchanges]) writeFile(f, `${myRow}\n${otherRow}\n`);
 
   await m.outcome.writeOutcomeRecord({
     cwd, epicId: EPIC, slug: SLUG, verdict: 'completed', extra: { title: TITLE }, appendEvent: async () => {},
@@ -120,6 +131,8 @@ async function seed(m, { jobStatus = 'completed' } = {}) {
   writeFile(ops.opsPath(cwd, 'artifacts', EPIC, 'clip.mp4'), 'clip\n');
   writeFile(ops.opsPath(cwd, 'artifacts', EPIC, 'index.json'), JSON.stringify({ version: 1, entries: [{ name: 'clip.mp4', pinned: true }] }));
   writeFile(ops.opsPath(cwd, 'artifacts', OTHER, 'keep.png'), 'other\n');
+  writeFile(ops.opsPath(cwd, 'artifacts', CHAT, 'report.md'), `${PUBLISHED}\n`);
+  writeFile(ops.opsPath(cwd, 'artifacts', OTHER_CHAT, 'keep.md'), 'other chat\n');
 
   const runs = m.schedulerPaths.runsDir();
   writeFile(path.join(runs, 'run-a', `${SLUG}.log`), `${TRANSCRIPT}\n`);
@@ -142,7 +155,7 @@ async function seed(m, { jobStatus = 'completed' } = {}) {
     ],
   }));
 
-  return { mine, theirs, cliMain, cliWt, cliSub, cliOther, hist, legacy, runs };
+  return { mine, theirs, cliMain, cliWt, cliSub, cliOther, hist, legacy, runs, exchanges, oldExchanges, otherRow };
 }
 
 function walk(dir, out = []) {
@@ -173,6 +186,7 @@ test('purge removes every artifact and leaves only a content-free audit tombston
   expect(before).toContain(TITLE);
   expect(before).toContain(OBJECTIVE);
   expect(before).toContain(TRANSCRIPT);
+  expect(before).toContain(PUBLISHED);
 
   const res = await m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
   expect(res.ok).toBe(true);
@@ -183,6 +197,7 @@ test('purge removes every artifact and leaves only a content-free audit tombston
     expect(text, f).not.toContain(TITLE);
     expect(text, f).not.toContain(OBJECTIVE);
     expect(text, f).not.toContain(TRANSCRIPT);
+    expect(text, f).not.toContain(PUBLISHED);
   }
 
   // Each artifact is gone.
@@ -194,6 +209,9 @@ test('purge removes every artifact and leaves only a content-free audit tombston
   expect(fs.existsSync(m.ops.opsPath(cwd, 'plan-records', EPIC))).toBe(false);
   expect(fs.existsSync(m.ops.opsPath(cwd, 'artifacts', EPIC))).toBe(false);
   expect(fs.existsSync(m.ops.opsPath(cwd, 'artifacts', OTHER, 'keep.png'))).toBe(true);
+  expect(fs.existsSync(m.ops.opsPath(cwd, 'events', CHAT))).toBe(false);
+  expect(fs.existsSync(m.ops.opsPath(cwd, 'artifacts', CHAT))).toBe(false);
+  expect(res.artifacts.filter((a) => a.kind === 'exchange-rows').map((a) => a.path)).toEqual([s.exchanges, s.oldExchanges]);
   expect(fs.existsSync(path.join(s.runs, 'run-a', `${SLUG}.log`))).toBe(false);
   expect(fs.existsSync(path.join(s.runs, 'run-a', `${SLUG}.meta.json`))).toBe(false);
   expect(fs.existsSync(m.ops.opsPath(cwd, 'agents', 'snapshots', `${s.mine.id}.json`))).toBe(false);
@@ -211,6 +229,9 @@ test('purge removes every artifact and leaves only a content-free audit tombston
   expect(fs.existsSync(m.ops.opsPath(cwd, 'scheduler', 'epics', OTHER, 'prds', `${OTHER_SLUG}.md`))).toBe(true);
   expect(fs.existsSync(path.join(s.runs, 'run-a', `${OTHER_SLUG}.log`))).toBe(true);
   expect(fs.existsSync(m.ops.opsPath(cwd, 'agents', 'snapshots', `${s.theirs.id}.json`))).toBe(true);
+  expect(fs.existsSync(m.ops.opsPath(cwd, 'events', OTHER_CHAT, 'events.jsonl'))).toBe(true);
+  expect(fs.existsSync(m.ops.opsPath(cwd, 'artifacts', OTHER_CHAT, 'keep.md'))).toBe(true);
+  for (const f of [s.exchanges, s.oldExchanges]) expect(fs.readFileSync(f, 'utf8')).toBe(`${s.otherRow}\n`);
   const histRows = fs.readFileSync(s.hist, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   expect(histRows.map((r) => r.epicId)).toEqual([OTHER]);
 
@@ -222,6 +243,40 @@ test('purge removes every artifact and leaves only a content-free audit tombston
   expect(Object.keys(rec).sort()).toEqual(['at', 'epicId', 'kind']);
   expect(rec.epicId).toBe(EPIC);
   expect(new Date(rec.at).toISOString()).toBe(rec.at);
+});
+
+test('a failed exchanges removal keeps the index row and writes no audit record, so the purge can run again', async () => {
+  const m = freshModules();
+  const s = await seed(m);
+  const rows = fs.readFileSync(s.exchanges);
+  fs.rmSync(s.exchanges);
+  fs.mkdirSync(s.exchanges); // reading a folder rejects with EISDIR
+  const run = () => m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
+
+  await expect(run()).rejects.toThrow(/EISDIR/);
+  const readIndex = () => JSON.parse(fs.readFileSync(m.ops.opsPath(cwd, 'prompt-sessions', 'active-index.json'), 'utf8'));
+  expect(readIndex().sessions[EPIC].claudeSessionId).toBe(CHAT);
+  expect(fs.existsSync(m.schedulerPaths.auditLogPath())).toBe(false);
+
+  fs.rmdirSync(s.exchanges);
+  fs.writeFileSync(s.exchanges, rows);
+  expect((await run()).ok).toBe(true);
+  expect(fs.readFileSync(s.exchanges, 'utf8')).toBe(`${s.otherRow}\n`);
+  expect(readIndex().sessions[EPIC]).toBeUndefined();
+});
+
+test('a stored chat id that is a path removes no folder', async () => {
+  const m = freshModules();
+  await seed(m, { chatId: '../x' });
+  const outside = ['events', 'artifacts'].map((ns) => path.join(m.ops.opsPath(cwd, ns), '..', 'x', 'keep.txt'));
+  const cliOutside = path.join(home, '.claude', 'projects', 'x', 'keep.txt');
+  for (const f of [...outside, cliOutside]) writeFile(f, 'keep\n');
+
+  const res = await m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
+  expect(res.ok).toBe(true);
+  for (const f of [...outside, cliOutside]) expect(fs.existsSync(f), f).toBe(true);
+  expect(res.counts['event-log']).toBe(1);
+  expect(res.counts.artifacts).toBe(1);
 });
 
 test('refuses a non-human authority and touches nothing', async () => {

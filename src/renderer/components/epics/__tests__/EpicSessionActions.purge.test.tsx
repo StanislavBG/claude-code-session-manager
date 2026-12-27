@@ -154,6 +154,13 @@ describe('EpicSessionActions — Purge', () => {
     expect(realCalls()).toHaveLength(0)
   })
 
+  it('names the chat log and the published file folders in the confirm', async () => {
+    answer({ ok: true }, { ...DRY, total: 3, counts: { 'exchange-rows': 1, artifacts: 2 } })
+    const el = await mount(<EpicSessionActions epicId={EPIC} />)
+    await act(async () => { (q(el, 'epic-purge') as HTMLButtonElement).click() })
+    expect(q(el, 'epic-purge-count')!.textContent).toBe('3 artifacts will be deleted (1 chat log, 2 published file folders).')
+  })
+
   it('keeps confirm disabled until the dry-run count arrives', async () => {
     let release: (v: unknown) => void = () => {}
     purge.mockImplementation((p: { dryRun?: boolean }) =>

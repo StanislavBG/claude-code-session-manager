@@ -13,11 +13,17 @@
  *      (runLogRetention.cjs's scanRunEntries).
  *   3. History rows: the Epic's rows in the project history shard and the legacy
  *      global history file (queueHistory.cjs).                    writer 'scheduler'
+ *      Exchanges rows: the chat's rows (what the human wrote, what the agent
+ *      answered) in prompt-sessions/exchanges.jsonl and the old global store
+ *      (exchanges.cjs removeSessionExchanges). A failure here stops the purge
+ *      while the index row still exists, so it can be run again.  writer 'epics'
  *   4. PRD sources + outcome records: scheduler/epics/<epicId>/ (prdOutcomeRecord.cjs
  *      layout), and plan-records/<epicId>/.                       writer 'scheduler'
  *      Published artifacts: artifacts/<epicId>/ (artifactStore.cjs), pinned
  *      entries included — a purge removes everything.            writer 'artifacts'
  *   5. Event log: events/<epicId>/ (epicEventLog.cjs).           writer 'event-log'
+ *      Steps 4 and 5 also remove artifacts/<chat id>/ and events/<chat id>/: older
+ *      sessions stored both under their chat's id (claudeSessionId).
  *   6. Agent-snapshot refs: the Epic's pinned agents/snapshots/<id>.json when no
  *      other Epic or queue row still references it (agentSnapshot.cjs). writer 'agents'
  *   7. Archived transcript prompt-sessions/transcripts-archive/<epicId>.jsonl.gz,
@@ -62,8 +68,8 @@ const PURGE_AUTHORITY_IPC = 'ipc:promptSessions:purge-epic';
 
 /** Every artifact kind a purge can remove, in purge order. */
 const PURGE_ARTIFACT_KINDS = Object.freeze([
-  'cli-transcript', 'run-log', 'history-rows', 'prd-sources', 'plan-records', 'artifacts',
-  'event-log', 'agent-snapshot', 'archived-transcript', 'epic-json', 'index-row',
+  'cli-transcript', 'run-log', 'history-rows', 'exchange-rows', 'prd-sources', 'plan-records',
+  'artifacts', 'event-log', 'agent-snapshot', 'archived-transcript', 'epic-json', 'index-row',
 ]);
 
 const EPIC_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -176,6 +182,13 @@ function purgeHistoryRows(cwd, epicId, slugs, ledger) {
     if (!ledger.dryRun) atomicFs.writeTextAtomicSync(file, keep.length ? `${keep.join('\n')}\n` : '');
     ledger.add('history-rows', file);
   }
+}
+
+/** Remove the chat's exchanges rows; rejects when that fails, which stops the purge. */
+async function purgeExchangeRows(cwd, sid, ledger) {
+  const { removeSessionExchanges } = require('../../exchanges.cjs');
+  const { files } = await removeSessionExchanges({ cwd, sessionId: sid, dryRun: ledger.dryRun });
+  for (const file of files) ledger.add('exchange-rows', file);
 }
 
 /** Every run-log file of the Epic's slugs. */
@@ -302,6 +315,8 @@ async function purgeEpic({ cwd, epicId, authority, dryRun = false } = /** @type 
     || (ownArchives.find((a) => a.session) || {}).session
     || {};
   const sid = typeof row.claudeSessionId === 'string' && row.claudeSessionId ? row.claudeSessionId : epicId;
+  // Names its folders may carry. The chat id is stored data, so check it before it becomes a path.
+  const folderIds = sid !== epicId && EPIC_ID_RE.test(sid) ? [epicId, sid] : [epicId];
   const snapshotId = typeof row.agentSnapshotId === 'string' ? row.agentSnapshotId : null;
 
   const ledger = makeLedger(isDryRun);
@@ -309,19 +324,20 @@ async function purgeEpic({ cwd, epicId, authority, dryRun = false } = /** @type 
   // 1. CLI transcripts — before the index row goes, since the candidate list reads it.
   purgeCliTranscripts(cwd, sid, ledger);
 
-  // 2-3. Run logs + history rows (scheduler).
+  // 2-3. Run logs + history rows (scheduler), exchanges rows (epics).
   const slugs = collectSlugs(cwd, epicId, jobs);
   purgeRunLogs(slugs, ledger);
   purgeHistoryRows(cwd, epicId, slugs, ledger);
+  await purgeExchangeRows(cwd, sid, ledger);
 
   // 4. PRD sources + outcome records, plan records (scheduler).
   removeOwned(opsPath(cwd, 'scheduler', 'epics', epicId), 'scheduler', 'prd-sources', ledger);
   removeOwned(opsPath(cwd, 'plan-records', epicId), 'scheduler', 'plan-records', ledger);
   // 4b. Published artifacts (artifacts), pinned entries too.
-  removeOwned(opsPath(cwd, 'artifacts', epicId), 'artifacts', 'artifacts', ledger);
+  for (const id of folderIds) removeOwned(opsPath(cwd, 'artifacts', id), 'artifacts', 'artifacts', ledger);
 
   // 5. Event log (event-log).
-  removeOwned(opsPath(cwd, 'events', epicId), 'event-log', 'event-log', ledger);
+  for (const id of folderIds) removeOwned(opsPath(cwd, 'events', id), 'event-log', 'event-log', ledger);
 
   // 6. Agent snapshot, only when nothing else still pins it (agents).
   if (snapshotId && /^[0-9a-f]{64}$/.test(snapshotId)

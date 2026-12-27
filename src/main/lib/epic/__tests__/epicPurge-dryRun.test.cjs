@@ -18,6 +18,8 @@ const path = require('node:path');
 
 const EPIC = 'epic-dry-run';
 const OTHER = 'epic-bystander';
+const CHAT = 'chat-dry-run';
+const OTHER_CHAT = 'chat-bystander';
 const SLUG = '4101-dry-run-thing';
 const OTHER_SLUG = '4102-bystander-thing';
 
@@ -75,10 +77,10 @@ async function seed(m) {
   const mine = await m.snap.writeAgentSnapshot(cwd, { name: 'dev-lead', body: 'dry-run persona' });
   const theirs = await m.snap.writeAgentSnapshot(cwd, { name: 'architect', body: 'other persona' });
   const session = {
-    id: EPIC, claudeSessionId: EPIC, title: 't', objective: 'o', cwd,
+    id: EPIC, claudeSessionId: CHAT, title: 't', objective: 'o', cwd,
     status: 'completed', agentSnapshotId: mine.id, worktree: { dir: wtDir },
   };
-  const other = { id: OTHER, claudeSessionId: OTHER, title: 'x', objective: 'x', cwd, status: 'completed', agentSnapshotId: theirs.id };
+  const other = { id: OTHER, claudeSessionId: OTHER_CHAT, title: 'x', objective: 'x', cwd, status: 'completed', agentSnapshotId: theirs.id };
   writeFile(ops.opsPath(cwd, 'prompt-sessions', 'active-index.json'), JSON.stringify({
     sessions: { [EPIC]: session, [OTHER]: other },
     events: { [EPIC]: [{ type: 'response', text: 'o' }], [OTHER]: [] },
@@ -89,13 +91,17 @@ async function seed(m) {
   m.archived.writeSidecar(cwd, EPIC, '{"text":"transcript"}\n');
 
   const projects = path.join(home, '.claude', 'projects');
-  writeFile(path.join(projects, m.encodeCwd(cwd), `${EPIC}.jsonl`), '{"m":1}\n');
-  writeFile(path.join(projects, m.encodeCwd(wtDir), `${EPIC}.jsonl`), '{"m":2}\n');
-  writeFile(path.join(projects, m.encodeCwd(cwd), EPIC, 'subagents', 'a.jsonl'), '{"m":3}\n');
-  writeFile(path.join(projects, m.encodeCwd(cwd), `${OTHER}.jsonl`), '{"m":4}\n');
+  writeFile(path.join(projects, m.encodeCwd(cwd), `${CHAT}.jsonl`), '{"m":1}\n');
+  writeFile(path.join(projects, m.encodeCwd(wtDir), `${CHAT}.jsonl`), '{"m":2}\n');
+  writeFile(path.join(projects, m.encodeCwd(cwd), CHAT, 'subagents', 'a.jsonl'), '{"m":3}\n');
+  writeFile(path.join(projects, m.encodeCwd(cwd), `${OTHER_CHAT}.jsonl`), '{"m":4}\n');
 
   await m.events.appendEpicEvent(cwd, EPIC, { kind: 'epic.minted', summary: 't' });
   await m.events.appendEpicEvent(cwd, OTHER, { kind: 'epic.minted', summary: 'x' });
+  await m.events.appendEpicEvent(cwd, CHAT, { kind: 'epic.minted', summary: 't' });
+  await m.events.appendEpicEvent(cwd, OTHER_CHAT, { kind: 'epic.minted', summary: 'x' });
+  writeFile(ops.opsPath(cwd, 'prompt-sessions', 'exchanges.jsonl'), [CHAT, OTHER_CHAT]
+    .map((sessionId) => `${JSON.stringify({ ts: '2026-01-01T00:00:00Z', sessionId, cwd, prompt: 'p', result: 'r' })}\n`).join(''));
   await m.outcome.writeOutcomeRecord({ cwd, epicId: EPIC, slug: SLUG, verdict: 'completed', appendEvent: async () => {} });
   writeFile(ops.opsPath(cwd, 'scheduler', 'epics', EPIC, 'prds', `${SLUG}.md`), '# t\n');
   writeFile(ops.opsPath(cwd, 'scheduler', 'epics', OTHER, 'prds', `${OTHER_SLUG}.md`), '# x\n');
@@ -103,6 +109,8 @@ async function seed(m) {
   writeFile(ops.opsPath(cwd, 'artifacts', EPIC, 'clip.mp4'), 'clip\n');
   writeFile(ops.opsPath(cwd, 'artifacts', EPIC, 'index.json'), JSON.stringify({ version: 1, entries: [{ name: 'clip.mp4', pinned: true }] }));
   writeFile(ops.opsPath(cwd, 'artifacts', OTHER, 'keep.png'), 'other\n');
+  writeFile(ops.opsPath(cwd, 'artifacts', CHAT, 'report.md'), 'report\n');
+  writeFile(ops.opsPath(cwd, 'artifacts', OTHER_CHAT, 'keep.md'), 'other\n');
 
   const runs = m.schedulerPaths.runsDir();
   writeFile(path.join(runs, 'run-a', `${SLUG}.log`), 'log\n');
@@ -164,8 +172,13 @@ test('dry run lists every artifact kind the real purge removes and leaves every 
   }
   expect(dry.total).toBe(dry.artifacts.length);
   for (const a of dry.artifacts) expect(fs.existsSync(a.path), a.path).toBe(true);
+  const listed = (kind) => dry.artifacts.filter((a) => a.kind === kind).map((a) => a.path);
+  expect(listed('exchange-rows')).toEqual([m.ops.opsPath(cwd, 'prompt-sessions', 'exchanges.jsonl')]);
+  for (const [kind, ns] of [['event-log', 'events'], ['artifacts', 'artifacts']]) {
+    expect(listed(kind)).toEqual([m.ops.opsPath(cwd, ns, EPIC), m.ops.opsPath(cwd, ns, CHAT)]);
+  }
   // The bystander's artifacts are never listed.
-  expect(dry.artifacts.some((a) => a.path.includes(OTHER) || a.path.includes(OTHER_SLUG))).toBe(false);
+  expect(dry.artifacts.some((a) => a.path.includes(OTHER) || a.path.includes(OTHER_CHAT) || a.path.includes(OTHER_SLUG))).toBe(false);
 
   // The real purge removes exactly what the dry run listed.
   const real = await m.purge.purgeEpic({ cwd, epicId: EPIC, authority: m.purge.PURGE_AUTHORITY_IPC });
@@ -175,7 +188,7 @@ test('dry run lists every artifact kind the real purge removes and leaves every 
   expect(real.counts).toEqual(dry.counts);
   expect([...real.removed].sort()).toEqual(dry.artifacts.map((a) => a.path).sort());
   for (const a of dry.artifacts) {
-    if (a.kind === 'history-rows' || a.kind === 'index-row') continue; // rewritten, not deleted
+    if (['history-rows', 'exchange-rows', 'index-row'].includes(a.kind)) continue; // rewritten, not deleted
     expect(fs.existsSync(a.path), a.path).toBe(false);
   }
 });

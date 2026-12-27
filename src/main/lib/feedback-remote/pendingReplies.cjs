@@ -16,8 +16,8 @@
  * A missing or unreadable file reads as empty. Writes go through
  * util/atomicFs.cjs.
  *
- * Single writer: crossProjectReply.cjs is the ONLY caller of addPendingReply
- * and markReplyDelivered; everything else reads.
+ * Single writer: crossProjectReply.cjs is the ONLY caller of addPendingReply,
+ * replacePendingReply and markReplyDelivered; everything else reads.
  */
 
 const crypto = require('node:crypto');
@@ -149,6 +149,21 @@ function addPendingReply(entry) {
   return built;
 }
 
+/**
+ * Swap one waiting entry for a new one (new id, same place) in a single write.
+ * Returns the new entry, or null — nothing written — when `id` is unknown,
+ * belongs to another thread than `entry`, or is already delivered or given up.
+ */
+function replacePendingReply(id, entry) {
+  const built = buildEntry(entry);
+  const entries = readEntries();
+  const idx = entries.findIndex((e) => e.id === id && isPendingForThread(e, built.replierCwd, built.yId));
+  if (idx < 0) return null;
+  entries[idx] = built;
+  writeEntries(entries);
+  return built;
+}
+
 function listDueReplies(appVersion) {
   return selectDue(readEntries(), appVersion);
 }
@@ -200,6 +215,7 @@ function markReplyDelivered(id, { version, result } = {}) {
 
 module.exports = {
   addPendingReply,
+  replacePendingReply,
   listDueReplies,
   countPendingForThread,
   listPendingForThread,

@@ -51,14 +51,14 @@ function startFakeAdminServer(body) {
   });
 }
 
-async function setup(body, env, { appVersion } = {}) {
+async function setup(body, env, { appVersion, features } = {}) {
   const homeDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'sm-mcp-reply-'));
   tmpDirs.push(homeDir);
   const { server, requests } = await startFakeAdminServer(body);
   servers.push(server);
   const tokenPath = path.join(homeDir, '.claude', 'session-manager', 'admin-api.json');
   await fsp.mkdir(path.dirname(tokenPath), { recursive: true });
-  await fsp.writeFile(tokenPath, JSON.stringify({ port: server.address().port, token: 't', ...(appVersion ? { appVersion } : {}) }), 'utf8');
+  await fsp.writeFile(tokenPath, JSON.stringify({ port: server.address().port, token: 't', ...(appVersion ? { appVersion } : {}), ...(features ? { features } : {}) }), 'utf8');
   savedEnv = {};
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
   for (const k of ENV_KEYS) delete process.env[k];
@@ -248,6 +248,27 @@ test('a held request the app delivered at once is flagged', async () => {
   const text = r.content[0].text;
   expect(text).toMatch(/delivered the reply immediately instead of holding it/);
   expect(text).toContain("'delivered'");
+});
+
+// An app that does not know replaceHeld would drop it and hold a SECOND reply.
+test.each([[undefined], [['mission-loop']]])('replaceHeld on an app with features %j is refused before any request', async (features) => {
+  const { handleCallTool, requests } = await setup({ ok: true, delivery: 'scheduled' }, { SM_CHAT_SESSION_ID: 's' }, { appVersion: '0.165.0', features });
+  const r = await call(handleCallTool, { ...HELD, replaceHeld: true });
+  expect(r.isError).toBe(true);
+  expect(r.content[0].text).toMatch(/^refused:.*v0\.165\.0.*replaceHeld.*second/);
+  expect(requests).toHaveLength(0);
+});
+
+test('replaceHeld is described, and forwarded to an app that lists the feature', async () => {
+  const { handleCallTool, requests, TOOLS } = await setup({ ok: true, delivery: 'scheduled' }, { SM_CHAT_SESSION_ID: 's' }, { appVersion: '0.166.0', features: ['replace-held-reply'] });
+  const prop = TOOLS.find((t) => t.name === 'feedback_reply').inputSchema.properties.replaceHeld;
+  expect(prop).toMatchObject({ type: 'boolean', description: expect.stringMatching(/waiting reply/) });
+  const r = await call(handleCallTool, { ...HELD, replaceHeld: true });
+  expect(r.isError).toBeFalsy();
+  expect(requests).toHaveLength(1);
+  expect(requests[0].body).toMatchObject({ replaceHeld: true, deliverWhen: HELD.deliverWhen });
+  const { MCP_TOOL_CATALOG, composeDescription } = require('../lib/mcpToolCatalog.cjs');
+  expect(composeDescription(MCP_TOOL_CATALOG.find((e) => e.name === 'feedback_reply'))).toMatch(/replaceHeld/);
 });
 
 test('catalog says deliverWhen needs v0.142.0 or later; summary unchanged', () => {

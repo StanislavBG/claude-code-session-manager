@@ -223,3 +223,28 @@ test('pendingReplies keeps exactly the commits replyClaims.isCommitHash accepts'
   }
   expect([...new Set(kept)]).toEqual(expected);
 });
+
+test('replacePendingReply swaps a waiting entry in place under a new id', () => {
+  const other = ledger.addPendingReply(entry({ yId: 'other' }));
+  const old = ledger.addPendingReply(entry({ sentAtScheduling: 2 }));
+  const built = ledger.replacePendingReply(old.id, entry({ message: 'New.', sentAtScheduling: 2 }));
+  expect(built).toMatchObject({ message: 'New.', sentAtScheduling: 2, deliveredAt: null });
+  expect(built.id).not.toBe(old.id);
+  const onDisk = JSON.parse(fs.readFileSync(ledger.ledgerPath(), 'utf8')).entries;
+  expect(onDisk).toEqual([other, built]);
+});
+
+test('replacePendingReply leaves the ledger alone for an unknown, foreign, delivered or given-up entry', () => {
+  const foreign = ledger.addPendingReply(entry({ yId: 'other' }));
+  const sent = ledger.addPendingReply(entry());
+  const gone = ledger.addPendingReply(entry());
+  ledger.markReplyDelivered(sent.id, { version: '0.142.0', result: { ok: true } });
+  for (let i = 0; i < ledger.MAX_DELIVERY_ATTEMPTS; i++) {
+    ledger.markReplyDelivered(gone.id, { version: '0.142.0', result: { ok: false, error: 'x' } });
+  }
+  const before = fs.readFileSync(ledger.ledgerPath(), 'utf8');
+  for (const id of ['nope', foreign.id, sent.id, gone.id]) {
+    expect(ledger.replacePendingReply(id, entry({ message: 'New.' }))).toBeNull();
+  }
+  expect(fs.readFileSync(ledger.ledgerPath(), 'utf8')).toBe(before);
+});

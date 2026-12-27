@@ -997,6 +997,152 @@ test('deliverWhen: an identical scheduled retry returns the held entry without a
   });
 });
 
+const heldInput = (b, message, over = {}) => input(b, { message, deliverWhen: { appVersionAbove: '0.141.0' }, ...over });
+
+test('replaceHeld: swaps the one waiting reply for the new one, same slot, audited with both ids', async () => {
+  await withSchedulerHome(async (home) => {
+    const { b } = await setup();
+    const d = deps('sent');
+    expect((await sendFeedbackReply(input(b, { message: 'live first' }), d)).ok).toBe(true);
+    await sendFeedbackReply(heldInput(b, 'Old text {version}.', { asksLiveCheck: true }), d);
+    const [old] = readLedger(home);
+    const r = await sendFeedbackReply(heldInput(b, 'New text {version}.', {
+      outcome: 'blocked', referencePaths: ['src/new.cjs'], deliverWhen: { appVersionAbove: '0.150.0' }, replaceHeld: true,
+    }), d);
+    const ledger = readLedger(home);
+    expect(ledger).toHaveLength(1);
+    expect(r).toEqual({
+      ok: true, delivery: 'scheduled', id: ledger[0].id, replacedId: old.id,
+      deliverWhen: { appVersionAbove: '0.150.0' }, repliesUsed: 2, repliesLeft: MAX_REPLIES_PER_THREAD - 2,
+    });
+    expect(ledger[0].id).not.toBe(old.id);
+    expect(ledger[0]).toMatchObject({
+      message: 'New text {version}.', outcome: 'blocked', referencePaths: ['src/new.cjs'], appVersionAbove: '0.150.0',
+      sentAtScheduling: 2, attempts: 0, deliveredAt: null, thread: old.thread, ySource: old.ySource,
+    });
+    expect(ledger[0].hash).not.toBe(old.hash);
+    expect(ledger[0]).not.toHaveProperty('asksLiveCheck');
+    expect(d.calls).toHaveLength(1);
+    expect(d.audits.at(-1)).toEqual({
+      kind: 'cross-project-reply-replaced',
+      fields: expect.objectContaining({ fromEpicId: 'psess-y', replacedId: old.id, id: ledger[0].id, appVersionAbove: '0.150.0' }),
+    });
+  });
+});
+
+test('replaceHeld: the same text with other commits is replaced, not answered as an identical retry', async () => {
+  await withSchedulerHome(async (home) => {
+    const { b } = await setup();
+    fs.writeFileSync(path.join(b, 'package.json'), JSON.stringify({ name: 'claude-code-session-manager' }));
+    const d = deps('sent');
+    await sendFeedbackReply(heldInput(b, 'Live in {version}.', { release: { commits: ['abc1234'] } }), d);
+    const r = await sendFeedbackReply(heldInput(b, 'Live in {version}.', { release: { commits: ['def5678'] }, replaceHeld: true }), d);
+    expect(r).toMatchObject({ ok: true, repliesUsed: 1 });
+    expect(r.alreadyScheduled).toBeUndefined();
+    expect(readLedger(home).map((e) => e.commits)).toEqual([['def5678']]);
+  });
+});
+
+test('replaceHeld: works at the reply cap', async () => {
+  await withSchedulerHome(async (home) => {
+    const { b } = await setup();
+    const d = deps('sent');
+    for (let i = 1; i < MAX_REPLIES_PER_THREAD; i++) await sendFeedbackReply(input(b, { message: `live ${i}` }), d);
+    await sendFeedbackReply(heldInput(b, 'Old.'), d);
+    expect((await sendFeedbackReply(heldInput(b, 'New.'), d)).status).toBe(429);
+    const r = await sendFeedbackReply(heldInput(b, 'New.', { replaceHeld: true }), d);
+    expect(r).toMatchObject({ ok: true, repliesUsed: MAX_REPLIES_PER_THREAD, repliesLeft: 0 });
+    expect(readLedger(home).map((e) => e.message)).toEqual(['New.']);
+  });
+});
+
+test('replaceHeld: refused without deliverWhen, for a non-boolean, and with no or several waiting replies', async () => {
+  await withSchedulerHome(async (home) => {
+    const { b } = await setup();
+    const d = deps('sent');
+    const none = await sendFeedbackReply(heldInput(b, 'New.', { replaceHeld: true }), d);
+    expect(none).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/no waiting reply/) });
+    expect(readLedger(home)).toEqual([]);
+
+    await sendFeedbackReply(heldInput(b, 'One.'), d);
+    let before = readLedger(home);
+    const live = await sendFeedbackReply(input(b, { message: 'New.', replaceHeld: true }), d);
+    expect(live).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/deliverWhen/) });
+    for (const replaceHeld of ['true', 1, null, {}]) {
+      expect(await sendFeedbackReply(heldInput(b, 'New.', { replaceHeld }), d)).toMatchObject({ ok: false, status: 400 });
+    }
+    expect(readLedger(home)).toEqual(before);
+
+    await sendFeedbackReply(heldInput(b, 'Two.', { replaceHeld: false }), d);
+    before = readLedger(home);
+    expect(before).toHaveLength(2);
+    const many = await sendFeedbackReply(heldInput(b, 'New.', { replaceHeld: true }), d);
+    expect(many).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/2 waiting replies/) });
+    expect(readLedger(home)).toEqual(before);
+    expect(d.calls).toHaveLength(0);
+  });
+});
+
+test('replaceHeld: never touches another thread, a delivered reply or a given-up reply', async () => {
+  await withSchedulerHome(async (home) => {
+    const { b } = await setup();
+    const d = deps('sent');
+    const other = await setup();
+    await sendFeedbackReply(heldInput(other.b, 'Other thread.'), d);
+    await sendFeedbackReply(heldInput(b, 'Sent.'), d);
+    await sendFeedbackReply(heldInput(b, 'Gave up.'), d);
+    const file = path.join(home, 'pending-replies.json');
+    const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+    doc.entries[1].deliveredAt = '2026-01-01T00:00:00.000Z';
+    doc.entries[2].gaveUpAt = '2026-01-01T00:00:00.000Z';
+    fs.writeFileSync(file, JSON.stringify(doc));
+    expect(await sendFeedbackReply(heldInput(b, 'New.', { replaceHeld: true }), d)).toMatchObject({ ok: false, status: 409 });
+    expect(readLedger(home)).toEqual(doc.entries);
+  });
+});
+
+test('replaceHeld race: a reply being delivered goes out once in its old form and the replacement is refused', async () => {
+  await withSchedulerHome(async (home) => {
+    const { b } = await setup();
+    const d = deps('sent');
+    await sendFeedbackReply(heldInput(b, 'Old {version}.'), d);
+    let release;
+    let sending;
+    const gate = new Promise((res) => { release = res; });
+    const started = new Promise((res) => { sending = res; });
+    const realSend = d.sendPrompt;
+    d.sendPrompt = async (...args) => { sending(); await gate; return realSend(...args); };
+    const pass = deliverDueReplies({ appVersion: '0.142.0' }, d);
+    await started;
+    const replacement = sendFeedbackReply(heldInput(b, 'New {version}.', { replaceHeld: true }), d);
+    release();
+    expect(await replacement).toMatchObject({ ok: false, status: 409 });
+    expect(await pass).toMatchObject({ due: 1, delivered: 1 });
+    await deliverDueReplies({ appVersion: '0.142.0' }, d);
+    expect(d.calls).toHaveLength(1);
+    expect(d.calls[0][1]).toContain('Old 0.142.0.');
+    expect(readLedger(home)).toHaveLength(1);
+  });
+});
+
+test('replaceHeld race: a reply replaced after the pass listed it is sent once, in its new form', async () => {
+  await withSchedulerHome(async (home) => {
+    const { b } = await setup();
+    const d = deps('sent');
+    await sendFeedbackReply(heldInput(b, 'Old {version}.'), d);
+    // The replacement holds the thread lock first; the pass has already listed the old entry.
+    const replacement = sendFeedbackReply(heldInput(b, 'New {version}.', { replaceHeld: true }), d);
+    const pass = deliverDueReplies({ appVersion: '0.142.0' }, d);
+    expect(await replacement).toMatchObject({ ok: true });
+    expect(await pass).toMatchObject({ due: 1, delivered: 0, failed: 0, waiting: 1 });
+    expect(d.calls).toHaveLength(0);
+    expect(readLedger(home)[0]).toMatchObject({ message: 'New {version}.', attempts: 0 });
+    expect(await deliverDueReplies({ appVersion: '0.142.0' }, d)).toMatchObject({ due: 1, delivered: 1 });
+    expect(d.calls).toHaveLength(1);
+    expect(d.calls[0][1]).toContain('New 0.142.0.');
+  });
+});
+
 test('deliverDueReplies: after 24 failed passes the entry gives up, is audited with its last error, and is never retried', async () => {
   await withSchedulerHome(async (home) => {
     const { b } = await setup({ xOverrides: { status: 'closed' } });

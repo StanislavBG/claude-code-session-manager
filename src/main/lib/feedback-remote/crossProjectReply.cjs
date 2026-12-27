@@ -45,7 +45,7 @@ const { resolveProjectContext } = require('../projectRootResolve.cjs');
 const pendingReplies = require('./pendingReplies.cjs');
 const replyClaims = require('./replyClaims.cjs');
 
-const { addPendingReply, countPendingForThread } = pendingReplies;
+const { addPendingReply, replacePendingReply, countPendingForThread } = pendingReplies;
 
 /** crossProjectFeedback.cjs is required lazily: its fallback path may require
  *  this module, and a top-level require both ways would hand one side a
@@ -67,6 +67,7 @@ const HANDED_OFF_REASON = 'handled-in-fresh-session';
 const AUDIT_MESSAGE_CHARS = 2000;
 const AUDIT_MAX_REFERENCES = 10;
 const SCHEDULED_AUDIT = 'cross-project-reply-scheduled';
+const REPLACED_AUDIT = 'cross-project-reply-replaced';
 const DELIVERED_SCHEDULED_AUDIT = 'cross-project-reply-delivered-scheduled';
 const GAVE_UP_SCHEDULED_AUDIT = 'cross-project-reply-scheduled-gave-up';
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
@@ -160,6 +161,13 @@ function validateReplyInput(input) {
   if (asksLiveCheck !== undefined && asksLiveCheck !== null && typeof asksLiveCheck !== 'boolean') {
     return bad(400, 'asksLiveCheck must be true or false');
   }
+  const { replaceHeld } = input;
+  if (replaceHeld !== undefined && typeof replaceHeld !== 'boolean') {
+    return bad(400, 'replaceHeld must be true or false');
+  }
+  if (replaceHeld && !deliverWhen) {
+    return bad(400, 'replaceHeld needs deliverWhen — it swaps the waiting reply for another held reply, never for a live one');
+  }
   const unfilled = replyClaims.findUnfilledPlaceholders(message, { allowVersionToken: !!(deliverWhen || release) });
   if (unfilled.length) {
     return bad(400, `message still holds an unfilled placeholder: ${unfilled.join(', ')} — `
@@ -171,6 +179,7 @@ function validateReplyInput(input) {
       message, outcome: input.outcome, referencePaths,
       ...(asksLiveCheck ? { asksLiveCheck } : {}),
       ...(deliverWhen ? { deliverWhen } : {}),
+      ...(replaceHeld ? { replaceHeld } : {}),
       ...(release ? { release } : {}),
     },
   };
@@ -262,11 +271,13 @@ function earlierDelivery(receipt, { targetCwd, rt, threadField, sent }) {
 /**
  * sendFeedbackReply(input, deps) → Promise<result>
  *
- * input: { message, outcome, referencePaths?, asksLiveCheck?, toEpicId?, deliverWhen?, fromCwd,
+ * input: { message, outcome, referencePaths?, asksLiveCheck?, toEpicId?, deliverWhen?, replaceHeld?, fromCwd,
  *          originProjectRoot?, originClaudeSessionId }
  *        deliverWhen { appVersionAbove: 'x.y.z' } holds the reply in the
  *        pending-reply ledger (pendingReplies.cjs) instead of sending it; its
  *        ledger entry holds a slot under MAX_REPLIES_PER_THREAD like a receipt.
+ *        replaceHeld true (with deliverWhen) swaps the thread's ONE waiting
+ *        reply for this one in the same slot; 409 when none or several wait.
  *        release { commits: [...] } (Session Manager repo only) claims the
  *        running release contains those commits; a live one is checked with
  *        git (409 when false) and its '{version}' is filled with that version.
@@ -282,7 +293,7 @@ async function sendFeedbackReply(input, deps = {}) {
   // 1. Validation.
   const valid = validateReplyInput(input);
   if (!valid.ok) return valid;
-  const { outcome, referencePaths, asksLiveCheck, deliverWhen, release } = valid.value;
+  const { outcome, referencePaths, asksLiveCheck, deliverWhen, replaceHeld, release } = valid.value;
   let { message } = valid.value;
 
   // 2. Identity — Y comes ONLY from the caller's chat session id.
@@ -369,6 +380,57 @@ async function sendFeedbackReply(input, deps = {}) {
       return earlierDelivery(latest, { targetCwd, rt, threadField, sent });
     }
     const used = sent + pending;
+    const heldEntry = (sentAtScheduling) => ({
+      replierCwd,
+      yId,
+      goalText: y.goalText,
+      thread: {
+        cwd: rt.cwd, epicId: rt.epicId, claudeSessionId: rt.claudeSessionId,
+        legacy, mode: resolved.mode || null,
+      },
+      targetCwd,
+      outcome,
+      message,
+      referencePaths,
+      appVersionAbove: deliverWhen.appVersionAbove,
+      commits: release ? release.commits : undefined,
+      asksLiveCheck,
+      hash,
+      ySource: y.source || {},
+      sentAtScheduling,
+    });
+    const scheduledAudit = (kind, extra = {}) => audit(kind, {
+      cwd: targetCwd,
+      epicId: rt.epicId || null,
+      fromCwd: replierCwd,
+      fromEpicId: yId,
+      outcome,
+      appVersionAbove: deliverWhen.appVersionAbove,
+      ...extra,
+      ...threadField,
+    });
+    if (replaceHeld) {
+      // The new reply takes the old one's slot, so the cap does not apply.
+      const waiting = pendingReplies.listPendingForThread(replierCwd, yId);
+      if (waiting.length > 1) {
+        return bad(409, `this thread holds ${waiting.length} waiting replies; replaceHeld needs exactly one, so nothing was replaced`);
+      }
+      const old = waiting[0];
+      const built = old ? replacePendingReply(old.id, heldEntry(old.sentAtScheduling)) : null;
+      if (!built) {
+        return bad(409, 'this thread has no waiting reply to replace (none was held, or it was already sent or given up)');
+      }
+      scheduledAudit(REPLACED_AUDIT, { replacedId: old.id, id: built.id });
+      return {
+        ok: true,
+        delivery: 'scheduled',
+        id: built.id,
+        replacedId: old.id,
+        deliverWhen,
+        repliesUsed: used,
+        repliesLeft: Math.max(0, MAX_REPLIES_PER_THREAD - used),
+      };
+    }
     if (deliverWhen) {
       // Identical scheduled retry: the reply this thread already holds, not a new one.
       const held = pendingReplies.listPendingForThread(replierCwd, yId).find((e) => e.outcome === outcome
@@ -390,34 +452,8 @@ async function sendFeedbackReply(input, deps = {}) {
     }
 
     if (deliverWhen) {
-      addPendingReply({
-        replierCwd,
-        yId,
-        goalText: y.goalText,
-        thread: {
-          cwd: rt.cwd, epicId: rt.epicId, claudeSessionId: rt.claudeSessionId,
-          legacy, mode: resolved.mode || null,
-        },
-        targetCwd,
-        outcome,
-        message,
-        referencePaths,
-        appVersionAbove: deliverWhen.appVersionAbove,
-        commits: release ? release.commits : undefined,
-        asksLiveCheck,
-        hash,
-        ySource: y.source || {},
-        sentAtScheduling: used + 1,
-      });
-      audit(SCHEDULED_AUDIT, {
-        cwd: targetCwd,
-        epicId: rt.epicId || null,
-        fromCwd: replierCwd,
-        fromEpicId: yId,
-        outcome,
-        appVersionAbove: deliverWhen.appVersionAbove,
-        ...threadField,
-      });
+      addPendingReply(heldEntry(used + 1));
+      scheduledAudit(SCHEDULED_AUDIT);
       return {
         ok: true,
         delivery: 'scheduled',
@@ -786,7 +822,10 @@ function resolveThread(src) {
  * have closed since — the reply still goes, and the receipt on Y is written
  * only while Y is still in its project's active index. A delivery that throws
  * or returns not-ok stays pending with lastError (attempts + 1); the 24th
- * failure gives up (gaveUpAt) and is audited GAVE_UP_SCHEDULED_AUDIT. A pass
+ * failure gives up (gaveUpAt) and is audited GAVE_UP_SCHEDULED_AUDIT. Each
+ * entry is re-read, sent and marked inside one hold of the thread lock, so a
+ * replaceHeld call lands wholly before (the old entry is skipped, counted as
+ * waiting; the new one goes next pass) or wholly after (it is refused). A pass
  * started while another is still running in this process returns
  * { skipped: true } and sends nothing. The pass never throws.
  *
@@ -856,13 +895,34 @@ async function runDueRepliesPass({ appVersion } = {}, deps = {}) {
         continue;
       }
     }
-    let result;
-    try {
-      result = await deliverOneDueReply(entry, version, deps);
-    } catch (e) {
-      result = { ok: false, error: e && e.message ? e.message : String(e) };
+    const lockKey = `${realOr(String((entry && entry.replierCwd) || ''))}\u0000${(entry && entry.yId) || ''}`;
+    const { gone, result, ok, marked, markError } = await withThreadLock(lockKey, async () => {
+      let sentResult;
+      try {
+        if (entry && !listDue(appVersion).some((e) => e && e.id === entry.id)) return { gone: true };
+        sentResult = await deliverOneDueReply(entry, version, deps);
+      } catch (e) {
+        sentResult = { ok: false, error: e && e.message ? e.message : String(e) };
+      }
+      const sentOk = !!(sentResult && sentResult.ok);
+      const out = { result: sentResult, ok: sentOk };
+      try {
+        out.marked = markDelivered(entry.id, {
+          version,
+          result: sentOk ? sentResult : { ...(sentResult || {}), ok: false, error: (sentResult && (sentResult.error || sentResult.reason)) || 'delivery failed' },
+        });
+      } catch (e) {
+        // A failed ledger write leaves the entry due; a delivered one may resend next pass.
+        out.markError = e && e.message ? e.message : String(e);
+      }
+      return out;
+    });
+    if (gone) {
+      summary.waiting += 1;
+      summary.results.push({ id: entry.id, ok: false, waiting: 'replaced by a newer held reply' });
+      continue;
     }
-    const ok = !!(result && result.ok);
+    if (markError) summary.markError = markError;
     if (ok) {
       summary.delivered += 1;
       try {
@@ -881,36 +941,28 @@ async function runDueRepliesPass({ appVersion } = {}, deps = {}) {
     } else {
       summary.failed += 1;
     }
-    try {
-      const marked = markDelivered(entry.id, {
-        version,
-        result: ok ? result : { ...(result || {}), ok: false, error: (result && (result.error || result.reason)) || 'delivery failed' },
-      });
-      if (!ok && marked && marked.gaveUpAt && !entry.gaveUpAt) {
-        try {
-          audit(GAVE_UP_SCHEDULED_AUDIT, {
-            cwd: entry.targetCwd || null,
-            epicId: (entry.thread && entry.thread.epicId) || null,
-            fromCwd: entry.replierCwd || null,
-            fromEpicId: entry.yId || null,
-            outcome: entry.outcome || null,
-            appVersionAbove: entry.appVersionAbove || null,
-            appVersion: version,
-            attempts: marked.attempts,
-            lastError: marked.lastError || null,
-            ...(entry.thread && entry.thread.legacy ? { thread: 'legacy' } : {}),
-          });
-        } catch { /* audit is best-effort */ }
-      }
-    } catch (e) {
-      // A failed ledger write leaves the entry due; a delivered one may resend next pass.
-      summary.markError = e && e.message ? e.message : String(e);
+    if (!ok && marked && marked.gaveUpAt && !entry.gaveUpAt) {
+      try {
+        audit(GAVE_UP_SCHEDULED_AUDIT, {
+          cwd: entry.targetCwd || null,
+          epicId: (entry.thread && entry.thread.epicId) || null,
+          fromCwd: entry.replierCwd || null,
+          fromEpicId: entry.yId || null,
+          outcome: entry.outcome || null,
+          appVersionAbove: entry.appVersionAbove || null,
+          appVersion: version,
+          attempts: marked.attempts,
+          lastError: marked.lastError || null,
+          ...(entry.thread && entry.thread.legacy ? { thread: 'legacy' } : {}),
+        });
+      } catch { /* audit is best-effort */ }
     }
     summary.results.push({ id: entry.id, ok, ...(result && result.delivery ? { delivery: result.delivery } : {}), ...(ok ? {} : { error: (result && (result.error || result.reason)) || 'delivery failed' }) });
   }
   return summary;
 }
 
+/** Sends one due entry. The caller holds the entry's thread lock. */
 async function deliverOneDueReply(entry, version, deps) {
   if (!entry || typeof entry !== 'object') return { ok: false, error: 'ill-shaped ledger entry' };
   const { replierCwd, yId, targetCwd } = entry;
@@ -931,33 +983,31 @@ async function deliverOneDueReply(entry, version, deps) {
   const legacy = thread.legacy === true;
   const rt = { cwd: thread.cwd, epicId: thread.epicId || null, claudeSessionId: thread.claudeSessionId || null };
 
-  return withThreadLock(`${realOr(replierCwd)}\u0000${yId}`, async () => {
-    let yLive = null;
-    try { yLive = readActiveIndex(replierCwd).sessions[yId] || null; } catch { yLive = null; }
-    // A closed Y is rebuilt from what the ledger stored at scheduling time:
-    // its source (externalRef, proposal, replyTo) and the count this reply took.
-    const ySource = entry.ySource && typeof entry.ySource === 'object' && !Array.isArray(entry.ySource) ? entry.ySource : {};
-    const y = yLive || { id: yId, goalText: entry.goalText || '', source: ySource };
-    const atScheduling = Number.isInteger(entry.sentAtScheduling) && entry.sentAtScheduling > 0
-      ? entry.sentAtScheduling - 1 : 0;
-    const sent = yLive ? readReceipts(replierCwd, yId).length : atScheduling;
-    const baseAppend = deps.appendEvent || defaultAppendEvent;
-    // Receipt on Y only while Y is still in its project's active index.
-    const appendEvent = (cwd, epicId, text, meta) => {
-      if (!yLive && epicId === yId && cwd === replierCwd) {
-        return Promise.resolve({ ok: false, reason: 'replier-closed' });
-      }
-      return baseAppend(cwd, epicId, text, meta);
-    };
-    return deliverAuthorizedReply({
-      replierCwd, yId, y, rt, legacy, eventMode,
-      threadField: legacy ? { thread: 'legacy' } : {},
-      targetCwd, message, outcome, referencePaths,
-      hash: replyHash(outcome, message), sent,
-      ...(commits ? { release: { version, commits } } : {}),
-      ...(entry.asksLiveCheck === true ? { asksLiveCheck: true } : {}),
-    }, { ...deps, appendEvent });
-  });
+  let yLive = null;
+  try { yLive = readActiveIndex(replierCwd).sessions[yId] || null; } catch { yLive = null; }
+  // A closed Y is rebuilt from what the ledger stored at scheduling time:
+  // its source (externalRef, proposal, replyTo) and the count this reply took.
+  const ySource = entry.ySource && typeof entry.ySource === 'object' && !Array.isArray(entry.ySource) ? entry.ySource : {};
+  const y = yLive || { id: yId, goalText: entry.goalText || '', source: ySource };
+  const atScheduling = Number.isInteger(entry.sentAtScheduling) && entry.sentAtScheduling > 0
+    ? entry.sentAtScheduling - 1 : 0;
+  const sent = yLive ? readReceipts(replierCwd, yId).length : atScheduling;
+  const baseAppend = deps.appendEvent || defaultAppendEvent;
+  // Receipt on Y only while Y is still in its project's active index.
+  const appendEvent = (cwd, epicId, text, meta) => {
+    if (!yLive && epicId === yId && cwd === replierCwd) {
+      return Promise.resolve({ ok: false, reason: 'replier-closed' });
+    }
+    return baseAppend(cwd, epicId, text, meta);
+  };
+  return deliverAuthorizedReply({
+    replierCwd, yId, y, rt, legacy, eventMode,
+    threadField: legacy ? { thread: 'legacy' } : {},
+    targetCwd, message, outcome, referencePaths,
+    hash: replyHash(outcome, message), sent,
+    ...(commits ? { release: { version, commits } } : {}),
+    ...(entry.asksLiveCheck === true ? { asksLiveCheck: true } : {}),
+  }, { ...deps, appendEvent });
 }
 
 /** Registers POST /admin/feedback/reply on the loopback admin transport —

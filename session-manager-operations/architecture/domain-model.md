@@ -316,7 +316,8 @@ under the ops root's `tasks/` folder (the owner signed off on 2026-11-22).
   - Scheduled replies (`deliverWhen { appVersionAbove }`): a closed Epic cannot be woken, so a reply owed after a
     release ("it's live in vX") was lost whenever its Epic closed first. The reply is now sent at once, held until
     Session Manager runs a version above `appVersionAbove`, and sends itself then; it counts toward the 3-reply cap
-    at once.
+    at once. When later work makes the waiting text out of date, the same session sends the new one with
+    `replaceHeld: true`: it takes the waiting reply's slot, so the asking project still gets one message.
   - Fallback: if the asking Epic is missing, not `active`, or its Claude session changed, the reply mints a NEW
     `proposed` Epic in the asking project carrying `source.replyOf = { cwd, epicId }`, through the same
     `MINT_AUTHORITY_CROSS_PROJECT_FEEDBACK` (`openReplyFallbackSession`), never auto-approved. `MINT_AUTHORITIES`

@@ -223,6 +223,9 @@ feedback_reply({
   asking session.
 - **At most 3 replies per thread.** Send one good `done`, not a running
   commentary.
+- **Waiting reply out of date?** When later work lands before a reply held with
+  `deliverWhen` has gone out, send the new text with `deliverWhen` and
+  `replaceHeld: true`. It replaces the one waiting reply and uses no extra slot.
 - **If the asking session is gone** (closed, completed, or its Claude session
   changed), the reply falls back to a new `proposed` session in that project
   that links the one that asked. The result's `delivery` tells you which

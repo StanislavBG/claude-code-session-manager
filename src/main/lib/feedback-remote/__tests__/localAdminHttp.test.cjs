@@ -174,7 +174,7 @@ test('start() persists token file with port + token + appVersion + contractVersi
     const raw = fs.readFileSync(TEST_TOKEN_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     const appVersion = require('../../../../../package.json').version;
-    expect(parsed).toEqual({ port, token, appVersion, contractVersion: 2, features: ['mission-loop'] });
+    expect(parsed).toEqual({ port, token, appVersion, contractVersion: 2, features: ['replace-held-reply', 'mission-loop'] });
     const mode = fs.statSync(TEST_TOKEN_PATH).mode & 0o777;
     expect(mode).toBe(0o600);
   } finally {
@@ -182,7 +182,7 @@ test('start() persists token file with port + token + appVersion + contractVersi
   }
 });
 
-test.each([[true, ['mission-loop']], [false, []]])('token file features with the mission loop switch %s', async (ready, features) => {
+test.each([[true, ['replace-held-reply', 'mission-loop']], [false, ['replace-held-reply']]])('token file features with the mission loop switch %s', async (ready, features) => {
   setMissionLoopReadyForTest(ready);
   const admin = createAdminHttp();
   try {

@@ -51,7 +51,7 @@ const { missionLoopReady } = require('../scheduler/missionLoopSwitch.cjs');
  * @returns {string[]}
  */
 function appFeatures() {
-  return missionLoopReady() ? ['mission-loop'] : [];
+  return ['replace-held-reply', ...(missionLoopReady() ? ['mission-loop'] : [])];
 }
 
 /**

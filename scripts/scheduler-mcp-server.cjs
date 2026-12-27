@@ -1148,6 +1148,11 @@ const TOOLS = [
           description: 'Optional: hold this reply until Session Manager runs a version above appVersionAbove (give the version running now); '
             + 'it then sends itself, even after this Epic closes; `{version}` in the message becomes that version.',
         },
+        replaceHeld: {
+          type: 'boolean',
+          description: 'Optional, only with deliverWhen: true swaps this session\'s one waiting reply for this message, so the other project '
+            + 'still gets one reply and no extra slot is used. Refused when no reply, or more than one, is waiting.',
+        },
         release: {
           type: 'object',
           properties: {
@@ -1947,6 +1952,20 @@ async function heldReplyAppRefusal(deliverWhen) {
     + `Send it after the app runs v${HELD_REPLY_MIN_APP_VERSION} or later, or send it now without deliverWhen with the version written by hand.`;
 }
 
+// An app that does not list 'replace-held-reply' in admin-api.json drops
+// replaceHeld and would hold a second reply (or send this one live).
+// A missing admin-api.json returns null so adminRequest reports "not running".
+async function replaceHeldAppRefusal(replaceHeld) {
+  if (replaceHeld === undefined || replaceHeld === false) return null;
+  let cfg;
+  try { cfg = await readAdminConfig(); } catch { return null; }
+  if (Array.isArray(cfg.features) && cfg.features.includes('replace-held-reply')) return null;
+  const appVersion = runningAppVersion(cfg);
+  return `refused: the running Session Manager app (${appVersion ? `v${appVersion}` : 'version not reported'}) does not know replaceHeld `
+    + 'and would add a second reply instead of replacing the waiting one. Nothing was changed. '
+    + 'Restart Session Manager into a build that has it and call again.';
+}
+
 // Adds originClaudeSessionId (SM_CHAT_SESSION_ID fallback when sourcePromptId
 // is absent) and originProjectRoot (SM_PROJECT_ROOT hint) to a create payload.
 function withCreateOrigin(payload) {
@@ -2485,6 +2504,8 @@ async function handleCallTool(request) {
       const held = args.deliverWhen !== undefined && args.deliverWhen !== null;
       const heldRefusal = held ? await heldReplyAppRefusal(args.deliverWhen) : null;
       if (heldRefusal) return errorResult(heldRefusal);
+      const replaceRefusal = await replaceHeldAppRefusal(args.replaceHeld);
+      if (replaceRefusal) return errorResult(replaceRefusal);
       const claimCheck = await feedbackReplyClaimCheck(args, held);
       if (claimCheck.refusal) return errorResult(claimCheck.refusal);
       const payload = { ...args, message: claimCheck.message };

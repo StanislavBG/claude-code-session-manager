@@ -126,7 +126,7 @@ describe("tab", () => {
       '/some/cwd',
       'psess-1',
       expect.stringContaining('814-notify'),
-      { prdSlug: '814-notify', outcome: 'completed', validation: 'unvalidated' },
+      { prdSlug: '814-notify', outcome: 'completed', validation: 'unvalidated', allowArchived: true },
     );
     expect(sendPrompt).not.toHaveBeenCalled();
   });
@@ -163,7 +163,7 @@ describe("tab", () => {
 
   // PRD 854: a PRD dispatched straight from an Epic's own composer
   // (dispatchPromptSessionToPrd) never sets sourceTabId — only sourcePromptId.
-  // If the Epic has since gone completed (appendResponseEvent returns false),
+  // If the Epic cannot take the event (appendResponseEvent returns false),
   // the fallback must still target sourcePromptId itself as the chat:external-
   // send id, since the renderer now resolves that id against known Epics too.
   test('falls back to sourcePromptId as the external-send target when sourceTabId is absent', async () => {
@@ -306,15 +306,15 @@ describe("tab", () => {
     expect(appendResponseEvent).toHaveBeenCalledTimes(3);
     expect(appendResponseEvent).toHaveBeenNthCalledWith(
       1, '/some/cwd', 'psess-validator-1', expect.stringContaining('111-alpha'),
-      { prdSlug: '111-alpha', outcome: 'completed', validation: 'verified', reason: '', missKinds: [], validator: '1407-validator-run' },
+      { prdSlug: '111-alpha', outcome: 'completed', validation: 'verified', reason: '', missKinds: [], validator: '1407-validator-run', allowArchived: true },
     );
     expect(appendResponseEvent).toHaveBeenNthCalledWith(
       2, '/some/cwd', 'psess-validator-1', expect.stringContaining('222-beta'),
-      { prdSlug: '222-beta', outcome: 'completed', validation: 'refuted', reason: 'missing coverage', missKinds: ['missing-test'], validator: '1407-validator-run' },
+      { prdSlug: '222-beta', outcome: 'completed', validation: 'refuted', reason: 'missing coverage', missKinds: ['missing-test'], validator: '1407-validator-run', allowArchived: true },
     );
     expect(appendResponseEvent).toHaveBeenNthCalledWith(
       3, '/some/cwd', 'psess-validator-1', expect.stringContaining('1407-validator-run'),
-      { prdSlug: '1407-validator-run', outcome: 'completed', agentType: 'validator', validation: 'unvalidated' },
+      { prdSlug: '1407-validator-run', outcome: 'completed', agentType: 'validator', validation: 'unvalidated', allowArchived: true },
     );
     expect(scheduleSettle).toHaveBeenCalledTimes(1);
     expect(scheduleSettle).toHaveBeenCalledWith({ cwd: '/some/cwd', epicId: 'psess-validator-1' });
@@ -364,6 +364,79 @@ describe("tab", () => {
         scheduleSettle: vi.fn(() => { throw new Error('boom'); }),
       },
     )).resolves.toBeUndefined();
+  });
+
+  // Real appendResponseEvent against a temp project: the session closed (index
+  // row gone, archive on disk) while its validator was still running.
+  describe('job of a closed session', () => {
+    const EPIC = 'epic-closed-1';
+
+    function makeProject({ archived }) {
+      const cwd = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'sm-notify-closed-'));
+      require('../config.cjs').addAllowedRoot(cwd);
+      const dir = nodePath.join(cwd, 'session-manager-operations', 'prompt-sessions');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(nodePath.join(dir, 'active-index.json'), JSON.stringify({ sessions: {}, events: {} }));
+      const archive = nodePath.join(dir, `${EPIC}.json`);
+      if (archived) {
+        fs.writeFileSync(archive, JSON.stringify({
+          session: { id: EPIC, cwd, status: 'completed' },
+          events: [{ id: 'pevt-1', promptSessionId: EPIC, kind: 'prompt', causedByEventId: null, at: '2026-12-26T00:00:00.000Z' }],
+          archivedAt: '2026-12-26T01:00:00.000Z',
+        }));
+      }
+      return { cwd, archive };
+    }
+
+    async function finishValidator(cwd) {
+      const sendPrompt = vi.fn();
+      const scheduleSettle = vi.fn();
+      await notifyOriginatingTab(
+        { slug: '300-validate', status: 'completed', cwd, agentType: 'validator', epicId: EPIC },
+        {
+          parsePrdRaw: vi.fn(async () => ({ sourcePromptId: EPIC })),
+          loadSessions: vi.fn(async () => ({ tabs: [] })),
+          appendTranscriptTurn: vi.fn(async () => {}),
+          readResultFromLog: () => null,
+          readStructuredFromLog: () => ({
+            schedulerVerdict: 'PASS',
+            verdicts: [
+              { prd: '111-alpha', verdict: 'VERIFIED', reason: '', criteria: [], findings: [] },
+              { prd: '222-beta', verdict: 'REFUTED', reason: 'missing coverage', criteria: [{ id: '1', met: false, evidence: 'no test', missKind: 'missing-test' }], findings: [] },
+            ],
+          }),
+          writeVerdictsFile: vi.fn(async () => {}),
+          sendPrompt,
+          scheduleSettle,
+        },
+      );
+      return { sendPrompt, scheduleSettle };
+    }
+
+    test('verdicts and check-in land on the archive, settle is armed, no chat prompt', async () => {
+      const { cwd, archive } = makeProject({ archived: true });
+      const { sendPrompt, scheduleSettle } = await finishValidator(cwd);
+
+      const events = JSON.parse(fs.readFileSync(archive, 'utf8')).events.slice(1);
+      expect(events.map((e) => [e.prdSlug, e.validation])).toEqual([
+        ['111-alpha', 'verified'],
+        ['222-beta', 'refuted'],
+        ['300-validate', 'unvalidated'],
+      ]);
+      expect(scheduleSettle).toHaveBeenCalledTimes(1);
+      expect(scheduleSettle).toHaveBeenCalledWith({ cwd, epicId: EPIC });
+      expect(sendPrompt).not.toHaveBeenCalled();
+    });
+
+    test('neither index row nor archive: keeps the chat prompt fallback and arms no settle', async () => {
+      const { cwd, archive } = makeProject({ archived: false });
+      const { sendPrompt, scheduleSettle } = await finishValidator(cwd);
+
+      expect(fs.existsSync(archive)).toBe(false);
+      expect(scheduleSettle).not.toHaveBeenCalled();
+      expect(sendPrompt).toHaveBeenCalledTimes(1);
+      expect(sendPrompt).toHaveBeenCalledWith(EPIC, expect.stringContaining('300-validate'), expect.objectContaining({ origin: 'scheduler' }));
+    });
   });
 });
 

@@ -121,11 +121,11 @@ describe('notifyOriginatingTab validator verdicts', () => {
     expect(d.appendResponseEvent).toHaveBeenCalledTimes(3);
     expect(d.appendResponseEvent.mock.calls[0][3]).toEqual({
       prdSlug: '3612-alpha', outcome: 'completed', validation: 'verified',
-      reason: 'all criteria met', missKinds: [], validator: '3640-validate-plan',
+      reason: 'all criteria met', missKinds: [], validator: '3640-validate-plan', allowArchived: true,
     });
     expect(d.appendResponseEvent.mock.calls[1][3]).toEqual({
       prdSlug: '3613-beta', outcome: 'completed', validation: 'refuted',
-      reason: 'no test for AC 2', missKinds: ['missing-test', 'regression'], validator: '3640-validate-plan',
+      reason: 'no test for AC 2', missKinds: ['missing-test', 'regression'], validator: '3640-validate-plan', allowArchived: true,
     });
     expect(d.appendResponseEvent.mock.calls[1][2]).toContain('3613-beta');
   });

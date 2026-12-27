@@ -5939,8 +5939,8 @@ async function macroBuildNotice(job, prd) {
  * a short status notification for the PRD that queued this job.
  *
  * Resolution order (PRD 814, extended by PRD 854): (1) if the PRD's
- * `sourcePromptId` resolves to a known, still-active PromptSession (minted
- * for a dev-work dispatch, PRD 813) under the job's cwd, append a 'response'
+ * `sourcePromptId` resolves to a known PromptSession, active or closed and
+ * archived (minted for a dev-work dispatch, PRD 813), under the job's cwd, append a 'response'
  * PromptSessionEvent to THAT session's own event chain — its own scoped Epic
  * conversation (EpicDetail.tsx), not whatever tab happens to be active — and
  * stop; (2) otherwise, fall back to pushing a short status prompt via
@@ -6124,6 +6124,7 @@ async function notifyOriginatingTab(job, {
               reason: typeof v.reason === 'string' ? v.reason : '',
               missKinds: Array.isArray(v.missKinds) ? v.missKinds : [],
               validator: job.slug,
+              allowArchived: true,
             },
           );
         } catch (e) {
@@ -6170,6 +6171,7 @@ async function notifyOriginatingTab(job, {
         prdSlug: job.slug,
         outcome: job.status,
         validation: 'unvalidated',
+        allowArchived: true,
         ...(typeof job.agentType === 'string' ? { agentType: job.agentType } : {}),
         ...(macroNotice ? { notice: macroNotice.notice } : {}),
         ...(macroNotice && macroNotice.buildOutput ? { buildOutput: macroNotice.buildOutput } : {}),
@@ -6193,8 +6195,9 @@ async function notifyOriginatingTab(job, {
       }
     }
 
-    // appendResponseEvent already refused above (unknown id, completed
-    // Epic, or disk error) — the sourcePromptId fallback below re-sends to
+    // appendResponseEvent already refused above (unknown id or disk error; a
+    // completed Epic takes the event on its archive, via allowArchived, and
+    // returned above) — the sourcePromptId fallback below re-sends to
     // the SAME id via chat:external-send, which the renderer independently
     // re-checks against its own live PromptSession store. Deliberate
     // defense-in-depth (main's disk-backed check vs. the renderer's
@@ -11272,7 +11275,8 @@ function _resetPreflightHoldNoticesForTests() { preflightHoldNoticesSent.clear()
  * The ONE informational Epic notice for a preflight hold, sent the moment it
  * first arms (hold.attempts === 1) — not behind SM_REVIEW_NOTICE_HOLD_MINUTES.
  * Same Epic delivery as the grouped needs_review notice
- * (appendResponseEventWithReason, allowInactive), tagged notice:
+ * (appendResponseEventWithReason, allowInactive; allowArchived so a closed
+ * session keeps it too), tagged notice:
  * 'preflight-hold' with no outcome, so it never asks for input. Deduped by
  * preflightHoldNoticeKey(slug, hold.since); a re-check failure (attempts > 1)
  * sends nothing. heldSlugs = the row itself plus every pending row whose root
@@ -11307,6 +11311,7 @@ async function sendPreflightHoldNotice(job, hold, projectRows = []) {
       notice: 'preflight-hold',
       digestKey: key,
       allowInactive: true,
+      allowArchived: true,
     });
     const ok = typeof result === 'boolean' ? result : !!result?.ok;
     if (!ok) console.warn(`[scheduler] ${job.slug}: preflight hold notice not delivered (${result?.reason ?? 'refused'})`);

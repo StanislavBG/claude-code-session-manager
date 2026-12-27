@@ -143,6 +143,36 @@ describe.each(ACTIONS)('agent request %s', (action) => {
   })
 })
 
+describe('agent request complete-waiting', () => {
+  const waiting = (note?: string): AgentEpicRequest => ({ ...req('complete-waiting'), ...(note ? { note } : {}) })
+
+  it('completes an idle session with requireMerge and the note', () => {
+    seed('active')
+    createAgentEpicRequestHandler().handle(waiting('Only outside waits are left.'))
+    expect(markCompleted.mock.calls).toEqual([['e1', 'auto-close', { requireMerge: true, note: 'Only outside waits are left.' }]])
+  })
+
+  it('is dropped silently on a busy chat and leaves nothing pending', () => {
+    seed('active'); setRunning(true)
+    const h = createAgentEpicRequestHandler()
+    h.handle(waiting())
+    vi.advanceTimersByTime(AGENT_REQUEST_TTL_MS)
+    setRunning(false)
+    expect(markCompleted).not.toHaveBeenCalled()
+    expect(toastError).not.toHaveBeenCalled()
+    expect(toastInfo).not.toHaveBeenCalled()
+    h.handle(waiting())
+    expect(markCompleted).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['proposed', 'completed'])('does nothing for a %s session', (status) => {
+    seed(status)
+    createAgentEpicRequestHandler().handle(waiting())
+    expect(markCompleted).not.toHaveBeenCalled()
+    expect(toastError).not.toHaveBeenCalled()
+  })
+})
+
 describe('unknown-Epic toast re-arm', () => {
   it('toasts once per unknown id; a known Y does not re-arm X; X loaded then removed re-arms', async () => {
     seed('active')

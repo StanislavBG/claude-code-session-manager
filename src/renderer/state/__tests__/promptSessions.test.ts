@@ -2240,6 +2240,76 @@ describe('markCompleted merge-before-archive checkpoint (PRD 1034)', () => {
 
     expect(api.promptSessions.mergeToMain).not.toHaveBeenCalled()
   })
+
+  describe('with requireMerge', () => {
+    const OPTIONS = { requireMerge: true, note: 'Only outside waits are left.' }
+    type Api = ReturnType<typeof installWindowApiMock>
+    type Status = NonNullable<PromptSession['worktree']>['status']
+
+    async function setup(rowStatus: Status = 'active') {
+      const api = installWindowApiMock()
+      const { usePromptSessions, promptSessionArchivePath, epicId } = await approvedEpicWithWorktree(api)
+      const { sessions } = usePromptSessions.getState()
+      const row = sessions[epicId]
+      usePromptSessions.setState({ sessions: { ...sessions, [epicId]: { ...row, worktree: { ...row.worktree!, status: rowStatus } } } })
+      if (!usePromptSessions.getState().events[epicId]?.length) {
+        usePromptSessions.getState().appendPromptSessionEvent(epicId, { kind: 'prompt', causedByEventId: null, text: 'Ship the feature' })
+      }
+      const { toast } = await import('../toast')
+      const toastError = vi.spyOn(toast, 'error').mockImplementation(() => undefined as never)
+      return { api, usePromptSessions, promptSessionArchivePath, epicId, toastError }
+    }
+
+    it.each<[string, Status, (api: Api) => void]>([
+      ['the merge conflicts', 'active', (api) => api.promptSessions.mergeToMain.mockResolvedValue({ ok: false, status: 'needs_merge_resolution', reason: 'conflict' })],
+      ['the merge throws', 'active', (api) => api.promptSessions.mergeToMain.mockRejectedValue(new Error('ipc down'))],
+      ['the row is already flagged needs_merge_resolution', 'needs_merge_resolution', () => {}],
+    ])('stays open, unchanged, with one toast when %s', async (_name, rowStatus, arrange) => {
+      const { api, usePromptSessions, promptSessionArchivePath, epicId, toastError } = await setup(rowStatus)
+      arrange(api)
+      const before = usePromptSessions.getState()
+      const mergeWrites = api.promptSessions.mergeActiveIndex.mock.calls.length
+
+      await usePromptSessions.getState().markCompleted(epicId, 'auto-close', OPTIONS)
+
+      const after = usePromptSessions.getState()
+      expect(after.sessions[epicId]).toBe(before.sessions[epicId])
+      expect(after.sessions[epicId].status).toBe('active')
+      expect(after.events[epicId]).toBe(before.events[epicId])
+      expect(api.promptSessions.mergeActiveIndex.mock.calls.length).toBe(mergeWrites)
+      expect(api.config.writeJson.mock.calls.some((c: unknown[]) => c[0] === promptSessionArchivePath('/proj', epicId))).toBe(false)
+      expect(toastError).toHaveBeenCalledTimes(1)
+      expect(toastError.mock.calls[0][0]).toContain('Ship the feature')
+    })
+
+    it.each<Status>(['active', 'merged', 'disabled'])('completes a row whose worktree is %s and saves the note on the closed event', async (rowStatus) => {
+      const { usePromptSessions, epicId, toastError } = await setup(rowStatus)
+
+      await usePromptSessions.getState().markCompleted(epicId, 'auto-close', OPTIONS)
+
+      const { sessions, events } = usePromptSessions.getState()
+      expect(sessions[epicId].status).toBe('completed')
+      expect(events[epicId].at(-1)).toMatchObject({ kind: 'closed', text: OPTIONS.note })
+      expect(toastError).not.toHaveBeenCalled()
+    })
+
+    it('completes a session that has no worktree', async () => {
+      const api = installWindowApiMock()
+      const { usePromptSessions } = await import('../promptSessions')
+      const session = await usePromptSessions.getState().createPromptSession('/proj', 'Ship the feature')
+      await usePromptSessions.getState().markCompleted(session.id, 'auto-close', OPTIONS)
+      expect(usePromptSessions.getState().sessions[session.id].status).toBe('completed')
+      expect(api.promptSessions.mergeToMain).not.toHaveBeenCalled()
+    })
+
+    it('leaves text off the closed event when no note is given', async () => {
+      const { usePromptSessions, epicId } = await setup()
+      await usePromptSessions.getState().markCompleted(epicId)
+      const closed = usePromptSessions.getState().events[epicId].at(-1)!
+      expect(closed.kind).toBe('closed')
+      expect(closed).not.toHaveProperty('text')
+    })
+  })
 })
 
 describe('updateProposedDraft', () => {

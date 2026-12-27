@@ -13,6 +13,9 @@
  * toast names it (repeats for the same id are silent) and nothing runs. A second
  * request for an Epic that already has one loading or pending is ignored.
  *
+ * 'complete-waiting' (main closes a session that only waits on outside events) never
+ * becomes pending: a busy chat drops it silently, because main asks again later.
+ *
  * Stores are islands: chat + promptSessions are read via getState()/subscribe inside
  * the effect, never via a cross-store subscription.
  */
@@ -23,10 +26,12 @@ import { toast } from '../state/toast'
 import { approveAndStart } from './inboundAutoApprove'
 
 export type AgentEpicRequest = {
-  action: 'complete' | 'approve' | 'discard'
+  action: 'complete' | 'approve' | 'discard' | 'complete-waiting'
   cwd: string
   epicId: string
   claudeSessionId: string
+  /** 'complete-waiting' only: saved as the text of the 'closed' event. */
+  note?: string
 }
 
 export const AGENT_REQUEST_TTL_MS = 10 * 60 * 1000
@@ -44,6 +49,9 @@ function run(req: AgentEpicRequest): void {
     void ps.markCompleted(req.epicId, 'agent').catch(() => {})
   } else if (req.action === 'discard') {
     void ps.markCompleted(req.epicId, 'agent discard').catch(() => {})
+  } else if (req.action === 'complete-waiting') {
+    if (epic.status !== 'active') return
+    void ps.markCompleted(req.epicId, 'auto-close', { requireMerge: true, note: req.note }).catch(() => {})
   } else {
     approveAndStart(epic, 'agent', 'external')
   }
@@ -87,6 +95,7 @@ export function createAgentEpicRequestHandler(): { handle: (req: AgentEpicReques
       run(req)
       return
     }
+    if (req.action === 'complete-waiting') return
     const status = epic.status
     let unsubChat = (): void => {}
     let unsubPs = (): void => {}

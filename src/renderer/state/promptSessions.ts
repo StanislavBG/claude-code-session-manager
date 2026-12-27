@@ -379,8 +379,15 @@ interface PromptSessionsState {
   /** User-triggered only (never auto-fired when a PRD lands). Kills the
    *  session's live chatRunner process, appends a 'closed' event, flips
    *  status to 'completed', and persists the full event chain + transcript
-   *  to session-manager-operations/prompt-sessions/<id>.json. */
-  markCompleted: (promptSessionId: string, source?: string) => Promise<void>
+   *  to session-manager-operations/prompt-sessions/<id>.json.
+   *  `requireMerge` (nobody is watching): a worktree that does not end up
+   *  merged or disabled leaves the session open, with one error toast.
+   *  `note` becomes the 'closed' event's text. */
+  markCompleted: (
+    promptSessionId: string,
+    source?: string,
+    options?: { requireMerge?: boolean; note?: string },
+  ) => Promise<void>
   /** Reopens in place — same id + claudeSessionId, completed -> active; the
    *  next Chat/Terminal turn resumes the same claude session. Never mints an
    *  Epic (SINGLE-CREATOR LAW). Rejects on unknown id or IPC `ok: false`. */
@@ -851,7 +858,7 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
     persistActiveIndex(session.cwd, get().sessions, events, [], [promptSessionId]).catch(() => {})
     return fullEvent
   },
-  markCompleted: async (promptSessionId, source) => {
+  markCompleted: async (promptSessionId, source, options) => {
     const session = get().sessions[promptSessionId]
     if (!session) {
       throw new Error(`markCompleted: no PromptSession with id "${promptSessionId}"`)
@@ -873,20 +880,28 @@ export const usePromptSessions = create<PromptSessionsState>((set, get) => ({
     // Merge-to-main checkpoint (PRD 1034) — the ONLY point where this Epic's
     // isolated git worktree (PRD 1032/1033) resolves back into its owning
     // project's main tree; conflicts are only ever surfaced here, never
-    // mid-session. A conflict never blocks archival — completed below still
-    // runs either way — but the conflict flag/branch/dir carry onto the
+    // mid-session. Without requireMerge a conflict never blocks archival —
+    // completed below still runs either way — but the conflict flag/branch/dir carry onto the
     // archived record via `completed.worktree` so it isn't silently lost.
-    const { worktree: mergedWorktree } = await attemptMergeToMainInternal(session)
+    const { worktree: mergedWorktree, reason: mergeReason } = await attemptMergeToMainInternal(session)
+    const { title } = splitTitleAndGoal(session.goalText)
+
+    // A swallowed IPC error leaves the status 'active', so it counts as not merged.
+    if (options?.requireMerge && mergedWorktree && mergedWorktree.status !== 'merged' && mergedWorktree.status !== 'disabled') {
+      const why = mergeReason ?? mergedWorktree.conflictReason
+      toast.error(`"${title}" stays open: its branch did not merge${why ? ` (${why})` : ''}.`)
+      return
+    }
 
     const priorSession = session
     const priorEvents = get().events[promptSessionId] ?? []
-    const { title } = splitTitleAndGoal(session.goalText)
 
     const tail = priorEvents.slice(-1)[0] ?? null
     if (tail) {
       get().appendPromptSessionEvent(promptSessionId, {
         kind: 'closed',
         causedByEventId: tail.id,
+        ...(options?.note ? { text: options.note } : {}),
       })
     }
     // Captured AFTER the optimistic 'closed' append above, so a rollback can

@@ -22,7 +22,8 @@ const config = require('./config.cjs');
 // appendPrdCreatedEvent and lib/epic/activeIndexMerge.cjs's mergeActiveIndex — one
 // lock across all three writers of this file, not three independent maps
 // that could still interleave a stale read-modify-write past each other.
-const { activeIndexPath: promptSessionActiveIndexPath, withPathLock } = require('./lib/epic/epicMint.cjs');
+const { activeIndexPath: promptSessionActiveIndexPath, readActiveIndex, withPathLock } = require('./lib/epic/epicMint.cjs');
+const { appendArchivedEpicEvent } = require('./lib/epic/archivedEpicEvents.cjs');
 
 // IPC channel broadcast whenever an event is appended to a PromptSession's
 // chain from the main process (the scheduler's and macroJobIpc's
@@ -42,6 +43,114 @@ function mintEventId() {
   return `pevt-${Date.now().toString(36)}-${seq}`;
 }
 
+/** The one 'response' event shape, for the live chain and the archive alike. */
+function buildResponseEvent(sourcePromptId, text, meta, tail) {
+  const event = {
+    id: mintEventId(),
+    promptSessionId: sourcePromptId,
+    kind: 'response',
+    causedByEventId: tail.id,
+    at: new Date().toISOString(),
+    text,
+  };
+  if (meta && meta.prdSlug) event.prdSlug = meta.prdSlug;
+  if (meta && meta.outcome) event.outcome = meta.outcome;
+  if (meta && meta.validation) event.validation = meta.validation;
+  // Verdict-only keys, read by lib/scheduler/validationQuality.cjs. An empty
+  // missKinds is kept: [] = classified with no miss, absent = legacy event.
+  if (meta && (meta.validation === 'verified' || meta.validation === 'refuted')) {
+    for (const k of ['validator', 'reason']) {
+      if (typeof meta[k] === 'string' && meta[k]) event[k] = meta[k];
+    }
+    if (Array.isArray(meta.missKinds)) event.missKinds = meta.missKinds.filter((m) => typeof m === 'string');
+  }
+  if (meta && meta.agentType) event.agentType = meta.agentType;
+  if (meta && meta.digestKey) event.digestKey = meta.digestKey;
+  if (meta && meta.notice) event.notice = meta.notice;
+  if (meta && meta.buildOutput && typeof meta.buildOutput === 'object') {
+    const { kind, id, title } = meta.buildOutput;
+    event.buildOutput = { kind, id, title };
+  }
+  // 'artifact-ready' notice rows (lib/epic/artifactNotice.cjs) — whitelisted keys only.
+  if (meta && Array.isArray(meta.artifacts)) {
+    event.artifacts = meta.artifacts.map((a) => ({ title: a.title, kind: a.kind, path: a.path, size: a.size }));
+    if (Number.isInteger(meta.moreCount) && meta.moreCount > 0) event.moreCount = meta.moreCount;
+  }
+  // Cross-project reply provenance (crossProjectReply.cjs) — whitelisted
+  // keys only, so a caller can't smuggle arbitrary fields onto the chain.
+  if (meta && meta.reply && typeof meta.reply === 'object') {
+    const { fromCwd, fromEpicId, outcome, referencePaths } = meta.reply;
+    event.reply = { fromCwd, fromEpicId, outcome, referencePaths };
+    // Receipt-only keys (the replier's dedupe hash + the delivery it
+    // recorded) — copied only when present, as strings / a boolean.
+    for (const k of ['hash', 'delivery', 'toEpicId', 'fallbackEpicId', 'reason']) {
+      if (typeof meta.reply[k] === 'string' && meta.reply[k]) event.reply[k] = meta.reply[k];
+    }
+    if (meta.reply.reused === true) event.reply.reused = true;
+    // A verified release claim (crossProjectReply.cjs): { version, commits }.
+    const rel = meta.reply.release;
+    if (rel && typeof rel === 'object' && typeof rel.version === 'string'
+      && Array.isArray(rel.commits) && rel.commits.every((c) => typeof c === 'string')) {
+      event.reply.release = { version: rel.version, commits: rel.commits.slice() };
+    }
+  }
+  // Owner comment on a proposal (lib/epic/ownerComment.cjs) — { mode } plus
+  // a string delivery only; nothing else rides along.
+  if (meta && meta.ownerComment && typeof meta.ownerComment === 'object') {
+    event.ownerComment = { mode: meta.ownerComment.mode };
+    if (typeof meta.ownerComment.delivery === 'string' && meta.ownerComment.delivery) {
+      event.ownerComment.delivery = meta.ownerComment.delivery;
+    }
+  }
+  return event;
+}
+
+/** Tell the renderer and the outside-state emitter; call only after a successful write. */
+function announceAppended(cwd, sourcePromptId, event) {
+  broadcast(EVENT_APPENDED_CHANNEL, { cwd, promptSessionId: sourcePromptId, event });
+  // Outside-state poke (lib/epic/epicStateEmitter.cjs): a verdict or PRD
+  // check-in on this chain writes no event-log kind the emitter listens
+  // for, so poke it here. Never changes the result.
+  try {
+    require('./lib/epic/epicStateEmitter.cjs').pokeEpicState(cwd, sourcePromptId);
+  } catch (e) {
+    console.error('[promptSessionEvents] pokeEpicState failed', cwd, sourcePromptId, e);
+  }
+}
+
+function appendToActiveIndex(cwd, sourcePromptId, meta, buildEvent) {
+  const path = promptSessionActiveIndexPath(cwd);
+  return withPathLock(path, async () => {
+    const result = await config.readJson(path);
+    if (!result.exists || !result.data) return { ok: false, reason: 'no-index' };
+    const data = result.data;
+    const session = data.sessions && data.sessions[sourcePromptId];
+    if (!session) return { ok: false, reason: 'no-session' };
+    if (session.status !== 'active' && !(meta && meta.allowInactive === true)) return { ok: false, reason: 'not-active' };
+    const events = (data.events && data.events[sourcePromptId]) || [];
+    const tail = events.length > 0 ? events[events.length - 1] : null;
+    if (!tail) return { ok: false, reason: 'no-events' };
+    const event = buildEvent(tail);
+    data.events[sourcePromptId] = [...events, event];
+    await config.writeJson(path, data, { writer: 'scheduler' });
+    announceAppended(cwd, sourcePromptId, event);
+    return { ok: true };
+  });
+}
+
+// markCompleted (renderer promptSessions.ts) removes the index row and sets the
+// tombstone first, archives the transcript, and only then writes the archive.
+// These bound the wait for that last write.
+const ARCHIVE_TRIES = 15;
+const ARCHIVE_RETRY_MS = 1000;
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/** True while the index says this session is closing (tombstone) or is open again (row). */
+function mayStillLand(cwd, sourcePromptId) {
+  const { sessions, tombstones } = readActiveIndex(cwd);
+  return Object.hasOwn(tombstones, sourcePromptId) || Object.hasOwn(sessions, sourcePromptId);
+}
+
 /**
  * If `sourcePromptId` resolves to a known, still-active PromptSession under
  * `cwd`'s active-index.json, appends a 'response' event chained to that
@@ -50,10 +159,22 @@ function mintEventId() {
  *
  *   'missing-args' — cwd or sourcePromptId not given.
  *   'no-index'     — no active-index.json for this cwd, or it has no data.
- *   'no-session'   — sourcePromptId is not a known session.
+ *   'no-session'   — sourcePromptId is not in the active index (unknown, or
+ *                    closed and archived).
  *   'not-active'   — the session exists but has already completed.
  *   'no-events'    — the session has no event chain to append onto.
- *   'error'        — a caught exception (e.g. a disk read/write failure).
+ *   'error'        — a caught exception (e.g. a disk read/write failure), or,
+ *                    with `allowArchived`, a closing session whose archive was
+ *                    still not complete after every retry.
+ *
+ * `meta.allowArchived: true` opts in to closed sessions: on 'no-session' or
+ * 'no-index' the event goes to the session's own completed archive
+ * (lib/epic/archivedEpicEvents.cjs) and the result is `{ ok: true, archived:
+ * true }`. While the session is still being closed (tombstone set, archive not
+ * complete) this waits up to 15 tries, 1 s apart, outside every lock. Without
+ * the flag a closed session stays 'no-session', which crossProjectReply.cjs
+ * relies on to open its fallback session. The 5th argument injects `delay`
+ * for tests.
  *
  * `'error'` is the only reason worth retrying — every other reason means the
  * session or event chain genuinely is not there to append to, and trying
@@ -82,91 +203,30 @@ function mintEventId() {
  * `undefined`-valued keys, so events appended without them serialize
  * identically to before.
  */
-async function appendResponseEventWithReason(cwd, sourcePromptId, text, meta = {}) {
+async function appendResponseEventWithReason(cwd, sourcePromptId, text, meta = {}, { delay = sleep } = {}) {
   if (!cwd || !sourcePromptId) return { ok: false, reason: 'missing-args' };
-  const path = promptSessionActiveIndexPath(cwd);
+  const buildEvent = (tail) => buildResponseEvent(sourcePromptId, text, meta, tail);
   try {
-    return await withPathLock(path, async () => {
-      const result = await config.readJson(path);
-      if (!result.exists || !result.data) return { ok: false, reason: 'no-index' };
-      const data = result.data;
-      const session = data.sessions && data.sessions[sourcePromptId];
-      if (!session) return { ok: false, reason: 'no-session' };
-      if (session.status !== 'active' && !(meta && meta.allowInactive === true)) return { ok: false, reason: 'not-active' };
-      const events = (data.events && data.events[sourcePromptId]) || [];
-      const tail = events.length > 0 ? events[events.length - 1] : null;
-      if (!tail) return { ok: false, reason: 'no-events' };
-      const event = {
-        id: mintEventId(),
-        promptSessionId: sourcePromptId,
-        kind: 'response',
-        causedByEventId: tail.id,
-        at: new Date().toISOString(),
-        text,
-      };
-      if (meta && meta.prdSlug) event.prdSlug = meta.prdSlug;
-      if (meta && meta.outcome) event.outcome = meta.outcome;
-      if (meta && meta.validation) event.validation = meta.validation;
-      // Verdict-only keys, read by lib/scheduler/validationQuality.cjs. An empty
-      // missKinds is kept: [] = classified with no miss, absent = legacy event.
-      if (meta && (meta.validation === 'verified' || meta.validation === 'refuted')) {
-        for (const k of ['validator', 'reason']) {
-          if (typeof meta[k] === 'string' && meta[k]) event[k] = meta[k];
-        }
-        if (Array.isArray(meta.missKinds)) event.missKinds = meta.missKinds.filter((m) => typeof m === 'string');
+    for (let attempt = 1; ; attempt += 1) {
+      // Re-read the index on every try: a session reopened during the wait
+      // takes the event on its live chain again.
+      const live = await appendToActiveIndex(cwd, sourcePromptId, meta, buildEvent);
+      const gone = live.reason === 'no-session' || live.reason === 'no-index';
+      if (!gone || !(meta && meta.allowArchived === true)) return live;
+      // The index lock is released here; the archive takes its own.
+      const archived = await appendArchivedEpicEvent(cwd, sourcePromptId, buildEvent);
+      if (archived.ok) {
+        announceAppended(cwd, sourcePromptId, archived.event);
+        return { ok: true, archived: true };
       }
-      if (meta && meta.agentType) event.agentType = meta.agentType;
-      if (meta && meta.digestKey) event.digestKey = meta.digestKey;
-      if (meta && meta.notice) event.notice = meta.notice;
-      if (meta && meta.buildOutput && typeof meta.buildOutput === 'object') {
-        const { kind, id, title } = meta.buildOutput;
-        event.buildOutput = { kind, id, title };
+      if (archived.reason === 'no-events') return { ok: false, reason: 'no-events' };
+      if (archived.reason === 'unsafe-id' || !mayStillLand(cwd, sourcePromptId)) return live;
+      if (attempt >= ARCHIVE_TRIES) {
+        console.error('[promptSessionEvents] archive never completed', cwd, sourcePromptId);
+        return { ok: false, reason: 'error' };
       }
-      // 'artifact-ready' notice rows (lib/epic/artifactNotice.cjs) — whitelisted keys only.
-      if (meta && Array.isArray(meta.artifacts)) {
-        event.artifacts = meta.artifacts.map((a) => ({ title: a.title, kind: a.kind, path: a.path, size: a.size }));
-        if (Number.isInteger(meta.moreCount) && meta.moreCount > 0) event.moreCount = meta.moreCount;
-      }
-      // Cross-project reply provenance (crossProjectReply.cjs) — whitelisted
-      // keys only, so a caller can't smuggle arbitrary fields onto the chain.
-      if (meta && meta.reply && typeof meta.reply === 'object') {
-        const { fromCwd, fromEpicId, outcome, referencePaths } = meta.reply;
-        event.reply = { fromCwd, fromEpicId, outcome, referencePaths };
-        // Receipt-only keys (the replier's dedupe hash + the delivery it
-        // recorded) — copied only when present, as strings / a boolean.
-        for (const k of ['hash', 'delivery', 'toEpicId', 'fallbackEpicId', 'reason']) {
-          if (typeof meta.reply[k] === 'string' && meta.reply[k]) event.reply[k] = meta.reply[k];
-        }
-        if (meta.reply.reused === true) event.reply.reused = true;
-        // A verified release claim (crossProjectReply.cjs): { version, commits }.
-        const rel = meta.reply.release;
-        if (rel && typeof rel === 'object' && typeof rel.version === 'string'
-          && Array.isArray(rel.commits) && rel.commits.every((c) => typeof c === 'string')) {
-          event.reply.release = { version: rel.version, commits: rel.commits.slice() };
-        }
-      }
-      // Owner comment on a proposal (lib/epic/ownerComment.cjs) — { mode } plus
-      // a string delivery only; nothing else rides along.
-      if (meta && meta.ownerComment && typeof meta.ownerComment === 'object') {
-        event.ownerComment = { mode: meta.ownerComment.mode };
-        if (typeof meta.ownerComment.delivery === 'string' && meta.ownerComment.delivery) {
-          event.ownerComment.delivery = meta.ownerComment.delivery;
-        }
-      }
-      data.events[sourcePromptId] = [...events, event];
-      await config.writeJson(path, data, { writer: 'scheduler' });
-      broadcast(EVENT_APPENDED_CHANNEL, { cwd, promptSessionId: sourcePromptId, event });
-      // Outside-state poke (lib/epic/epicStateEmitter.cjs): a verdict or PRD
-      // check-in on this chain writes no event-log kind the emitter listens
-      // for, so poke it here. Only after a successful write; never changes
-      // the result.
-      try {
-        require('./lib/epic/epicStateEmitter.cjs').pokeEpicState(cwd, sourcePromptId);
-      } catch (e) {
-        console.error('[promptSessionEvents] pokeEpicState failed', cwd, sourcePromptId, e);
-      }
-      return { ok: true };
-    });
+      await delay(ARCHIVE_RETRY_MS);
+    }
   } catch (e) {
     console.error('[promptSessionEvents] appendResponseEventWithReason error', cwd, sourcePromptId, e);
     return { ok: false, reason: 'error' };

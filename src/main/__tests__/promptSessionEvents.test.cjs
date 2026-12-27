@@ -396,3 +396,114 @@ test('a verdict without the keys, an unvalidated check-in, and an unstamped even
   expectNoVerdictKeys(checkin);
   expect(checkin).toMatchObject({ prdSlug: '1-foo', outcome: 'completed', validation: 'unvalidated' });
 });
+
+// --- closed sessions: meta.allowArchived appends to the archive file ---
+
+const CLOSED = 'psess-closed';
+const closedEvents = [{ id: 'pevt-c1', promptSessionId: CLOSED, kind: 'prompt', causedByEventId: null, at: '2026-01-01T00:00:00.000Z' }];
+const closedPath = () => path.join(path.dirname(promptSessionActiveIndexPath(cwd)), `${CLOSED}.json`);
+const readClosed = () => JSON.parse(fs.readFileSync(closedPath(), 'utf8'));
+
+function closedArchive() {
+  return {
+    session: { id: CLOSED, cwd, status: 'completed', title: 'T' },
+    events: closedEvents,
+    transcriptRef: { file: 'x.jsonl.gz' },
+    durableTurns: [{ role: 'user', text: 'hello' }],
+    archivedAt: '2026-01-02T00:00:00.000Z',
+    status: 'completed',
+    cwd,
+  };
+}
+
+function writeClosed(data) {
+  fs.mkdirSync(path.dirname(closedPath()), { recursive: true });
+  fs.writeFileSync(closedPath(), JSON.stringify(data));
+}
+
+const tombstoned = () => writeIndex({ sessions: {}, events: {}, tombstones: { [CLOSED]: '2026-01-02T00:00:00.000Z' } });
+const noWait = () => { throw new Error('must not wait'); };
+
+test('allowArchived appends to a closed session archive, broadcasts, and keeps other fields', async () => {
+  await tombstoned();
+  writeClosed(closedArchive());
+  const send = vi.fn();
+  attachWindow({ isDestroyed: () => false, webContents: { isDestroyed: () => false, send } });
+  try {
+    const res = await appendResponseEventWithReason(
+      cwd, CLOSED, 'late', { allowArchived: true, prdSlug: '1-foo', validation: 'verified', validator: '2-v' }, { delay: noWait },
+    );
+    expect(res).toEqual({ ok: true, archived: true });
+  } finally {
+    attachWindow(null);
+  }
+  const after = readClosed();
+  expect(after.events).toHaveLength(2);
+  const event = after.events[1];
+  expect(event).toMatchObject({
+    kind: 'response', promptSessionId: CLOSED, causedByEventId: 'pevt-c1', text: 'late',
+    prdSlug: '1-foo', validation: 'verified', validator: '2-v',
+  });
+  expect('allowArchived' in event).toBe(false);
+  expect({ ...after, events: closedEvents }).toEqual(closedArchive());
+  expect(send).toHaveBeenCalledWith(EVENT_APPENDED_CHANNEL, { cwd, promptSessionId: CLOSED, event });
+});
+
+test('allowArchived also reaches the archive when there is no active index', async () => {
+  writeClosed(closedArchive());
+  expect(await appendResponseEventWithReason(cwd, CLOSED, 'late', { allowArchived: true }, { delay: noWait }))
+    .toEqual({ ok: true, archived: true });
+  expect(readClosed().events).toHaveLength(2);
+});
+
+test('without allowArchived a closed session is still no-session and its archive is untouched', async () => {
+  await tombstoned();
+  writeClosed(closedArchive());
+  expect(await appendResponseEventWithReason(cwd, CLOSED, 'late')).toEqual({ ok: false, reason: 'no-session' });
+  expect(await appendResponseEventWithReason(cwd, CLOSED, 'late', { allowInactive: true })).toEqual({ ok: false, reason: 'no-session' });
+  expect(readClosed()).toEqual(closedArchive());
+});
+
+test('two concurrent appends to a closed session are both kept', async () => {
+  await tombstoned();
+  writeClosed(closedArchive());
+  await Promise.all(['a', 'b'].map((t) => appendResponseEventWithReason(cwd, CLOSED, t, { allowArchived: true })));
+  const { events } = readClosed();
+  expect(events.slice(1).map((e) => e.text).sort()).toEqual(['a', 'b']);
+  expect(events[2].causedByEventId).toBe(events[1].id);
+});
+
+test('a session being closed is retried until its archive is written', async () => {
+  await tombstoned();
+  writeClosed({ id: CLOSED, cwd, status: 'active', archivedAt: null });
+  const delay = vi.fn(async () => { if (delay.mock.calls.length === 2) writeClosed(closedArchive()); });
+  expect(await appendResponseEventWithReason(cwd, CLOSED, 'late', { allowArchived: true }, { delay }))
+    .toEqual({ ok: true, archived: true });
+  expect(delay).toHaveBeenCalledTimes(2);
+  expect(readClosed().events[1].text).toBe('late');
+});
+
+test('a session reopened during the wait gets the event on its live chain', async () => {
+  await tombstoned();
+  writeClosed({ id: CLOSED, cwd, status: 'active', archivedAt: null });
+  const delay = () => writeIndex({ sessions: { [CLOSED]: { id: CLOSED, cwd, status: 'active' } }, events: { [CLOSED]: closedEvents } });
+  expect(await appendResponseEventWithReason(cwd, CLOSED, 'late', { allowArchived: true }, { delay })).toEqual({ ok: true });
+});
+
+test.each(['active', 'completed'])('an archive that never completes (status %s) answers error after 15 tries', async (status) => {
+  await tombstoned();
+  writeClosed({ id: CLOSED, cwd, status, archivedAt: null });
+  const delay = vi.fn(async () => {});
+  expect(await appendResponseEventWithReason(cwd, CLOSED, 'late', { allowArchived: true }, { delay }))
+    .toEqual({ ok: false, reason: 'error' });
+  expect(delay).toHaveBeenCalledTimes(14);
+  expect(delay).toHaveBeenCalledWith(1000);
+});
+
+test('allowArchived with no tombstone and no archive, or an unsafe id, is no-session without waiting', async () => {
+  await writeIndex({ sessions: {}, events: {}, tombstones: { '../evil': 'x' } });
+  for (const id of ['psess-unknown', '../evil']) {
+    expect(await appendResponseEventWithReason(cwd, id, 'late', { allowArchived: true }, { delay: noWait }))
+      .toEqual({ ok: false, reason: 'no-session' });
+  }
+});

@@ -99,6 +99,9 @@ function descriptionFor(toolName) {
 
 const { adminTokenPath } = require('../src/main/lib/scheduler/schedulerPaths.cjs');
 const { normalizePreflight } = require('../src/main/lib/scheduler/preflightCheck.cjs');
+const {
+  normalizeWaitsFor, normalizeWaitUntil, normalizeWaitFields, hasPreflight, lastWaitAt, DEFAULT_WAIT_DAYS,
+} = require('../src/main/lib/scheduler/waitLimit.cjs');
 const { normalizeMissionBrief, MISSION_LIMITS } = require('../src/main/lib/scheduler/missionBrief.cjs');
 const {
   findUnfilledPlaceholders, findSessionManagerVersions, normalizeReleaseClaim, isSessionManagerRepo, checkReleaseContains,
@@ -633,6 +636,19 @@ const MISSION_INPUT_SCHEMA = {
   additionalProperties: false,
 };
 
+// The two fields that go with a preflight. waitLimit.cjs owns the rules.
+const WAIT_LIMIT_TEXT = `Without waitUntil a held PRD may wait ${DEFAULT_WAIT_DAYS} days from when its hold began; waitUntil can be at most 180 days from today.`;
+const WAIT_FIELDS_SCHEMA = {
+  waitsFor: {
+    type: 'string', maxLength: 200,
+    description: `Optional, needs a preflight: one plain line saying what the PRD waits for, e.g. "the 0.166.0 release". Give it with every preflight. ${WAIT_LIMIT_TEXT}`,
+  },
+  waitUntil: {
+    type: 'string',
+    description: `Optional, needs a preflight: the last date the PRD may wait, as YYYY-MM-DD in this machine's local time. ${WAIT_LIMIT_TEXT}`,
+  },
+};
+
 const CREATE_PRD_ITEM_SCHEMA = {
   type: 'object',
   properties: {
@@ -696,6 +712,7 @@ const CREATE_PRD_ITEM_SCHEMA = {
       type: 'string', maxLength: 500,
       description: 'Optional: a read-only, shell-free command in gate syntax, at most 60 s, that must exit 0 before the PRD runs; the scheduler holds the PRD and re-checks it on a backoff while it fails.',
     },
+    ...WAIT_FIELDS_SCHEMA,
     mission: MISSION_INPUT_SCHEMA,
     quietMachine: {
       type: 'boolean',
@@ -996,6 +1013,8 @@ const TOOLS = [
             disposition: { type: 'string', enum: ['append', 'new-head'], description: 'Optional: patches the recorded wave-authoring decision — see scheduler_create_prd' },
             riskTools: { type: 'array', items: { type: 'string' }, maxItems: 20, description: 'Optional: replaces the PRD\'s riskTools — the tool-risk rules it is cleared to call although marked in tool-risk.json. Same rule syntax as scheduler_create_prd\'s riskTools (mcp__server__tool, mcp__server__*, Bash(prefix:*)). At most 20; an explicit empty array clears it.' },
             preflight: { type: 'string', maxLength: 500, description: 'Optional: replaces the PRD\'s preflight — a read-only, shell-free command in gate syntax, at most 60 s, that must exit 0 before the PRD runs; the scheduler holds the PRD and re-checks it on a backoff while it fails.' },
+            waitsFor: { ...WAIT_FIELDS_SCHEMA.waitsFor, description: `${WAIT_FIELDS_SCHEMA.waitsFor.description} An empty string clears it.` },
+            waitUntil: { ...WAIT_FIELDS_SCHEMA.waitUntil, description: `${WAIT_FIELDS_SCHEMA.waitUntil.description} An empty string clears it.` },
           },
         },
         body: { type: 'string', description: 'Optional: full replacement body (everything after the frontmatter). Cannot be combined with gate/files/acceptanceCriteria.' },
@@ -1799,12 +1818,18 @@ function headlessQueueRefusal(toolName) {
 // First app release whose create routes know `preflight`. An older app's zod
 // schema strips the unknown key and writes the PRD without it — no hold, no
 // error (PRD 3805, 2026-11-23: this server ran from main, the app was 0.140.0).
-const PREFLIGHT_MIN_APP_VERSION = '0.141.0';
+const PREFLIGHT_APP = {
+  minVersion: '0.141.0', field: 'preflight', loss: 'would write the PRD without it, so the PRD would run unheld',
+};
+// Same for waitsFor / waitUntil. 0.165.0 was prepared before they landed.
+const WAIT_FIELDS_APP = {
+  minVersion: '0.166.0', field: 'waitsFor and waitUntil', loss: 'would drop them without an error',
+};
 
 // Checks every entry's preflight BEFORE any request, so a refusal writes
 // nothing. Returns { errors: [{ index, slug, error }], expected: Map<index, cmd> }.
 // The app re-runs the same check; this is what lets the server refuse an app
-// that would drop the key (see preflightAppRefusal).
+// that would drop the key (see fieldAppRefusal).
 function checkEntryPreflights(entries) {
   const errors = [];
   const expected = new Map();
@@ -1821,19 +1846,53 @@ function checkEntryPreflights(entries) {
   return { errors, expected };
 }
 
-// Refuses (returns an error line) when entries carry a preflight but the
-// running app is older than PREFLIGHT_MIN_APP_VERSION or reports no version:
-// it would accept the call and silently write the PRD without its preflight.
+// Same check for waitsFor / waitUntil; `expected` maps index → the values to be
+// written (null = not set) for every entry that sets at least one.
+function checkEntryWaits(entries) {
+  const errors = [];
+  const expected = new Map();
+  entries.forEach((e, index) => {
+    if (!e) return;
+    const wait = normalizeWaitFields(e);
+    if (!wait.ok) errors.push({ index, slug: typeof e.slug === 'string' && e.slug ? e.slug : null, error: wait.error });
+    else if (wait.waitsFor || wait.waitUntil) expected.set(index, { waitsFor: wait.waitsFor, waitUntil: wait.waitUntil });
+  });
+  return { errors, expected };
+}
+
+// True when the app's echo of a written PRD lacks the wait fields asked for. A
+// missing key counts: that app does not know them, whatever version it reports.
+// A repeat of an earlier create wrote nothing, so its echo says nothing.
+function lostWaitFields(echo, wait) {
+  if (!wait || !echo || echo.alreadyExisted) return false;
+  return (echo.waitsFor ?? null) !== wait.waitsFor || (echo.waitUntil ?? null) !== wait.waitUntil;
+}
+
+// Advisory only: a PRD with a preflight that does not say what it waits for.
+function waitWarnings(entry) {
+  if (!hasPreflight(entry?.preflight) || normalizeWaitsFor(entry.waitsFor)) return [];
+  const waitUntil = normalizeWaitUntil(entry.waitUntil);
+  const last = new Date(lastWaitAt({ waitUntil, preflightHold: { since: new Date().toISOString() } }));
+  const date = [last.getFullYear(), last.getMonth() + 1, last.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  return ['this PRD has a preflight but no waitsFor, so nobody can see what it waits for. Add one plain line with scheduler_update_prd (waitsFor). '
+    + (waitUntil
+      ? `The last date it may wait is ${date}.`
+      : `With no waitUntil, the last date it may wait is ${DEFAULT_WAIT_DAYS} days after its hold begins (${date} if that is today).`)];
+}
+
+// Refuses (returns an error line) when a call carries a field but the running
+// app is older than the first version that knows it, or reports no version: it
+// would accept the call and silently drop the field.
 // A missing admin-api.json returns null so adminRequest reports "not running".
-async function preflightAppRefusal(expected) {
-  if (expected.size === 0) return null;
+async function fieldAppRefusal(carried, { minVersion, field, loss }) {
+  if (!carried) return null;
   let cfg;
   try { cfg = await readAdminConfig(); } catch { return null; }
   const appVersion = typeof cfg.appVersion === 'string' && cfg.appVersion ? cfg.appVersion : null;
-  const cmp = appVersion ? compareVersions(appVersion, PREFLIGHT_MIN_APP_VERSION) : NaN;
+  const cmp = appVersion ? compareVersions(appVersion, minVersion) : NaN;
   if (cmp >= 0) return null;
-  return `the running Session Manager app (${appVersion ? `v${appVersion}` : 'version not reported'}) predates preflight `
-    + `(needs v${PREFLIGHT_MIN_APP_VERSION} or later) and would write the PRD without it, so the PRD would run unheld. `
+  return `the running Session Manager app (${appVersion ? `v${appVersion}` : 'version not reported'}) predates ${field} `
+    + `(needs v${minVersion} or later) and ${loss}. `
     + "Restart Session Manager into a newer build (Command Palette: 'Reboot app (drain first)') and call again.";
 }
 
@@ -2232,6 +2291,16 @@ async function handleCallTool(request) {
       if (!slug) {
         return errorResult('missing required argument: slug');
       }
+      const patch = args.frontmatter ?? {};
+      // Whether the PRD has a preflight to go with is the app's check: only it can read the PRD.
+      try {
+        normalizeWaitsFor(patch.waitsFor);
+        normalizeWaitUntil(patch.waitUntil);
+      } catch (e) {
+        return errorResult(`scheduler_update_prd refused — nothing was written: ${e.message}`);
+      }
+      const waitRefusal = await fieldAppRefusal(patch.waitsFor !== undefined || patch.waitUntil !== undefined, WAIT_FIELDS_APP);
+      if (waitRefusal) return errorResult(`scheduler_update_prd refused — nothing was written: ${waitRefusal}`);
       const result = await adminRequest('POST', '/admin/scheduler/update-prd', args);
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     }
@@ -2290,12 +2359,16 @@ async function handleCallTool(request) {
           + 'Add both and call again.',
         );
       }
-      // preflight: refused here when invalid, or when the running app would drop it.
+      // preflight and the wait fields: refused here when invalid, or when the running
+      // app would drop them. Newest field first, so the message names the version needed.
       const single = checkEntryPreflights([args]);
       if (single.errors.length) return errorResult(`scheduler_create_prd refused: ${single.errors[0].error}`);
+      const singleWait = checkEntryWaits([args]);
+      if (singleWait.errors.length) return errorResult(`scheduler_create_prd refused — nothing was written: ${singleWait.errors[0].error}`);
       const singleMission = checkEntryMissions([args]);
       if (singleMission.errors.length) return errorResult(`scheduler_create_prd refused — nothing was written: ${singleMission.errors[0].error}`);
-      const singleAppRefusal = await preflightAppRefusal(single.expected);
+      const singleAppRefusal = await fieldAppRefusal(singleWait.expected.size > 0, WAIT_FIELDS_APP)
+        ?? await fieldAppRefusal(single.expected.size > 0, PREFLIGHT_APP);
       if (singleAppRefusal) return errorResult(`scheduler_create_prd refused — nothing was written: ${singleAppRefusal}`);
       const singleMissionRefusal = await missionAppRefusal(singleMission.expected);
       if (singleMissionRefusal) return errorResult(`scheduler_create_prd refused — nothing was written: ${singleMissionRefusal}`);
@@ -2312,6 +2385,10 @@ async function handleCallTool(request) {
         return errorResult(`scheduler_create_prd: the app wrote ${result.filename ?? 'the PRD'} WITHOUT its preflight, so it will run unheld. `
           + 'Set it now with scheduler_update_prd (preflight), or cancel that PRD.');
       }
+      if (result?.ok !== false && lostWaitFields(result, singleWait.expected.get(0))) {
+        return errorResult(`scheduler_create_prd: the app wrote ${result?.filename ?? 'the PRD'} WITHOUT its waitsFor and waitUntil; its preflight still holds it. `
+          + 'Restart Session Manager into a newer build, then set them with scheduler_update_prd.');
+      }
       // Never say "queued" — this tool only writes the PRD file; the queue
       // row is derived by the scheduler's next reconcile pass, not by this
       // call. Say so plainly alongside the raw JSON.
@@ -2323,8 +2400,12 @@ async function handleCallTool(request) {
       // warnings) are advisory only — never block the write, just surfaced
       // here so the authoring session can decide to split or re-queue before
       // confirming it. See prdSizing.cjs and prdGateFiles.cjs.
-      if (Array.isArray(result?.warnings) && result.warnings.length > 0) {
-        text += `\nWarnings:\n${result.warnings.map((w) => `- ${w}`).join('\n')}`;
+      const warnings = [
+        ...(Array.isArray(result?.warnings) ? result.warnings : []),
+        ...(result?.ok !== false ? waitWarnings(args) : []),
+      ];
+      if (warnings.length > 0) {
+        text += `\nWarnings:\n${warnings.map((w) => `- ${w}`).join('\n')}`;
       }
       // Echo the gate and files the API actually recorded, same honesty
       // standard as `note` above — not a repeat of the caller's own input.
@@ -2352,14 +2433,16 @@ async function handleCallTool(request) {
       // preflight: all-or-nothing, checked before any request (PRD 3805 lost one).
       const pf = checkEntryPreflights(prds);
       const missions = checkEntryMissions(prds);
-      const entryErrors = [...pf.errors, ...missions.errors].sort((a, b) => a.index - b.index);
+      const waits = checkEntryWaits(prds);
+      const entryErrors = [...pf.errors, ...waits.errors, ...missions.errors].sort((a, b) => a.index - b.index);
       if (entryErrors.length) {
         const lines = entryErrors.map((e) => `- [${e.index}] ${e.slug ?? '(no slug)'}: ${e.error}`);
         return errorResult(`scheduler_create_prds refused the batch — nothing was written (all-or-nothing). Fix every entry below and call again:\n${lines.join('\n')}`);
       }
-      const appRefusal = await preflightAppRefusal(pf.expected);
-      if (appRefusal) {
-        const lines = [...pf.expected.keys()].map((i) => `- [${i}] ${prds[i]?.slug ?? '(no slug)'}: ${appRefusal}`);
+      for (const [expected, app] of [[waits.expected, WAIT_FIELDS_APP], [pf.expected, PREFLIGHT_APP]]) {
+        const appRefusal = await fieldAppRefusal(expected.size > 0, app);
+        if (!appRefusal) continue;
+        const lines = [...expected.keys()].map((i) => `- [${i}] ${prds[i]?.slug ?? '(no slug)'}: ${appRefusal}`);
         return errorResult(`scheduler_create_prds refused the batch — nothing was written (all-or-nothing). Fix every entry below and call again:\n${lines.join('\n')}`);
       }
       const missionRefusal = await missionAppRefusal(missions.expected);
@@ -2381,6 +2464,9 @@ async function handleCallTool(request) {
       const dropped = [...pf.expected.entries()]
         .filter(([i, cmd]) => written[i] && Object.prototype.hasOwnProperty.call(written[i], 'preflight') && written[i].preflight !== cmd)
         .map(([i]) => `- [${i}] ${written[i].nn}-${written[i].slug}`);
+      const lostWaits = [...waits.expected.entries()]
+        .filter(([i, wait]) => lostWaitFields(written[i], wait))
+        .map(([i]) => `- [${i}] ${written[i].nn}-${written[i].slug}`);
       const lostMissions = missions.expected
         .filter((i) => written[i]?.mission !== true)
         .map((i) => `- [${i}] ${written[i] ? `${written[i].nn}-${written[i].slug}` : prds[i].slug ?? '(no slug)'}`);
@@ -2393,12 +2479,19 @@ async function handleCallTool(request) {
         problems.push('these PRDs were written WITHOUT their preflight and will run unheld. '
           + `Set it now with scheduler_update_prd (preflight) on each, or cancel them:\n${dropped.join('\n')}`);
       }
+      if (lostWaits.length) {
+        problems.push('each of these PRDs was written WITHOUT its waitsFor and waitUntil; its preflight still holds it. '
+          + `Restart Session Manager into a newer build, then set them with scheduler_update_prd:\n${lostWaits.join('\n')}`);
+      }
       if (problems.length) {
         return errorResult(`scheduler_create_prds: the batch was written, but ${problems.join('\nAlso, ')}`);
       }
       let text = `${written.length} PRD file(s) written (the queue rows are derived on the next scheduler reconcile pass, not by this call):\n`
         + written.map((p) => `${p.slug} -> ${p.nn}`).join('\n');
-      const warned = written.filter((p) => Array.isArray(p.warnings) && p.warnings.length > 0);
+      // Results are in input order.
+      const warned = written
+        .map((p, i) => ({ slug: p.slug, warnings: [...(Array.isArray(p.warnings) ? p.warnings : []), ...waitWarnings(prds[i])] }))
+        .filter((p) => p.warnings.length > 0);
       if (warned.length > 0) {
         text += `\nWarnings:\n${warned.map((p) => p.warnings.map((w) => `- ${p.slug}: ${w}`).join('\n')).join('\n')}`;
       }

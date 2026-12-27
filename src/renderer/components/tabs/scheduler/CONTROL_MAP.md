@@ -77,6 +77,14 @@ Read-only feeds: `schedule.queueHealth(scopeCwd)` on mount / scope change / ever
 
 `role=list` container `aria-label="Job queue"` with `[data-job-row]` buttons and ArrowUp/ArrowDown handling is unchanged and covers Graph, List and Critical path; aria-live announcements unchanged.
 
+### Waiting list (`WaitingList.tsx`, testid `waiting-list`; above the plans in every mode)
+
+Jobs with `job.outsideWait` (set by main). They are left out of the plans, counts and filters; `Archive & clear queue…` still includes them. Not rendered when there are none.
+
+| Control | Fires | Disabled / hidden | testid |
+| --- | --- | --- | --- |
+| Waiting row (a job behind another one sits under it, in `waiting-behind`) | `openPromptSession(id)`, also for a closed session — no API | disabled when the job has no session id | `waiting-row` |
+
 ## 5. PRD row detail (`PrdRow.tsx` `PrdDetail`; List mode `JobRow.tsx` keeps the same block)
 
 Opened by clicking a row. Same calls in both modes.

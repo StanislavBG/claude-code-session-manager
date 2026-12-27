@@ -18,6 +18,7 @@ import { PlanBand } from './tabs/scheduler/PlanBand'
 import { Pager } from './ui/Pager'
 import { JobRow, EpicSectionBlock } from './tabs/scheduler/JobRow'
 import { SupervisorPanel } from './tabs/scheduler/SupervisorPanel'
+import { WaitingList } from './tabs/scheduler/WaitingList'
 import { FirstRunGuide } from './tabs/scheduler/FirstRunGuide'
 import { computeStatus, type StatusKind } from './tabs/scheduler/computeStatus'
 import { SchedulerFooter } from './tabs/scheduler/SchedulerFooter'
@@ -110,6 +111,14 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
     if (!rawSnap || !scopeCwd) return rawSnap
     return { ...rawSnap, jobs: rawSnap.jobs.filter((j) => j.cwd === scopeCwd) }
   }, [rawSnap, scopeCwd])
+  // Jobs that wait only on an outside event go to the Waiting list; every plan,
+  // backlog, count and filter below reads `planJobs`, the work that can move.
+  const { waitingJobs, planJobs } = useMemo(() => {
+    const waiting: ScheduleJob[] = []
+    const rest: ScheduleJob[] = []
+    for (const j of snap?.jobs ?? []) (j.outsideWait ? waiting : rest).push(j)
+    return { waitingJobs: waiting, planJobs: rest }
+  }, [snap?.jobs])
   const [health, setHealth] = useState<ScheduleHealthSnapshot | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [hiddenSlugs, setHiddenSlugs] = useState<Set<string>>(new Set())
@@ -228,20 +237,20 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
   // Epic → dependency-chain grouping for the job table below — the real
   // backlog hierarchy (see lib/backlogTree's header). Raw slice from the
   // store, never derived inside a selector (React #185 class). Memoized on
-  // [snap, sessions] only (not on the 1s `now` ticker or the filter/hide
+  // the snapshot and sessions only (not on the 1s `now` ticker or the filter/hide
   // state below) so JobRow's React.memo keeps bailing out on ticks that
   // don't carry a new snapshot — see SchedulePanel.jobrow-render-count.test.
   const sessions = usePromptSessions((s) => s.sessions)
   const backlogSections = useMemo(
     // rawSnap.jobs (unscoped, every project) is passed as the blocker-
     // resolution set so a dependsOn on a job that merely lives in a
-    // DIFFERENT project doesn't render as a false "blocked by X (missing)"
-    // warning — see buildBacklogTree's own doc comment. Only snap.jobs
-    // (cwd-scoped) is rendered as this view's sections/rows.
+    // DIFFERENT project (or in the Waiting list) doesn't render as a false "blocked by X (missing)"
+    // warning — see buildBacklogTree's own doc comment. Only planJobs
+    // (cwd-scoped, not waiting) is rendered as this view's sections/rows.
     () => (snap
-      ? buildBacklogTree(canonicalizeDependsOn(snap.jobs), sessions, rawSnap?.jobs ? canonicalizeDependsOn(rawSnap.jobs) : undefined)
+      ? buildBacklogTree(canonicalizeDependsOn(planJobs), sessions, rawSnap?.jobs ? canonicalizeDependsOn(rawSnap.jobs) : undefined)
       : []),
-    [snap, sessions, rawSnap],
+    [snap, planJobs, sessions, rawSnap],
   )
 
   // Graph mode — plans are derived from the FILTERED jobs, memoized on the snapshot
@@ -250,8 +259,8 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
   // Archived PRDs of already-visible Epics are merged back in so a finished plan keeps its done steps.
   const prds = useScheduledPrds(scopeCwd)
   const graphJobs = useMemo(
-    () => (snap ? applyFilter(mergeArchivedPlanRows(snap.jobs, prds, scopeCwd), filter) : []),
-    [snap, prds, scopeCwd, filter],
+    () => applyFilter(mergeArchivedPlanRows(planJobs, prds, scopeCwd), filter),
+    [planJobs, prds, scopeCwd, filter],
   )
   const cap = snap?.effectiveConcurrency?.cap
   const plans = useMemo(
@@ -372,12 +381,14 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
     )
   }
 
-  const { jobs, paused, lastRunAt, nextReset, effectiveConcurrency } = snap
+  // `allJobs` includes the Waiting list; `jobs` is what the plans show.
+  const jobs = planJobs
+  const { jobs: allJobs, paused, lastRunAt, nextReset, effectiveConcurrency } = snap
 
   // First run — nothing queued for this scope yet. PRDs are authored by an
   // Epic's session, not written here, so the only real first step is
   // creating one; there is deliberately no "New PRD" button on this screen.
-  if (jobs.length === 0) {
+  if (allJobs.length === 0) {
     return <FirstRunGuide navigate={navigate} />
   }
 
@@ -406,7 +417,8 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
     persistHidden(next)
   }
   const onClearQueue = async () => {
-    const victims = jobs.filter((j) => j.status !== 'running').length
+    // clearQueue archives waiting jobs too, so the count must include them.
+    const victims = allJobs.filter((j) => j.status !== 'running').length
     if (victims === 0) return
     const msg = `Archive ${victims} non-running PRD${victims === 1 ? '' : 's'} and remove from the queue?\n\nFiles are moved to prds-archived/<timestamp>/ and can be restored from disk. Running jobs are kept.`
     if (!window.confirm(msg)) return
@@ -424,6 +436,7 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
     : jobs.some((j) => (j.status === 'completed' || j.status === 'skipped') && !hiddenSlugs.has(j.slug))
   const hiddenInGraph = jobs.filter((j) => (j.status === 'completed' || j.status === 'failed') && hiddenSlugs.has(j.slug)).length
   const isList = planMode === 'list'
+  const emptyText = jobs.length === 0 ? 'nothing else is queued' : 'no matching jobs'
   // Non-graph chrome keeps the 18px gutter in full-bleed (graph) mode; in List mode the max-width column pads it.
   const gutter = isList ? '' : 'px-[18px] py-2'
 
@@ -473,6 +486,8 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
           )
         })()}
 
+        <WaitingList jobs={waitingJobs} now={now} />
+
         {/* Filter bar — List mode; Graph mode renders the status chips flat inside the counts strip. */}
         {isList && jobs.length > 0 && (
           <div className={gutter}>
@@ -501,12 +516,12 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
                 hasInlineCompleted={hasInlineCompleted}
                 onClearCompleted={onClearCompleted}
                 onClearQueue={onClearQueue}
-                clearQueueDisabled={jobs.every((j) => j.status === 'running')}
+                clearQueueDisabled={allJobs.every((j) => j.status === 'running')}
               />,
               planToolsEl,
             )}
             {plans.length === 0 && (
-              <div className="px-[18px] py-6 text-[13px] text-fg-faint italic">no matching jobs</div>
+              <div className="px-[18px] py-6 text-[13px] text-fg-faint italic">{emptyText}</div>
             )}
             <div ref={jobListRef} role="list" aria-label="Job queue" onKeyDown={handleJobListKeyDown}>
               {pagedPlans.map((plan) => (
@@ -552,7 +567,7 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
               <button
                 type="button"
                 onClick={onClearQueue}
-                disabled={jobs.every((j) => j.status === 'running')}
+                disabled={allJobs.every((j) => j.status === 'running')}
                 className="text-[12px] text-accent border border-accent/40 hover:bg-accent/10 rounded-md px-2.5 py-1 cursor-pointer font-medium disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Archive every non-running PRD (moved to prds-archived/<timestamp>/) and remove them from the queue. Running jobs are kept."
               >
@@ -562,7 +577,7 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
           </div>
 
           {inline.length === 0 && collapsedCount === 0 && (
-            <div className="px-[18px] py-6 text-[13px] text-fg-faint italic">no matching jobs</div>
+            <div className="px-[18px] py-6 text-[13px] text-fg-faint italic">{emptyText}</div>
           )}
 
           {/* Job rows — grouped by Epic, nested by dependsOn chain (see
@@ -676,7 +691,7 @@ export function SchedulePanel({ scopeCwd = null, navigate, filterText, planMode 
       </div>
 
       {/* Footer diagnostics band — full-bleed (replaces DiagnosticsSection + the old footer row) */}
-      <SchedulerFooter health={health} jobCount={jobs.length} lastRunAt={lastRunAt} nextReset={nextReset} now={now} onOpenSupervisor={() => setPanelView('supervisor')} />
+      <SchedulerFooter health={health} jobCount={allJobs.length} lastRunAt={lastRunAt} nextReset={nextReset} now={now} onOpenSupervisor={() => setPanelView('supervisor')} />
     </div>
   )
 }

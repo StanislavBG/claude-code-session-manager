@@ -35,11 +35,9 @@ const input = (over = {}) => ({
   ...over,
 });
 
-const refuses = (over, reason) => {
-  const d = decideAutoClose(input(over));
-  expect(d).toEqual({ close: false, reason: expect.stringMatching(reason) });
-};
-const closes = (over) => expect(decideAutoClose(input(over))).toEqual({ close: true, reason: expect.any(String) });
+const decide = (over) => decideAutoClose(input(over));
+const refused = (reason) => ({ close: false, reason: expect.stringMatching(reason) });
+const CLOSED = { close: true, reason: expect.any(String) };
 
 const refutedRecord = (...slugs) => {
   const prds = slugs.map((slug) => ({ slug, reason: 'missed' }));
@@ -47,7 +45,7 @@ const refutedRecord = (...slugs) => {
 };
 
 describe('decideAutoClose', () => {
-  it('closes when only outside waits are left', () => closes({}));
+  it('closes when only outside waits are left', () => expect(decide({})).toEqual(CLOSED));
 
   it('does not change its input', () => {
     const i = input({ record: refutedRecord('work'), links: [link('fix', { fixes: ['work'] })] });
@@ -71,9 +69,9 @@ describe('decideAutoClose', () => {
       ['uncommitted edits', { worktreeClean: false }, /uncommitted/],
       ['working state', { record: record({ state: 'working' }) }, /state is working/],
       ['blocked by a failure', { record: record({ state: 'blocked', blocked: { kind: 'failed', prds: [] } }) }, /blocked: failed/],
-    ])('%s', (_name, over, reason) => refuses(over, reason));
+    ])('%s', (_name, over, reason) => expect(decide(over)).toEqual(refused(reason)));
 
-    it('closes at exactly idleMs', () => closes({ lastActivityAt: NOW - 30 * MIN }));
+    it('closes at exactly idleMs', () => expect(decide({ lastActivityAt: NOW - 30 * MIN })).toEqual(CLOSED));
 
     it('any missing input', () => {
       expect(decideAutoClose(undefined).close).toBe(false);
@@ -84,10 +82,10 @@ describe('decideAutoClose', () => {
     });
 
     it('malformed links, lists and record', () => {
-      refuses({ links: [{ slug: 'a', fixes: [] }] }, /links/);
-      refuses({ finished: [1] }, /finished/);
-      refuses({ record: { state: 'verified', blocked: null, refuted: [] } }, /record/);
-      refuses({ record: record({ state: 'blocked', blocked: { kind: 'refuted', prds: [] } }) }, /record/);
+      expect(decide({ links: [{ slug: 'a', fixes: [] }] })).toEqual(refused(/links/));
+      expect(decide({ finished: [1] })).toEqual(refused(/finished/));
+      expect(decide({ record: { state: 'verified', blocked: null, refuted: [] } })).toEqual(refused(/record/));
+      expect(decide({ record: record({ state: 'blocked', blocked: { kind: 'refuted', prds: [] } }) })).toEqual(refused(/record/));
     });
   });
 
@@ -98,49 +96,49 @@ describe('decideAutoClose', () => {
       links: [link('12-fix', { fixes: ['11-work'] }), link('13-validate-live', { dependsOn: ['12-fix'] })],
     };
 
-    it('refuses an unrepaired one', () => refuses({ record: refutedRecord('work') }, /work.*not repaired/));
+    it('refuses an unrepaired one', () => expect(decide({ record: refutedRecord('work') })).toEqual(refused(/work.*not repaired/)));
 
-    it('refuses a repair that has not finished', () => refuses({ ...covered, finished: ['work'] }, /not repaired/));
+    it('refuses a repair that has not finished', () => expect(decide({ ...covered, finished: ['work'] })).toEqual(refused(/not repaired/)));
 
     it('refuses a finished repair that no waiting validator covers', () =>
-      refuses({ ...covered, waitingValidators: ['validate-other'] }, /no waiting check covers/));
+      expect(decide({ ...covered, waitingValidators: ['validate-other'] })).toEqual(refused(/no waiting check covers/)));
 
-    it('closes when a waiting validator depends on the finished repair', () => closes(covered));
+    it('closes when a waiting validator depends on the finished repair', () => expect(decide(covered)).toEqual(CLOSED));
 
     it('follows dependencies through other PRDs, and survives a cycle', () =>
-      closes({
+      expect(decide({
         ...covered,
         links: [
           link('fix', { fixes: ['work'], dependsOn: ['middle'] }),
           link('middle', { dependsOn: ['fix'] }),
           link('validate-live', { dependsOn: ['middle'] }),
         ],
-      }));
+      })).toEqual(CLOSED));
 
     it('refuses when only one of two finished repairs is covered', () =>
-      refuses({
+      expect(decide({
         ...covered,
         finished: ['work', 'fix', 'fix-2'],
         links: [...covered.links, link('fix-2', { fixes: ['work'] })],
-      }, /no waiting check covers/));
+      })).toEqual(refused(/no waiting check covers/)));
 
     it('refuses when one of two refuted PRDs has no repair', () =>
-      refuses({ ...covered, record: refutedRecord('work', 'extra') }, /extra.*not repaired/));
+      expect(decide({ ...covered, record: refutedRecord('work', 'extra') })).toEqual(refused(/extra.*not repaired/)));
 
     it('ignores a refuted PRD that is already repaired', () =>
-      closes({ record: record({ refuted: [{ slug: 'work', reason: 'missed', repairedBy: ['fix'] }] }) }));
+      expect(decide({ record: record({ refuted: [{ slug: 'work', reason: 'missed', repairedBy: ['fix'] }] }) })).toEqual(CLOSED));
 
     it('refuses a stopped PRD hidden behind the refuted one', () =>
-      refuses({ ...covered, record: { ...covered.record, prds: { failed: 1, needsReview: 0, quarantined: 0 } } }, /stopped/));
+      expect(decide({ ...covered, record: { ...covered.record, prds: { failed: 1, needsReview: 0, quarantined: 0 } } })).toEqual(refused(/stopped/)));
   });
 
   describe('unvalidated work', () => {
     const inReview = { record: record({ state: 'in_review', unvalidated: ['work'] }) };
 
-    it('refuses when no waiting validator depends on it', () => refuses(inReview, /work.*not been checked/));
+    it('refuses when no waiting validator depends on it', () => expect(decide(inReview)).toEqual(refused(/work.*not been checked/)));
 
     it('closes when a waiting validator depends on it', () =>
-      closes({ ...inReview, links: [link('validate-live', { dependsOn: ['work'] })] }));
+      expect(decide({ ...inReview, links: [link('validate-live', { dependsOn: ['work'] })] })).toEqual(CLOSED));
   });
 
   describe('after a reopen', () => {
@@ -150,17 +148,17 @@ describe('decideAutoClose', () => {
 
     it.each(['user', null, undefined, 'someone'])('by %s: needs a chat turn, a digest does not count', (by) => {
       const reopened = { lastReopenedAt: at, lastReopenedBy: by };
-      refuses({ ...reopened, lastTurnAt: before, lastDigestAt: after }, /reopened/);
-      refuses({ ...reopened, lastTurnAt: null }, /reopened/);
-      closes({ ...reopened, lastTurnAt: after });
+      expect(decide({ ...reopened, lastTurnAt: before, lastDigestAt: after })).toEqual(refused(/reopened/));
+      expect(decide({ ...reopened, lastTurnAt: null })).toEqual(refused(/reopened/));
+      expect(decide({ ...reopened, lastTurnAt: after })).toEqual(CLOSED);
     });
 
     it('by the scheduler: a chat turn or a digest counts', () => {
       const reopened = { lastReopenedAt: at, lastReopenedBy: 'scheduler' };
-      refuses({ ...reopened, lastTurnAt: before, lastDigestAt: before }, /reopened/);
-      refuses({ ...reopened, lastTurnAt: null, lastDigestAt: null }, /reopened/);
-      closes({ ...reopened, lastTurnAt: before, lastDigestAt: after });
-      closes({ ...reopened, lastTurnAt: after });
+      expect(decide({ ...reopened, lastTurnAt: before, lastDigestAt: before })).toEqual(refused(/reopened/));
+      expect(decide({ ...reopened, lastTurnAt: null, lastDigestAt: null })).toEqual(refused(/reopened/));
+      expect(decide({ ...reopened, lastTurnAt: before, lastDigestAt: after })).toEqual(CLOSED);
+      expect(decide({ ...reopened, lastTurnAt: after })).toEqual(CLOSED);
     });
   });
 });

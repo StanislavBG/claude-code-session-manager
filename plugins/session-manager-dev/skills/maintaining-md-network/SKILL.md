@@ -44,7 +44,7 @@ Each is one level deep; none links another, except audit.md's census step, which
 - [audit.md](audit.md): read for steps 1-4 (census, audiences, links, truth check), the time box and the subagent brief.
 - [plan.md](plan.md): read for the report contents, verdicts, history and runtime state, the `/develop` order and cross-repo routing.
 - [drift-check.md](drift-check.md): read for Drift check mode, running the script and the review record.
-- [weekly-consolidation.md](weekly-consolidation.md): read for Weekly consolidation mode: inputs, change kinds, caps, the record and apply.
+- [weekly-consolidation.md](weekly-consolidation.md): read for Weekly consolidation mode: inputs, change kinds, caps, the record, apply and undo.
 - [fix-findings.md](fix-findings.md): read for Fix findings mode: the fix rule per kind, duplicates kept on purpose, and the outcome list.
 - [migrate-to-agents-md.md](migrate-to-agents-md.md): read when moving a project's CLAUDE.md text into AGENTS.md.
 
@@ -83,11 +83,14 @@ Copy this checklist and tick it off:
 
 ```
 Weekly consolidation
-- [ ] Look for a pending weekly Task record; walk it if found (weekly-consolidation.md)
-- [ ] Else gather memory, network, transcripts, Lessons blocks, steering file
-- [ ] Subagents find patterns; keep those seen in 2+ sessions
-- [ ] Write the record: verify, organize, enrich, procedure changes plus housekeeping
-- [ ] Owner accepts or rejects each change; apply only accepted ones, commit the record
+As the weekly Task (weekly-consolidation.md)
+- [ ] Gather memory, network, batch files, Lessons blocks, steering file
+- [ ] One reader per 2 batch files finds patterns; keep those seen in 2+ sessions
+- [ ] Answer with the record and the edit list; write no file, the app applies the fixes
+When a person presses the macro
+- [ ] Find the newest weekly record; if nothing in it is open, start a review and stop
+- [ ] Walk only the open rows: new lessons, new skills, permission changes, and fixes the app could not apply
+- [ ] Apply the accepted rows; mark each accepted or rejected in the committed record
 ```
 
 ## Fix findings

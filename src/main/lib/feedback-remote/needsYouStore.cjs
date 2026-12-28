@@ -67,6 +67,8 @@ const LinkSchema = z.string().max(2000).regex(/^https?:\/\//, 'link must start w
 // human.answer on answer). Stored only when given, so unlinked items keep their shape.
 const EpicIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/, 'epicId must be a safe Epic id');
 const CwdSchema = z.string().min(1).max(4096).refine((s) => path.isAbsolute(s), 'cwd must be an absolute path');
+// Optional replacement key: a new item withdraws the other open items of its app + group.
+const GroupSchema = z.string().regex(/^[A-Za-z0-9._:-]{1,80}$/, 'group must be 1 to 80 letters, digits, . _ : or -');
 const OptionsSchema = z.array(z.string().min(1).max(80)).min(2).max(5)
   .refine((opts) => new Set(opts).size === opts.length, 'options must be distinct');
 
@@ -80,6 +82,7 @@ const NeedsYouPostSchema = z.object({
   externalRef: refSchema('externalRef', false),
   epicId: EpicIdSchema.optional(),
   cwd: CwdSchema.optional(),
+  group: GroupSchema.optional(),
 });
 
 const KeySchema = z.object({ app: AppSchema, id: refSchema('id', true) });
@@ -103,6 +106,7 @@ const StoredItemSchema = z.object({
   answeredAt: z.string().nullable(),
   epicId: EpicIdSchema.optional(),
   cwd: CwdSchema.optional(),
+  group: GroupSchema.optional(),
   // Session notes only, set by postSessionNote; a note without it counts as 'session'.
   from: NoteFromSchema.optional(),
 });
@@ -226,8 +230,10 @@ function callerKey(item) {
  * A closed item is returned unchanged. `changed` is decided inside the write
  * queue: true on create or when a stored field differs; an identical re-post
  * writes nothing and keeps updatedAt.
+ * A new item with a `group` withdraws every other open item of its app + group
+ * in the same write (`replaced`); a re-post never changes the stored group.
  * @param {unknown} input
- * @returns {Promise<{ item: NeedsYouItem, created: boolean, changed: boolean }>}
+ * @returns {Promise<{ item: NeedsYouItem, created: boolean, changed: boolean, replaced?: NeedsYouItem[] }>}
  */
 async function postNeedsYou(input) {
   return postItem(input, (item) => ({
@@ -271,6 +277,7 @@ function newOpenItem(data, now) {
     updatedAt: now,
     answeredAt: null,
     ...(data.epicId && data.cwd ? { epicId: data.epicId, cwd: data.cwd } : {}),
+    ...(data.group ? { group: data.group } : {}),
   };
 }
 
@@ -295,11 +302,15 @@ async function postItem(input, createdEvent) {
       await writeStore(filePath, items);
       return { item: existing, created: false, changed: true };
     }
+    const replaced = data.group === undefined ? [] : items.filter((it) => it.status === 'open'
+      && it.app === data.app && it.group === data.group);
+    withdrawAll(replaced, now);
+    // Throws before the write, so a refused post leaves the replaced items open on disk.
     assertRoomFor(items, data.app);
     const item = newOpenItem(data, now);
     items.push(item);
     await writeStore(filePath, items);
-    return { item, created: true, changed: true };
+    return { item, created: true, changed: true, replaced };
   });
   if (result.created) await emitItemEvent(result.item, createdEvent(result.item));
   return result;

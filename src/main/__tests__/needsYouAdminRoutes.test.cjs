@@ -228,3 +228,101 @@ test('GET /admin/needs-you lists items, filtered by app and status', async () =>
   expect(bad.body.ok).toBe(false);
   expect(changed).toBe(before);
 });
+
+// --- group: a new item replaces the open items of its app + group ---------------
+
+const post = (body) => routes.call('POST', '/admin/needs-you', { body });
+const storeText = () => fs.readFileSync(require('../lib/scheduler/schedulerPaths.cjs').needsYouPath(), 'utf8');
+async function openKeys() {
+  const r = await routes.call('GET', '/admin/needs-you', { query: { status: 'open' } });
+  return r.body.items.map((i) => `${i.app}/${i.id}`).sort();
+}
+
+test('group: a new item at the app limit replaces the open item of its group', async () => {
+  const { MAX_OPEN_PER_APP } = require('../lib/feedback-remote/needsYouStore.cjs');
+  await post({ app: 'self', id: 'w-1', title: 'Week 1', group: 'weekly:memory' });
+  for (let i = 1; i < MAX_OPEN_PER_APP; i++) await post({ app: 'self', id: `n-${i}`, title: `Q ${i}` });
+  const before = changed;
+
+  const r = await post({ app: 'self', id: 'w-2', title: 'Week 2', group: 'weekly:memory' });
+  expect(r.status).toBe(200);
+  expect(Object.keys(r.body).sort()).toEqual(['changed', 'created', 'item', 'ok']);
+  expect(r.body).toMatchObject({ created: true, changed: true, item: { id: 'w-2', group: 'weekly:memory', status: 'open' } });
+
+  const open = await openKeys();
+  expect(open).toHaveLength(MAX_OPEN_PER_APP);
+  expect(open).toContain('self/w-2');
+  expect(open).not.toContain('self/w-1');
+  expect(changed).toBe(before + 1);
+  expect(auditRows('needs_you_posted')).toHaveLength(MAX_OPEN_PER_APP + 1);
+  const withdrawn = auditRows('needs_you_withdrawn');
+  expect(withdrawn).toHaveLength(1);
+  expect(withdrawn[0]).toMatchObject({ route: '/admin/needs-you', app: 'self', id: 'w-1' });
+});
+
+test('group: at the total limit only a post that replaces an item gets in; a refusal writes nothing', async () => {
+  const { MAX_OPEN_TOTAL } = require('../lib/feedback-remote/needsYouStore.cjs');
+  await post({ app: 'app-0', id: 'n-0', title: 'Q', group: 'g' });
+  for (let i = 1; i < MAX_OPEN_TOTAL; i++) {
+    expect((await post({ app: `app-${i % 10}`, id: `n-${i}`, title: 'Q' })).status).toBe(200);
+  }
+  const text = storeText();
+  const before = changed;
+
+  const refused = await post({ app: 'app-0', id: 'new', title: 'Q', group: 'other' });
+  expect(refused.status).toBe(429);
+  expect(refused.body.error).toContain(String(MAX_OPEN_TOTAL));
+  expect(storeText()).toBe(text);
+  expect(await openKeys()).toHaveLength(MAX_OPEN_TOTAL);
+  expect(changed).toBe(before);
+  expect(auditRows('needs_you_withdrawn')).toHaveLength(0);
+
+  expect((await post({ app: 'app-0', id: 'new', title: 'Q', group: 'g' })).status).toBe(200);
+  const open = await openKeys();
+  expect(open).toHaveLength(MAX_OPEN_TOTAL);
+  expect(open).toContain('app-0/new');
+  expect(open).not.toContain('app-0/n-0');
+});
+
+test('group: items of another app, another group or no group stay open', async () => {
+  await post({ app: 'self', id: 'a', title: 'Q', group: 'g1' });
+  await post({ app: 'self', id: 'b', title: 'Q', group: 'g2' });
+  await post({ app: 'kiln', id: 'c', title: 'Q', group: 'g1' });
+  const plain = await post({ app: 'self', id: 'd', title: 'Q' });
+  expect(plain.body.item).not.toHaveProperty('group');
+  expect(await openKeys()).toEqual(['kiln/c', 'self/a', 'self/b', 'self/d']);
+
+  await post({ app: 'self', id: 'e', title: 'Q', group: 'g1' });
+  expect(await openKeys()).toEqual(['kiln/c', 'self/b', 'self/d', 'self/e']);
+});
+
+test('group: an invalid group is a 400 and withdraws nothing', async () => {
+  await post({ app: 'self', id: 'a', title: 'Q', group: 'g'.repeat(80) });
+  for (const group of ['', 'has space', 'g'.repeat(81), 7, null]) {
+    const r = await post({ app: 'self', id: 'b', title: 'Q', group });
+    expect(r.status).toBe(400);
+    expect(r.body.ok).toBe(false);
+  }
+  expect(await openKeys()).toEqual(['self/a']);
+});
+
+test('group: re-posting an open id with another group keeps its group and withdraws nothing', async () => {
+  await post({ app: 'self', id: 'a', title: 'Q', group: 'g1' });
+  await post({ app: 'self', id: 'b', title: 'Q', group: 'g2' });
+  const same = await post({ app: 'self', id: 'a', title: 'Q', group: 'g2' });
+  expect(same.body).toMatchObject({ created: false, changed: false, item: { group: 'g1' } });
+  const edited = await post({ app: 'self', id: 'a', title: 'Q2', group: 'g2' });
+  expect(edited.body).toMatchObject({ created: false, changed: true, item: { title: 'Q2', group: 'g1' } });
+  expect(await openKeys()).toEqual(['self/a', 'self/b']);
+  expect(auditRows('needs_you_withdrawn')).toHaveLength(0);
+});
+
+test('group: re-posting a closed id returns it unchanged and withdraws nothing', async () => {
+  await post({ app: 'self', id: 'a', title: 'Q', group: 'g' });
+  await post({ app: 'self', id: 'b', title: 'Q', group: 'g' });
+  const text = storeText();
+  const r = await post({ app: 'self', id: 'a', title: 'Again', group: 'g' });
+  expect(r.body).toMatchObject({ created: false, changed: false, item: { id: 'a', title: 'Q', status: 'withdrawn' } });
+  expect(storeText()).toBe(text);
+  expect(await openKeys()).toEqual(['self/b']);
+});

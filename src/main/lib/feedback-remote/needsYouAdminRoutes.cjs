@@ -4,7 +4,7 @@
  * needsYouAdminRoutes.cjs — loopback admin HTTP routes so an outside app on
  * this machine can put a "Needs you" item in front of the owner, take it back,
  * and list its items, through needsYouStore.cjs:
- *   POST /admin/needs-you          {app, id, title, why?, link?, options?, externalRef?}
+ *   POST /admin/needs-you          {app, id, title, why?, link?, options?, externalRef?, group?}
  *                                  -> 200 { ok, item, created, changed } | 400 | 429 (item limit)
  *   POST /admin/needs-you/withdraw {app, id} -> 200 { ok, item } | 404 { ok:false, error:'not found' }
  *   GET  /admin/needs-you?app=&status=       -> 200 { ok, items }
@@ -12,7 +12,8 @@
  * A post the store reports as `changed` (decided inside its write queue)
  * appends one `needs_you_posted` audit row and calls deps.onChanged once; a
  * post that changed nothing (an identical re-post, or an item already
- * answered/withdrawn) writes no row and does not call it. A withdrawal
+ * answered/withdrawn) writes no row and does not call it. Each item a new post
+ * replaces (same app + group) also appends `needs_you_withdrawn`. A withdrawal
  * appends `needs_you_withdrawn` and calls onChanged once.
  * Answering is the human's, in the app — no route here.
  */
@@ -69,7 +70,7 @@ function postHandler(onChanged) {
       sendJson(res, 500, { ok: false, error: e?.message ?? 'post failed' });
       return;
     }
-    const { item, created, changed } = result;
+    const { item, created, changed, replaced = [] } = result;
     if (changed) {
       appendAuditEvent('needs_you_posted', {
         route: '/admin/needs-you',
@@ -78,6 +79,9 @@ function postHandler(onChanged) {
         externalRef: item.externalRef,
         created,
       });
+      for (const old of replaced) {
+        appendAuditEvent('needs_you_withdrawn', { route: '/admin/needs-you', app: old.app, id: old.id });
+      }
       if (onChanged) onChanged();
     }
     sendJson(res, 200, { ok: true, item, created, changed });

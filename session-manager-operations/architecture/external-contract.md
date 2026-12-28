@@ -663,7 +663,7 @@ An outside app can put one question in front of the owner. It shows on the Guild
 
 | Route | Body / query | Answer |
 | --- | --- | --- |
-| `POST /admin/needs-you` | `{ app, id, title, why?, link?, options?, externalRef? }` | `200 { ok, item, created, changed }`, `400`, or `429` at a limit |
+| `POST /admin/needs-you` | `{ app, id, title, why?, link?, options?, externalRef?, group? }` | `200 { ok, item, created, changed }`, `400`, or `429` at a limit |
 | `POST /admin/needs-you/withdraw` | `{ app, id }` | `200 { ok, item }` or `404 { ok: false, error: "not found" }` |
 | `GET /admin/needs-you` | `app?`, `status?` (`open`, `answered` or `withdrawn`) | `200 { ok, items }` |
 
@@ -686,6 +686,7 @@ The key is `app` + `id`. The answer to every route carries the stored item with 
 | `answer` | string or null | The option the owner picked, or `Done` for an item without `options`. |
 | `createdAt`, `updatedAt` | string | ISO times. |
 | `answeredAt` | string or null | ISO time of the answer. |
+| `group` | string | Optional, 1 to 80 letters, digits, `.` `_` `:` or `-`. Present only when given. See the rules below. |
 
 ### Rules
 
@@ -698,6 +699,10 @@ The key is `app` + `id`. The answer to every route carries the stored item with 
   list; it does not settle anything in your app.
 - **At most 10 open items per app**, and at most 50 open items in total. A new item over either limit is
   `429` with the reason. Answered and withdrawn items do not count.
+- **A new item with a `group` replaces the open items of the same `app` and `group`.** They turn `withdrawn`
+  in the same write, before the limits are checked, and each one writes a `needs_you_withdrawn` audit row.
+  Use it for a recurring question, so only the newest one stays open. A refused post withdraws nothing.
+  A re-post of an existing `id` keeps its stored `group` and withdraws nothing.
 - **The app name prefix `session.` is reserved: do not use it.** Session Manager posts notes for its own
   sessions under `session.<project>`, where `<project>` is the project's folder name (other characters
   than those `app` allows become `-`, and the whole name is cut at 40). The route does not refuse a post with
@@ -706,8 +711,8 @@ The key is `app` + `id`. The answer to every route carries the stored item with 
 - **Session notes share this list.** Each one also carries `epicId` (the session) and `cwd` (its project
   folder). `GET /admin/needs-you` without `app` returns them too, so pass your `app` to read only your own
   items. They count toward the limit of 50 open items.
-- Posting the same `app` + `id` again while the item is `open` replaces every caller field: `title`,
-  `why`, `link`, `options` and `externalRef` (a left-out field is cleared). It answers `created: false`.
+- Posting the same `app` + `id` again while the item is `open` replaces `title`, `why`, `link`, `options`
+  and `externalRef` (a left-out field is cleared), never `group`. It answers `created: false`.
 - `changed` is `true` when the post created the item or any stored field differs after it. An identical
   re-post answers `changed: false`, keeps `updatedAt`, and writes no `needs_you_posted` audit row.
 - Posting an `app` + `id` that is already answered or withdrawn changes nothing. It answers `200` with the

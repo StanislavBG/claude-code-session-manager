@@ -183,16 +183,19 @@ outcome record the validator is cross-checked against.
 
 ## Memory
 
-**Law:** memory maintenance only proposes; it never deletes or edits. The human decides.
+**Law:** the weekly review's Task is read-only. After it, code applies the corrections, merges and housekeeping as
+one commit plus a memory backup, and undoes them all if a doc check fails. New lessons, new skills and permission
+changes wait for the owner.
 
-- Code: `src/main/lib/tasks/memoryConsolidation.cjs` — a weekly read-only Task (behind the 'Scripts may run
-  Tasks' switch) runs the maintaining-md-network Weekly consolidation pass as the `md-network-curator`
-  mission (model and effort from `sm.md`):
-  the week's transcripts and Lessons blocks in, one record out, posted as one Needs you item with the counts.
-  The newest review replaces the older one and carries its rows that are still valid and not yet applied
-  ([detail](../tasks/README.md#weekly-consolidation-task)). It still only proposes.
-  Applied only after the owner accepts each change (Review MD network, Mode 'Weekly consolidation').
-- Why: automated pruning once dropped live memories; a proposal costs one review, a wrong delete is lost.
+- Code: `src/main/lib/tasks/memoryConsolidation.cjs` — a weekly Task (behind the 'Scripts may run Tasks' switch) runs
+  the maintaining-md-network Weekly consolidation pass as the `md-network-curator` mission (model and effort from
+  `sm.md`) and returns one record plus an edit list ([detail](../tasks/README.md#weekly-consolidation-task)).
+- `lib/tasks/weeklyConsolidationApply.cjs` decides what may be written: only `.md` files of the project and its memory
+  folder. The model read untrusted transcripts, so it gets no write tool. Memory is not in git, so the backup is its
+  way back; repo docs go in the one commit.
+- What waits is one Needs you item; the owner decides each row in Review MD network, Mode 'Weekly consolidation'.
+- Why: this law once said "only proposes, never deletes", because automated pruning dropped live memories and a wrong
+  delete was lost. The backup is the answer to that: a wrong change can be restored.
 
 ## Mitigations
 

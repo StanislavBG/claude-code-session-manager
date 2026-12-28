@@ -101,7 +101,7 @@ Runs PRDs from ops-root `scheduler/epics/<epic-id>/prds/` as `claude -p` jobs. D
 - [An Epic's event log has one writer](session-manager-operations/architecture/managed-agents-alignment.md#event-log); [status edges obey legality tables, read as one phase](session-manager-operations/architecture/managed-agents-alignment.md#legality).
 - [A human decision resumes the same session](session-manager-operations/architecture/managed-agents-alignment.md#confirm); [webhooks are loopback-only](session-manager-operations/architecture/managed-agents-alignment.md#webhooks).
 - [Criteria carry checks; every PRD run records an outcome](session-manager-operations/architecture/managed-agents-alignment.md#outcomes).
-- [Memory upkeep proposes, never deletes](session-manager-operations/architecture/managed-agents-alignment.md#memory); [model workarounds are registered](session-manager-operations/architecture/managed-agents-alignment.md#mitigations); [only a human purges an Epic](session-manager-operations/architecture/managed-agents-alignment.md#purge).
+- [Memory fixes apply with a backup](session-manager-operations/architecture/managed-agents-alignment.md#memory); [model workarounds are registered](session-manager-operations/architecture/managed-agents-alignment.md#mitigations); [only a human purges an Epic](session-manager-operations/architecture/managed-agents-alignment.md#purge).
 
 ## Conventions
 

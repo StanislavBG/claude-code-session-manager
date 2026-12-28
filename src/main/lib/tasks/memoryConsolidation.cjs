@@ -109,6 +109,11 @@ const NO_DELETE_RULE = 'Do NOT delete, move, rename, edit or create any file you
 const inFlight = new Set();
 /** cwd → local day notifyOwner was last called for it. In memory only. */
 const ownerToldOn = new Map();
+/**
+ * What the running timer works with, so runConsolidationNow starts a review the same way.
+ * @type {{ deps: any, log: (msg: string, meta?: any) => void }|null}
+ */
+let activeTimer = null;
 
 /**
  * The condensed sessions of the window.
@@ -587,7 +592,10 @@ async function cleanUp(/** @type {string} */ dir) {
  * run's, `fixes` says what was applied, `noticeError` is why fixes could not be
  * tried or a notice could not be posted.
  *
- * @param {{ cwd: string, now?: number, deps?: {
+ * `force` starts a review that is not due, unless the last ok one is under a day
+ * old ('ran_recently'). Every other check still refuses.
+ *
+ * @param {{ cwd: string, now?: number, force?: boolean, deps?: {
  *   usageHold?: () => any,
  *   isTaskSwitchOn?: (cwd: string) => boolean,
  *   listTasks?: (cwd: string, o: any) => Promise<{ tasks: any[] }>,
@@ -611,7 +619,7 @@ async function cleanUp(/** @type {string} */ dir) {
  *   adminPost?: (path: string, body: any) => Promise<{ status: number, body: any }>,
  * } }} o
  */
-async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /** @type {any} */ ({})) {
+async function maybeStartConsolidation({ cwd, now = Date.now(), force = false, deps = {} } = /** @type {any} */ ({})) {
   const d = { ...defaultDeps(), ...deps };
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return { started: false, reason: 'invalid_cwd' };
   const key = path.resolve(cwd);
@@ -639,10 +647,11 @@ async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /*
 
     let budget = null;
     try { budget = d.measureBudget(key); } catch { budget = null; }
-    const decision = decideWeeklyRun({
-      rows, nowMs: now, overBudget: !!(budget && budget.overBudget), notRunStatuses: NOT_RUN_STATUSES,
-    });
-    if (!decision.due) return notStarted('not_due');
+    const overBudget = !!(budget && budget.overBudget);
+    const decision = decideWeeklyRun({ rows, nowMs: now, overBudget, notRunStatuses: NOT_RUN_STATUSES });
+    const sinceOkMs = decision.sinceMs == null ? Infinity : now - decision.sinceMs;
+    if (force && sinceOkMs < DAY_MS) return notStarted('ran_recently');
+    if (!decision.due && !force) return notStarted('not_due');
 
     let candidates = [];
     try { candidates = await d.staleCandidates(key); } catch { candidates = []; }
@@ -673,7 +682,9 @@ async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /*
       cwd: key, memoryDir: budget ? budget.dir : null, candidates, budget, window,
       sessions, lessons: ls.lessons, lessonsPartial: !!ls.lessonsPartial, steeringPath, priorRecordsText,
     };
-    const { reason } = decision;
+    // parseStep reads only these two reasons, so a forced start is never stamped 'not_due'.
+    const forcedReason = overBudget || sinceOkMs < WEEK_MS ? 'over_budget' : 'weekly';
+    const reason = decision.due ? decision.reason : forcedReason;
     started = true;
     const done = runAndSync(d, { cwd: key, ownCwd, now, inputs, reason, servedRunId: runId, readRows })
       .catch((e) => ({ ok: false, error: errorText(e) }))
@@ -784,6 +795,24 @@ async function runTask(adminPost, { cwd, prompt, step, servedRunId }) {
   return { ok: false, error, notRun, ...(quiet ? {} : { refusedCode: code }) };
 }
 
+/** Log what maybeStartConsolidation resolved and, for a started run, how it ended. */
+function logRun(/** @type {(msg: string, meta?: any) => void} */ log, /** @type {string} */ cwd, /** @type {any} */ r) {
+  const logFixesAndNotice = (/** @type {any} */ out) => {
+    if (out.fixes) log('weekly review fixes', { cwd, ...out.fixes });
+    if (out.noticeError) log('memory consolidation notice failed', { cwd, error: out.noticeError });
+  };
+  logFixesAndNotice(r);
+  if (r.started) {
+    log('memory consolidation started', { cwd, reason: r.reason });
+    r.done.then((/** @type {any} */ out) => {
+      log(out.ok ? 'memory consolidation finished' : 'memory consolidation failed', { cwd, ...out });
+      logFixesAndNotice(out);
+    });
+  } else if (r.reason === 'error' || r.reason === 'condense_failed') {
+    log('memory consolidation check failed', { cwd, reason: r.reason, error: r.error });
+  }
+}
+
 /**
  * Hourly sweep (first after 5 min) over every project with the switch on.
  * index.cjs calls this once the admin server is up. Returns a stop function.
@@ -791,30 +820,14 @@ async function runTask(adminPost, { cwd, prompt, step, servedRunId }) {
  *   deps: test seam, passed to maybeStartConsolidation
  */
 function startConsolidationTimer({ adminHttp, log = () => {}, notifyOwner = () => {}, intervalMs = TICK_MS, deps = {} }) {
-  const adminPost = adminPosterFor(adminHttp);
+  const timer = { deps: { adminPost: adminPosterFor(adminHttp), notifyOwner, ...deps }, log };
+  activeTimer = timer;
   const tick = async () => {
     let projects = [];
     try { projects = require('./taskSwitch.cjs').listTaskProjects().filter((p) => p.enabled); } catch { projects = []; }
     for (const p of projects) {
-      const r = await maybeStartConsolidation({ cwd: p.cwd, now: Date.now(), deps: { adminPost, notifyOwner, ...deps } });
-      const logNotice = (/** @type {any} */ out) => {
-        if (out.noticeError) log('memory consolidation notice failed', { cwd: p.cwd, error: out.noticeError });
-      };
-      const logFixes = (/** @type {any} */ out) => {
-        if (out.fixes) log('weekly review fixes', { cwd: p.cwd, ...out.fixes });
-      };
-      logFixes(r);
-      logNotice(r);
-      if (r.started) {
-        log('memory consolidation started', { cwd: p.cwd, reason: r.reason });
-        r.done.then((out) => {
-          log(out.ok ? 'memory consolidation finished' : 'memory consolidation failed', { cwd: p.cwd, ...out });
-          logFixes(out);
-          logNotice(out);
-        });
-      } else if (r.reason === 'error' || r.reason === 'condense_failed') {
-        log('memory consolidation check failed', { cwd: p.cwd, reason: r.reason, error: r.error });
-      }
+      const r = await maybeStartConsolidation({ cwd: p.cwd, now: Date.now(), deps: timer.deps });
+      logRun(log, p.cwd, r);
     }
   };
   const safeTick = () => { tick().catch(() => {}); };
@@ -822,18 +835,38 @@ function startConsolidationTimer({ adminHttp, log = () => {}, notifyOwner = () =
   const every = setInterval(safeTick, intervalMs);
   if (typeof first.unref === 'function') first.unref();
   if (typeof every.unref === 'function') every.unref();
-  return () => { clearTimeout(first); clearInterval(every); };
+  return () => {
+    clearTimeout(first);
+    clearInterval(every);
+    if (activeTimer === timer) activeTimer = null;
+  };
+}
+
+/**
+ * Start one review for `cwd` now, due or not, the way the timer does. Resolves
+ * once the Task is started or refused; it never waits for the Task.
+ * @param {{ cwd: string }} o
+ * @returns {Promise<{ started: boolean, reason: string }>}
+ */
+async function runConsolidationNow({ cwd }) {
+  if (!activeTimer) return { started: false, reason: 'no_admin_server' };
+  const { deps, log } = activeTimer;
+  const r = await maybeStartConsolidation({ cwd, now: Date.now(), force: true, deps });
+  logRun(log, cwd, r);
+  return { started: r.started, reason: r.reason };
 }
 
 function _resetForTests() {
   inFlight.clear();
   ownerToldOn.clear();
+  activeTimer = null;
 }
 
 module.exports = {
   buildConsolidationPrompt,
   maybeStartConsolidation,
   startConsolidationTimer,
+  runConsolidationNow,
   extractProposal,
   sanitizeLessonLine,
   parseTotals,

@@ -18,13 +18,14 @@ function mkRes() {
 }
 
 const FNS = ['list', 'read', 'write', 'create', 'deleteEntry', 'stale', 'agents', 'verifyEntry', 'archiveEntry',
-  'restoreEntry', 'listArchivedEntries', 'askMemory', 'proposeFix', 'aggregate'];
+  'restoreEntry', 'listArchivedEntries', 'askMemory', 'proposeFix', 'aggregate', 'runWeeklyReview'];
 
-function setup() {
+function setup(overrides = {}) {
   const routes = {};
   const calls = [];
   const memoryImpl = {};
   for (const f of FNS) memoryImpl[f] = (a) => { calls.push([f, a]); return { fn: f }; };
+  Object.assign(memoryImpl, overrides);
   registerAgentOpsRoutes({ registerRoute: (m, p, h) => { routes[p] = h; } }, {
     ops: memoryOps,
     resolveProjectContext: () => ({ epicId: 'E1', cwd: '/p' }),
@@ -33,9 +34,9 @@ function setup() {
     memoryImpl,
   });
   let n = 0;
-  const call = async (kind, op, args, quote) => {
+  const call = async (kind, op, args, quote, sid) => {
     const res = mkRes();
-    const body = { op, args, originClaudeSessionId: `s${n++}`, ...(quote ? { humanRequestQuote: quote } : {}) };
+    const body = { op, args, originClaudeSessionId: sid ?? `s${n++}`, ...(quote ? { humanRequestQuote: quote } : {}) };
     await routes[`/admin/ops/${kind}`](mkReq(JSON.stringify(body)), res);
     return res;
   };
@@ -57,6 +58,7 @@ const CASES = [
   ['memory.verify', 'set', { ...W, name: 'a.md' }, 'verifyEntry'],
   ['memory.propose_fix', 'set', { ...W, name: 'a.md', cwd: '/p' }, 'proposeFix'],
   ['memory.delete', 'set', { ...W, name: 'a.md' }, 'deleteEntry', 'yes'],
+  ['memory.weekly_review_run', 'set', { cwd: '/p' }, 'runWeeklyReview', 'yes'],
   ['memory.archive', 'set', { ...W, name: 'a.md' }, 'archiveEntry', 'yes'],
 ];
 
@@ -70,12 +72,13 @@ for (const [op, kind, args, fn, quote] of CASES) {
   });
 }
 
-test('ops.list humanQuote: delete/archive true, other sets + gets false', async () => {
+test('ops.list humanQuote: delete/archive/weekly_review_run true, other sets + gets false', async () => {
   const { call } = setup();
   const res = await call('get', 'ops.list', {});
   const by = Object.fromEntries(res.body.result.map((r) => [r.name, r]));
   expect(by['memory.delete'].humanQuote).toBe(true);
   expect(by['memory.archive'].humanQuote).toBe(true);
+  expect(by['memory.weekly_review_run'].humanQuote).toBe(true);
   for (const n of ['memory.write', 'memory.create', 'memory.restore', 'memory.verify', 'memory.propose_fix',
     'memory.list', 'memory.read', 'memory.list_archived', 'memory.stale', 'memory.aggregate', 'memory.agents', 'memory.ask']) {
     expect(by[n].humanQuote).toBe(false);
@@ -95,6 +98,26 @@ test('args use the ipcSchemas schemas (invalid slug rejected)', async () => {
   const res = await call('get', 'memory.read', { ...W, name: '../x' });
   expect(res.status).toBe(400);
   expect(res.body.error).toBe('invalid_args');
+});
+
+test('memory.weekly_review_run: needs a quote, which only a started review uses up', async () => {
+  const op = 'memory.weekly_review_run';
+  const args = { cwd: '/p' };
+  const answers = [{ started: false, reason: 'usage_held' }, { started: true, reason: 'weekly' }];
+  const { call } = setup({ runWeeklyReview: async () => answers.shift() });
+  expect((await call('set', op, args)).body.error).toBe('human_request_unverified');
+  const refused = await call('set', op, args, 'yes', 'same');
+  expect(refused.status).toBe(200);
+  expect(refused.body.result).toEqual({ started: false, reason: 'usage_held' });
+  expect((await call('set', op, args, 'yes', 'same')).body.result).toEqual({ started: true, reason: 'weekly' });
+  expect((await call('set', op, args, 'yes', 'same')).body.error).toBe('request_already_used');
+});
+
+test.each([[{}], [{ cwd: 'rel/path' }], [{ cwd: '/p', force: true }]])('memory.weekly_review_run rejects args %j', async (args) => {
+  const { call, calls } = setup();
+  const res = await call('set', 'memory.weekly_review_run', args, 'yes');
+  expect(res.body.error).toBe('invalid_args');
+  expect(calls).toEqual([]);
 });
 
 // ac-3: memory.ask reuses memoryAssist.ask, which DOES call claude -p — via

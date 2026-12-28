@@ -6,8 +6,13 @@
  * default humanQuote:true (they remove an entry from what agents load); the other
  * sets are reversible edits and opt out. memory.ask reuses memoryAssist.ask, which
  * already pins --model and takes a sessionSlots slot — nothing new is spawned.
+ * memory.weekly_review_run has no IPC twin: it starts the weekly review Task of
+ * lib/tasks/memoryConsolidation.cjs and needs the human's quote, because that Task
+ * spends model usage and commits to the project.
  * Test seam: ctx.deps.memoryImpl overrides any function in defaultImpl().
  */
+const path = require('node:path');
+const { z } = require('zod');
 const { defineOp } = require('../agentOps.cjs');
 const { schemas: s } = require('../../../ipcSchemas.cjs');
 
@@ -28,6 +33,7 @@ function defaultImpl() {
     askMemory: (/** @type {any} */ a) => mt().askMemory(a),
     proposeFix: (/** @type {any} */ a) => mt().proposeFix(a),
     aggregate: (/** @type {any} */ a) => require('../../../memoryAggregate.cjs').aggregate(a),
+    runWeeklyReview: (/** @type {any} */ a) => require('../../tasks/memoryConsolidation.cjs').runConsolidationNow(a),
   };
 }
 
@@ -60,6 +66,17 @@ const SPECS = [
 
 const ops = SPECS.map(([name, kind, fn, args, summary, humanQuote]) => defineOp({
   name, kind, summary, args, run: via(fn), ...(humanQuote === false ? { humanQuote: false } : {}),
+}));
+
+ops.push(defineOp({
+  name: 'memory.weekly_review_run',
+  kind: 'set',
+  summary: 'Start one weekly MD network review for a project now, without waiting for the weekly timer (needs the human\'s quote). Answers { started, reason } at once; the result reaches the owner like a timer run\'s. Refused while Tasks are off, a review runs, usage is held, or one finished in the last 24 hours.',
+  args: z.object({
+    cwd: z.string().min(1).max(4096).refine((s) => path.isAbsolute(s), 'cwd must be absolute'),
+  }).strict(),
+  succeeded: (/** @type {any} */ r) => r.started === true,
+  run: via('runWeeklyReview'),
 }));
 
 module.exports = ops;

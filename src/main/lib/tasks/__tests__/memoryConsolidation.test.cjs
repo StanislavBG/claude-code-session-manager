@@ -1124,8 +1124,111 @@ describe('applying the edit list', () => {
       expect(h.results.get('t-1')).toMatchObject({ status: 'applied', applied: ['c1'], notApplied: [{ id: 'm1' }], memoryUnknown: true });
       expect(fs.readFileSync(path.join(proj, 'a.md'), 'utf8')).toBe('beta\n');
       expect(fs.readFileSync(path.join(memory, 'm.md'), 'utf8')).toBe('stale\n');
+      expect(String(git('show', 'HEAD:a.md'))).toBe('beta\n');
+      expect(String(git('status', '--porcelain'))).toBe('');
+      expect(fs.readdirSync(tmp, { recursive: true }).filter((f) => f.includes('no-memory-folder'))).toEqual([]);
       expect(open(h)[0].why).toContain('memory folder is not known');
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+});
+
+describe('starting one review now', () => {
+  const { parseStep, groupAttempts } = require('../weeklyCadence.cjs');
+  let stop = () => {};
+  let logged;
+  /** Start the timer the way index.cjs does; its first tick is 5 minutes away. */
+  const timer = (h) => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    logged = [];
+    stop = mc.startConsolidationTimer({ adminHttp: null, log: (message, meta) => logged.push({ message, meta }), deps: h.deps });
+  };
+  const runNow = (cwd = CWD) => mc.runConsolidationNow({ cwd });
+  const finished = () => vi.waitFor(() => expect(logged.map((l) => l.message)).toContain('memory consolidation finished'));
+  afterEach(() => stop());
+
+  test('before the timer started, and after it stopped: no_admin_server', async () => {
+    expect(await runNow()).toEqual({ started: false, reason: 'no_admin_server' });
+    const h = harness();
+    timer(h);
+    stop();
+    expect(await runNow()).toEqual({ started: false, reason: 'no_admin_server' });
+    expect(h.posts).toEqual([]);
+  });
+
+  test.each([
+    ['switch_off', (h) => { h.deps.isTaskSwitchOn = () => false; }],
+    ['usage_held', (h) => { h.deps.usageHold = () => ({ reason: 'usage_hold', pct: 97 }); }],
+    ['no_own_ledger', (h) => { h.deps.ownLedgerCwd = () => null; }],
+    ['ran_recently', (h) => { h.rows.push(row('t-0', 'ok', DAY - HOUR)); }],
+  ])('refused: %s', async (reason, arrange) => {
+    const h = harness();
+    arrange(h);
+    timer(h);
+    expect(await runNow()).toEqual({ started: false, reason });
+    expect(h.taskPosts()).toEqual([]);
+  });
+
+  test('a relative folder is refused', async () => {
+    timer(harness());
+    expect(await runNow('some/folder')).toEqual({ started: false, reason: 'invalid_cwd' });
+  });
+
+  test('answers before the Task ends, through the op too; a second start meanwhile is in_flight; the result is then logged, applied and shown', async () => {
+    const h = harness();
+    h.onTask = () => ({ result: withEdits() });
+    const post = h.deps.adminPost;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    h.deps.adminPost = async (p, body) => { if (p === '/admin/tasks') await gate; return post(p, body); };
+    timer(h);
+    const op = require('../../agentOps/ops/memory.cjs').find((o) => o.name === 'memory.weekly_review_run');
+    expect(await op.run({ cwd: CWD }, {})).toEqual({ started: true, reason: 'weekly' });
+    expect(logged).toEqual([{ message: 'memory consolidation started', meta: { cwd: CWD, reason: 'weekly' } }]);
+    expect(await runNow()).toEqual({ started: false, reason: 'in_flight' });
+    release();
+    await finished();
+    expect(logged).toContainEqual({ message: 'weekly review fixes', meta: expect.objectContaining({ cwd: CWD, taskId: 't-1', applied: ['c1'] }) });
+    expect(h.deps.applyEdits).toHaveBeenCalledTimes(1);
+    expect(h.results.get('t-1')).toMatchObject({ state: 'done', applied: ['c1'] });
+  });
+
+  test('the record of a forced run without an edit list is posted to Needs you', async () => {
+    const h = harness();
+    timer(h);
+    expect(await runNow()).toEqual({ started: true, reason: 'weekly' });
+    await finished();
+    expect(h.items.map((it) => it.id)).toEqual([expect.stringMatching(/:review:t-1$/)]);
+  });
+
+  test.each(['timeout', 'error', 'interrupted'])('a last attempt that ended %s an hour ago does not block; the window starts at the last ok run', async (status) => {
+    const h = harness({ rows: [row('t-ok', 'ok', 9 * DAY), row('t-bad', status, HOUR)] });
+    expect(await start(h)).toMatchObject({ started: false, reason: 'not_due' });
+    timer(h);
+    expect(await runNow()).toEqual({ started: true, reason: 'weekly' });
+    await finished();
+    expect(h.inputCalls[0][1]).toMatchObject({ sinceMs: NOW - 9 * DAY, untilMs: NOW });
+  });
+
+  test('not due and over budget, last ok run long ago: stamped over_budget', async () => {
+    const h = harness({ overBudget: true, rows: [row('t-bad', 'timeout', HOUR)] });
+    timer(h);
+    expect(await runNow()).toEqual({ started: true, reason: 'over_budget' });
+    await finished();
+  });
+
+  test('a multi-part review that was not due: every step is readable and the rows are one attempt', async () => {
+    const h = bigWeek(undefined, { rows: [row('t-0', 'ok', 3 * DAY)] });
+    expect(await start(h)).toMatchObject({ started: false, reason: 'not_due' });
+    timer(h);
+    expect(await runNow()).toEqual({ started: true, reason: 'over_budget' });
+    await finished();
+    const steps = h.taskPosts().map((t) => parseStep(t.caller.step));
+    expect(steps).toEqual([1, 2, 3, 4, 5, null].map((part) => (
+      { reason: 'over_budget', attemptMs: NOW, part, parts: part && PARTS })));
+    const attempts = groupAttempts(h.rows);
+    expect(attempts.map((a) => a.attemptMs)).toEqual([NOW, NOW - 3 * DAY]);
+    expect(attempts[0]).toMatchObject({ state: 'ok', finalTask: { taskId: 't-6' } });
+    expect(attempts[0].rows).toHaveLength(6);
   });
 });
 

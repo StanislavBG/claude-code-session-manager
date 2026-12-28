@@ -59,15 +59,6 @@ test('each transcript carries sizeBytes, 0 when the size is unknown', () => {
   expect(r.transcripts.map((t) => t.sizeBytes)).toEqual([1234, 0]);
 });
 
-test('cap at 200 newest with truncated count', () => {
-  const files = {};
-  for (let i = 0; i < 205; i++) files[`${own}/s${i}.jsonl`] = { mtimeMs: 10 + i, cwd: ROOT };
-  const r = w.listProjectTranscripts({ cwd: ROOT, sinceMs: 0, untilMs: 1e6, deps: tdeps(files) });
-  expect(r.transcripts).toHaveLength(200);
-  expect(r.truncated).toBe(5);
-  expect(r.transcripts[0].sessionId).toBe('s204');
-});
-
 test('empty inputs', () => {
   expect(w.listProjectTranscripts({ cwd: ROOT, sinceMs: 0, untilMs: 1, deps: tdeps({}) }).transcripts).toEqual([]);
   expect(w.listProjectTranscripts({ sinceMs: 0, untilMs: 1, deps: tdeps({}) }).transcripts).toEqual([]);
@@ -142,27 +133,18 @@ test('dead epic + job worktrees of this project returned; other project not', ()
   expect(r.transcripts.map((t) => t.sessionId).sort()).toEqual(['e', 'j']);
 });
 
-test('spread: 7 days x 300 transcripts keeps ~28-29 per day, newest first', () => {
+test('every transcript in the window is returned, newest first: 7 days x 300', () => {
   const DAY = 86400000;
   const files = {};
   for (let d = 0; d < 7; d++) for (let i = 0; i < 300; i++) files[`${own}/s${d}_${i}.jsonl`] = { mtimeMs: d * DAY + i * 1000 + 1, cwd: ROOT };
   const r = w.listProjectTranscripts({ cwd: ROOT, sinceMs: 0, untilMs: 7 * DAY, deps: tdeps(files) });
-  expect(r.transcripts).toHaveLength(200);
-  expect(r.truncated).toBe(2100 - 200);
-  expect(r.perDay).toHaveLength(7);
-  for (const p of r.perDay) { expect(p.kept).toBeGreaterThanOrEqual(28); expect(p.kept).toBeLessThanOrEqual(29); expect(p.total).toBe(300); }
-  expect(r.perDay.reduce((a, p) => a + p.kept, 0)).toBe(200);
+  expect(r.transcripts).toHaveLength(2100);
+  expect(r.total).toBe(2100);
+  expect(r).not.toHaveProperty('truncated');
+  const times = r.transcripts.map((t) => t.mtimeMs);
+  expect(times).toEqual([...times].sort((a, b) => b - a));
   expect(r.transcripts[0].sessionId).toBe('s6_299');
-});
-
-test('spread: unused share passes to busy days', () => {
-  const DAY = 86400000;
-  const files = {};
-  for (let i = 0; i < 5; i++) files[`${own}/a${i}.jsonl`] = { mtimeMs: 1 + i, cwd: ROOT };
-  for (let i = 0; i < 300; i++) files[`${own}/b${i}.jsonl`] = { mtimeMs: DAY + 1 + i, cwd: ROOT };
-  const r = w.listProjectTranscripts({ cwd: ROOT, sinceMs: 0, untilMs: 2 * DAY, deps: tdeps(files) });
-  expect(r.transcripts).toHaveLength(200);
-  expect(r.perDay.map((p) => p.kept).sort((a, b) => a - b)).toEqual([5, 195]);
+  expect(r.transcripts.at(-1).sessionId).toBe('s0_0');
 });
 
 test('history read backwards: 3,000 in-window rows, Lessons in the oldest; stops at pre-window row', () => {

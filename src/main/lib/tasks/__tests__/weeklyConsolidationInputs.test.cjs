@@ -18,7 +18,7 @@ function tdeps(files) {
   return {
     projectsDir: PD,
     readdir: (d) => (d === PD ? Object.keys(folders) : folders[d.slice(PD.length + 1)] || []),
-    stat: (p) => { const f = files[p.slice(PD.length + 1)]; return f ? { mtimeMs: f.mtimeMs } : null; },
+    stat: (p) => { const f = files[p.slice(PD.length + 1)]; return f ? { mtimeMs: f.mtimeMs, size: f.size } : null; },
     readFirstCwd: (p) => files[p.slice(PD.length + 1)]?.cwd ?? null,
     mainRootOf: (c) => (c === WT ? ROOT : null),
     worktreeKeyOf: (r) => (r === ROOT ? 'KEYA' : 'KEYB'),
@@ -51,6 +51,12 @@ test('window is half-open; consecutive windows never overlap', () => {
   expect(r1.transcripts).toHaveLength(0);
   expect(r2.transcripts.map((t) => t.sessionId)).toEqual(['a']);
   expect(r3.transcripts.map((t) => t.sessionId)).toEqual(['b']);
+});
+
+test('each transcript carries sizeBytes, 0 when the size is unknown', () => {
+  const files = { [`${own}/a.jsonl`]: { mtimeMs: 200, cwd: ROOT, size: 1234 }, [`${own}/b.jsonl`]: { mtimeMs: 100, cwd: ROOT } };
+  const r = w.listProjectTranscripts({ cwd: ROOT, sinceMs: 0, untilMs: 1000, deps: tdeps(files) });
+  expect(r.transcripts.map((t) => t.sizeBytes)).toEqual([1234, 0]);
 });
 
 test('cap at 200 newest with truncated count', () => {

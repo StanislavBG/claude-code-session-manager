@@ -153,7 +153,7 @@ function deadWorktreeOf(sessionCwd, root, d) {
 
 /**
  * listProjectTranscripts({ cwd, sinceMs, untilMs, deps }) →
- *   { transcripts: [{ path, sessionId, mtimeMs, cwd }], truncated, total, range: { since, until } }
+ *   { transcripts: [{ path, sessionId, mtimeMs, sizeBytes, cwd }], truncated, total, range: { since, until } }
  */
 function listProjectTranscripts({ cwd, sinceMs, untilMs, deps } = {}) {
   const d = withDefaults(deps);
@@ -172,7 +172,7 @@ function listProjectTranscripts({ cwd, sinceMs, untilMs, deps } = {}) {
       const file = path.join(dir, name);
       const st = d.stat(file);
       if (!st || !inWindow(st.mtimeMs, sinceMs, untilMs)) continue;
-      inWin.push({ file, name, mtimeMs: st.mtimeMs });
+      inWin.push({ file, name, mtimeMs: st.mtimeMs, sizeBytes: Number.isFinite(st.size) ? st.size : 0 });
     }
     if (!inWin.length) continue;
     // A folder is one cwd; read it once, from the newest in-window file.
@@ -180,7 +180,7 @@ function listProjectTranscripts({ cwd, sinceMs, untilMs, deps } = {}) {
     let sessionCwd = null;
     for (const f of inWin) { sessionCwd = d.readFirstCwd(f.file); if (sessionCwd) break; }
     if (!belongsToProject(sessionCwd, cwd, d)) continue;
-    for (const f of inWin) found.push({ path: f.file, sessionId: f.name.slice(0, -'.jsonl'.length), mtimeMs: f.mtimeMs, cwd: sessionCwd });
+    for (const f of inWin) found.push({ path: f.file, sessionId: f.name.slice(0, -'.jsonl'.length), mtimeMs: f.mtimeMs, sizeBytes: f.sizeBytes, cwd: sessionCwd });
   }
   found.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.path < b.path ? -1 : 1));
   // Spread the cap over the window's days: round-robin one transcript per day

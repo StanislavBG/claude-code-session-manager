@@ -40,7 +40,7 @@ function harness({ switchOn = true, rows = [], servedRows = [], runStatus = 'ok'
   const inputCalls = [];
   const told = [];
   const items = [];
-  const h = { posts, listCalls, inputCalls, told, items, rows, taskReply: null, noticeReply: null };
+  const h = { posts, listCalls, inputCalls, told, items, rows, taskReply: null, noticeReply: null, onTask: null };
   h.noticePosts = () => posts.filter((p) => p.path === '/admin/needs-you').map((p) => p.body);
   h.taskPosts = () => posts.filter((p) => p.path === '/admin/tasks').map((p) => p.body);
   h.deps = {
@@ -68,8 +68,12 @@ function harness({ switchOn = true, rows = [], servedRows = [], runStatus = 'ok'
       posts.push({ path: p, body });
       if (p === '/admin/tasks') {
         if (h.taskReply) return h.taskReply;
-        rows.push(row('t-1', runStatus, 0, body.caller));
-        return { status: 200, body: { ok: true, taskId: 't-1', status: runStatus, envelope: { result: RECORD } } };
+        const custom = (h.onTask && h.onTask(body, h.taskPosts().length)) || {};
+        if (custom.reply) return custom.reply;
+        const status = custom.status ?? runStatus;
+        const taskId = `t-${h.taskPosts().length}`;
+        rows.push(row(taskId, status, 0, body.caller));
+        return { status: 200, body: { ok: true, taskId, status, envelope: { result: custom.result ?? RECORD } } };
       }
       if (h.noticeReply) return h.noticeReply;
       if (p === '/admin/needs-you/withdraw') {
@@ -535,4 +539,135 @@ test('the timer logs a failed run and a failed notice with meta.error', async ()
   stop();
   expect(logged).toContainEqual({ message: 'memory consolidation failed', meta: expect.objectContaining({ cwd: CWD, error: 'timeout' }) });
   expect(logged).toContainEqual({ message: 'memory consolidation notice failed', meta: { cwd: CWD, error: FULL.body.error } });
+});
+
+const PARTS = 5;
+const partOf = (body) => Number((/:part-(\d+)-of-/.exec(body.caller.step) || [])[1] || 0);
+
+/** A 200-transcript week; `partReply(part)` overrides what one part Task answers. */
+function bigWeek(partReply = () => null, { truncated = 0, rows = [] } = {}) {
+  const h = harness({ rows });
+  const transcripts = Array.from({ length: 200 }, (_, i) => ({ path: `/tr/s${i}.jsonl`, sessionId: `s${i}`, sizeBytes: 1000 }));
+  h.deps.listTranscripts = () => ({ transcripts, truncated });
+  h.onTask = (body) => {
+    const part = partOf(body);
+    return part ? partReply(part) || { result: `<<<FINDINGS\n- pattern-${part}\nFINDINGS>>>` } : null;
+  };
+  return h;
+}
+
+test('a 200-transcript week runs 5 part Tasks one after another, then a final Task with the findings', async () => {
+  const h = bigWeek();
+  const post = h.deps.adminPost;
+  let open = 0;
+  let maxOpen = 0;
+  h.deps.adminPost = async (p, body) => {
+    maxOpen = Math.max(maxOpen, ++open);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    try { return await post(p, body); } finally { open -= 1; }
+  };
+  expect(await (await start(h)).done).toEqual({ ok: true, taskId: 't-6' });
+  expect(maxOpen).toBe(1);
+
+  const tasks = h.taskPosts();
+  expect(tasks.map((t) => t.caller.step)).toEqual([
+    ...[1, 2, 3, 4, 5].map((n) => `weekly@${NOW}:part-${n}-of-${PARTS}`), `weekly@${NOW}`,
+  ]);
+  const settings = ({ prompt, caller, ...rest }) => rest;
+  for (const t of tasks) expect(settings(t)).toEqual(settings(tasks[5]));
+  const listed = tasks.slice(0, PARTS).flatMap((t) => t.prompt.match(/\/tr\/s\d+\.jsonl/g));
+  expect(listed).toHaveLength(200);
+  expect(new Set(listed).size).toBe(200);
+
+  const final = tasks[5].prompt;
+  for (let n = 1; n <= PARTS; n++) expect(final).toContain(`- pattern-${n}`);
+  expect(final).not.toContain('/tr/s');
+  expect(final).not.toMatch(/: not read|Not read:/);
+  expect(final).toContain('Transcripts read by the part Tasks: 200 of 200');
+  expect(final.split('<<<PROPOSAL')).toHaveLength(2);
+  expect(final.split('PROPOSAL>>>')).toHaveLength(2);
+  expect(h.noticePosts().map((n) => n.id)).toEqual([expect.stringMatching(/:review:t-6$/)]);
+});
+
+test.each([
+  ['times out', { status: 'timeout' }, 'timeout'],
+  ['returns no findings', { result: 'sorry' }, 'no findings returned'],
+  ['is refused', { reply: { status: 500, body: { ok: false, error: 'slot_error' } } }, 'slot_error'],
+])('a part that %s is named as not read in the final prompt', async (_name, answer, status) => {
+  const h = bigWeek((part) => (part === 2 ? answer : null));
+  expect(await (await start(h)).done).toMatchObject({ ok: true });
+  expect(h.taskPosts()).toHaveLength(6);
+  const final = h.taskPosts()[5].prompt;
+  expect(final).toContain(`Part 2 of 5: not read (40 transcripts, status: ${status})`);
+  expect(final).toContain('Not read: part 2 (40 transcripts). Say so in the record header.');
+  expect(final).toContain('Transcripts read by the part Tasks: 160 of 200');
+  expect(final).toContain('- pattern-3');
+});
+
+test('all parts failed: no final Task, the run fails with one failure note', async () => {
+  const h = bigWeek(() => ({ status: 'timeout' }));
+  expect(await (await start(h)).done).toEqual({ ok: false, error: 'all_parts_failed: timeout' });
+  expect(h.taskPosts()).toHaveLength(PARTS);
+  expect(h.items).toHaveLength(1);
+  expect(h.items[0].title).toContain('ran out of time');
+});
+
+test('all parts refused before any row exists: one refusal note', async () => {
+  const h = bigWeek(() => ({ reply: { status: 404, body: { ok: false, error: 'unknown_agent' } } }));
+  expect(await (await start(h)).done).toEqual({ ok: false, error: 'all_parts_failed: unknown_agent' });
+  expect(h.items.map((it) => it.id)).toEqual([expect.stringContaining(':refused:unknown_agent:')]);
+});
+
+test.each([
+  ['without a Task', {}],
+  ['with a Task', { taskId: 't-held' }],
+])('a usage hold in the middle (refused %s) stops the run; a later attempt starts over', async (_name, extra) => {
+  let held = true;
+  const h = bigWeek((part) => (held && part === 3 ? { reply: { status: 429, body: { ok: false, error: 'usage_held', ...extra } } } : null));
+  expect(await (await start(h)).done).toMatchObject({ ok: false, error: 'usage_held' });
+  expect(h.taskPosts().map(partOf)).toEqual([1, 2, 3]);
+
+  held = false;
+  expect(await (await start(h, NOW + DAY)).done).toMatchObject({ ok: true });
+  expect(h.taskPosts().slice(3).map(partOf)).toEqual([1, 2, 3, 4, 5, 0]);
+});
+
+test('truncated transcripts are stated in the single and in the final prompt, and only when there are any', async () => {
+  const single = harness(); // 2 truncated
+  await (await start(single)).done;
+  expect(single.taskPosts()).toHaveLength(1);
+  expect(single.taskPosts()[0].prompt).toContain('2 more transcripts in the window were not read (over the limit). Say so in the record header.');
+
+  mc._resetForTests();
+  const big = bigWeek(undefined, { truncated: 37 });
+  await (await start(big)).done;
+  expect(big.taskPosts()[5].prompt).toContain('37 more transcripts in the window were not read (over the limit). Say so in the record header.');
+
+  expect(mc.buildConsolidationPrompt({ cwd: CWD })).not.toContain('over the limit');
+});
+
+test('earlier ok records reach the single and the final prompt, with the rule for carried rows', async () => {
+  const rows = () => [row('t-ok', 'ok', 8 * DAY), row('t-bad', 'timeout', 2 * DAY), row('t-older', 'ok', 16 * DAY)];
+  const single = harness({ rows: rows() });
+  await (await start(single)).done;
+  mc._resetForTests();
+  const big = bigWeek(undefined, { rows: rows() });
+  await (await start(big)).done;
+
+  for (const { prompt } of [single.taskPosts().at(-1), big.taskPosts().at(-1)]) {
+    const block = prompt.slice(prompt.indexOf('<<<PRIOR_RECORDS'), prompt.indexOf('PRIOR_RECORDS>>>'));
+    expect(block).toContain('| c1 | verify | old_note.md | drop | a, b | 2 |');
+    expect(block.indexOf('### Task t-ok')).toBeGreaterThan(-1);
+    expect(block.indexOf('### Task t-older')).toBeGreaterThan(block.indexOf('### Task t-ok'));
+    expect(block).not.toContain('t-bad');
+    expect(prompt).toMatch(/carried rows.*change table.*do not count toward the limit of 5 adds/i);
+    expect(prompt.split('<<<PROPOSAL')).toHaveLength(2);
+    expect(prompt.split('PROPOSAL>>>')).toHaveLength(2);
+  }
+  expect(big.taskPosts()[0].prompt).not.toContain('PRIOR_RECORDS');
+
+  mc._resetForTests();
+  const first = harness();
+  await (await start(first)).done;
+  expect(first.taskPosts()[0].prompt).toContain('Earlier records of this review: none.');
 });

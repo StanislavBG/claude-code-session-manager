@@ -298,10 +298,19 @@ If a Task was already waiting for a slot when the hold began, the Tasks view sho
 <code>usage_held</code>.</p>
 
 <p>While <strong>Scripts may run Tasks</strong> is on, the project also gets a weekly review of its docs
-and memory. The review suggests what to add, merge, or remove. Needs you on Home shows only the newest
-review, which carries over earlier suggestions that still apply. Nothing changes until you accept a
-change: press <strong>Review MD network</strong> and pick the Mode <strong>Weekly consolidation</strong>. If a
-review fails, a note in Needs you says so and gives the time of the next try.</p>
+and memory. The review fixes and merges by itself: it backs up the memory folder first, then puts all
+doc changes in one commit. It asks you only about new lessons, new skills, and changes to what agents
+may do. To answer, press <strong>Review MD network</strong> and pick the Mode <strong>Weekly
+consolidation</strong>.</p>
+
+<p>To undo a review, run <code>git revert</code> on its commit, named "weekly review" and the date.
+Memory is not in git, so copy it back from the dated backup folder in
+<code>~/.claude/session-manager/memory-backups/</code>.</p>
+
+<p>A project can list its own doc tests as "- command" lines under <code>## Doc checks</code> in
+<code>session-manager-operations/md-network/steering.md</code>. Commit that file, or the list is
+ignored. If the review makes a test fail, its changes are undone. If a review itself fails, a note in
+Needs you says so and gives the time of the next try.</p>
 
 <aside class="manual-tip"><strong>Try this:</strong> open the Scheduler tab and watch one work
 order's status. You'll see it move from Pending to Running to Completed, usually without you

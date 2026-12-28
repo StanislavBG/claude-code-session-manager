@@ -42,6 +42,11 @@ function projectName(cwd) {
   return path.basename(cwd).replace(/\s+/g, ' ').trim().slice(0, PROJECT_NAME_MAX);
 }
 
+/** The names every note of this project shares, for a note posted outside syncWeeklyNotices. */
+function noticeTarget(cwd, cwdKey) {
+  return { app: appName(cwd), project: projectName(cwd), failedGroup: `failed:${cwdKey}` };
+}
+
 /** e.g. "Mon, Dec 28, 4:00 PM PST" in the machine's own timezone. */
 function localTime(ms) {
   return new Date(ms).toLocaleString('en-US', {
@@ -178,4 +183,4 @@ async function syncWeeklyNotices({ cwd, cwdKey, attempts, nextTryMs, nowMs, getR
   return error == null ? { ok: true, posted } : { ok: false, posted, error };
 }
 
-module.exports = { syncWeeklyNotices };
+module.exports = { syncWeeklyNotices, noticeTarget };

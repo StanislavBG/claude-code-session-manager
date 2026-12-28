@@ -3,27 +3,29 @@
 /**
  * memoryConsolidation.cjs — the weekly, per-project md-network Task.
  *
- * For every project whose human switch 'Scripts may run Tasks' is ON, at most
- * once per 7 days (or earlier, at most once per 24 h, while the project's
- * MEMORY.md index is over the health.cjs memory budget) this starts ONE Task
+ * For every project whose human switch 'Scripts may run Tasks' is ON, when
+ * weeklyCadence.cjs says a run is due (weekly, or earlier while the project's
+ * MEMORY.md index is over the health.cjs memory budget), this starts ONE Task
  * through the existing Task start path — POST /admin/tasks on the app's own
  * loopback admin server (switch check, persona → pinned --model/--effort,
  * slot cap, ledger). The Task runs the maintaining-md-network "Weekly
  * consolidation" pass as the md-network-curator mission, with sm's model and effort:
- *   - window = [previous counted run's start, now); first run: last 7 days,
+ *   - window = [last ok run's attempt time, now), so a failed run's week is read
+ *     again; no ok run yet: from 7 days before the oldest attempt, or 7 days back,
  *   - inputs = this project's transcripts and the PRD jobs' Lessons blocks in
  *     the window (weeklyConsolidationInputs.cjs), the memoryStale candidates,
  *     the index size and the optional steering file path,
  *   - output = the record between the PROPOSAL markers.
- * This module posts ONE "Needs you" item (POST /admin/needs-you) whose title
- * carries the counts; the full record stays in the Task body. Nothing is ever
+ * Results reach the owner through weeklyReviewNotice.cjs, which works from the
+ * ledger: a review or failure note that could not be posted is posted by a later
+ * hourly check. The full record stays in the Task body. Nothing is ever
  * deleted or edited: the Task runs read-only (Read, Grep, Glob + the subagent
  * tool); the owner accepts or rejects each change via Review MD network.
  *
  * Cadence state is the Task ledger itself (caller.pipeline === PIPELINE,
  * caller.runId === served root) in Session Manager's own ledger (RULE-17,
- * `ledger: 'session-manager'`), falling back to the served project's legacy
- * rows — no new ops namespace, no second writer.
+ * `ledger: 'session-manager'`), plus the served project's legacy rows — no new
+ * ops namespace, no second writer.
  */
 
 const http = require('node:http');
@@ -31,25 +33,26 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
 const { opsPath } = require('../opsOwnership.cjs');
+const { formatStep, groupAttempts, decideWeeklyRun } = require('./weeklyCadence.cjs');
+const { syncWeeklyNotices, noticeTarget } = require('./weeklyReviewNotice.cjs');
 
 const PIPELINE = 'memory-consolidation';
 const MISSION_ID = 'memory-consolidation';
 const AGENT = 'md-network-curator';
-const NEEDS_YOU_APP = 'memory-consolidation';
 const DAY_MS = 86_400_000;
 const WEEK_MS = 7 * DAY_MS;
-const OVER_BUDGET_MIN_GAP_MS = DAY_MS;
 const TICK_MS = 60 * 60 * 1000;
 const FIRST_TICK_MS = 5 * 60 * 1000;
 const MAX_CANDIDATES = 60;
-const NEEDS_YOU_WHY_MAX = 1000;
 const PROPOSAL_START = '<<<PROPOSAL';
 const PROPOSAL_END = 'PROPOSAL>>>';
 const SUBAGENT_TOOL = 'Agent';
 const READ_ONLY_TOOLS = Object.freeze(['Read', 'Grep', 'Glob', SUBAGENT_TOOL]);
 const TASK_TIMEOUT_SEC = 3600;
-const FIRST_RUN_WINDOW_MS = WEEK_MS;
-const PRIOR_RUN_LOOKBACK_MS = 90 * DAY_MS;
+// The ledger keeps 30 days by default (opsRetentionSettings tasksDays), so an ok
+// run older than that is no longer seen.
+const LEDGER_LOOKBACK_MS = 90 * DAY_MS;
+const LEDGER_ROW_LIMIT = 200;
 const WEEKLY_DOC = 'plugins/session-manager-dev/skills/maintaining-md-network/weekly-consolidation.md';
 
 const LESSON_LINE_MAX = 200;
@@ -77,6 +80,8 @@ const NO_DELETE_RULE = 'Do NOT delete, move, rename, edit or create any file. Yo
 
 /** cwd → true while a consolidation for it is being started or is running. */
 const inFlight = new Set();
+/** cwd → local day notifyOwner was last called for it. In memory only. */
+const ownerToldOn = new Map();
 
 /**
  * The Task prompt. Pure.
@@ -201,6 +206,9 @@ function defaultDeps() {
     usageHold: () => require('../../scheduler.cjs').currentUsageHold(),
     isTaskSwitchOn: (/** @type {string} */ cwd) => require('./taskSwitch.cjs').isTaskSwitchOn(cwd),
     listTasks: (/** @type {string} */ cwd, /** @type {any} */ o) => require('./taskLedger.cjs').listTasks(cwd, o),
+    getTask: (/** @type {string} */ cwd, /** @type {string} */ taskId) => require('./taskLedger.cjs').getTask(cwd, taskId),
+    listNeedsYou: (/** @type {any} */ filter) => require('../feedback-remote/needsYouStore.cjs').listNeedsYou(filter),
+    notifyOwner: () => {},
     measureBudget: (/** @type {string} */ cwd) => {
       const health = require('../../health.cjs');
       const m = health.measureProjectMemory(cwd);
@@ -226,35 +234,127 @@ function defaultDeps() {
   };
 }
 
-/** First counted start (ms) in one ledger's rows, else null. */
-async function firstCountedStart(listTasks, cwd, filter) {
-  const { tasks } = await listTasks(cwd, { ...filter, limit: 50 });
-  const t = (Array.isArray(tasks) ? tasks : []).find((x) => x && !NOT_RUN_STATUSES.includes(x.status));
-  const ms = t ? Date.parse(t.startedAt) : NaN;
-  return Number.isFinite(ms) ? ms : null;
+function errorText(e) {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function localDay(ms) {
+  const t = new Date(ms);
+  return [t.getFullYear(), t.getMonth() + 1, t.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
 }
 
 /**
- * Last consolidation start (ms) within the window, else null. RULE-17: rows
- * live in Session Manager's own ledger, filtered by runId = served root; when
- * none, the served project's own ledger (legacy rows from before the switch).
+ * This project's review rows, each with the ledger it came from as `ledgerCwd`.
+ * RULE-17: Session Manager's own ledger by runId = served root, plus the served
+ * project's own ledger (rows from before the switch, which carry another runId).
  */
-async function lastStartMs(listTasks, ownCwd, servedCwd, runId, sinceMs) {
-  const since = new Date(sinceMs).toISOString();
-  const own = await firstCountedStart(listTasks, ownCwd, { pipeline: PIPELINE, runId, since });
-  if (own != null) return own;
-  return firstCountedStart(listTasks, servedCwd, { pipeline: PIPELINE, since });
+async function readReviewRows(d, { ownCwd, servedCwd, runId, now }) {
+  const base = { pipeline: PIPELINE, since: new Date(now - LEDGER_LOOKBACK_MS).toISOString(), limit: LEDGER_ROW_LIMIT };
+  const own = await d.listTasks(ownCwd, { ...base, runId });
+  const legacy = await d.listTasks(servedCwd, base);
+  const rowsOf = (r, ledgerCwd) => (r && Array.isArray(r.tasks) ? r.tasks : []).filter(Boolean).map((t) => ({ ...t, ledgerCwd }));
+  const rows = rowsOf(own, ownCwd);
+  const seen = new Set(rows.map((t) => t.taskId).filter(Boolean));
+  for (const t of rowsOf(legacy, servedCwd)) {
+    if (t.taskId && seen.has(t.taskId)) continue;
+    // When both folders are the same, this read also returns other projects' reviews.
+    const rowRunId = t.caller && t.caller.runId;
+    if (typeof rowRunId === 'string' && path.isAbsolute(rowRunId) && rowRunId !== runId) continue;
+    rows.push(t);
+  }
+  return rows;
+}
+
+/** The posted record of a finished Task, read from its ledger body. */
+async function readRecord(d, finalTask) {
+  const task = await d.getTask(finalTask.ledgerCwd, finalTask.taskId);
+  const envelope = task && task.body && task.body.envelope;
+  const proposal = extractProposal(envelope && typeof envelope.result === 'string' ? envelope.result : '');
+  return proposal ? { proposal, totals: parseTotals(proposal) } : null;
+}
+
+/** Tell the owner, at most once per project per local day, that a notice was not posted. */
+function tellOwner(d, cwd, now) {
+  const day = localDay(now);
+  if (ownerToldOn.get(cwd) === day) return;
+  ownerToldOn.set(cwd, day);
+  try {
+    d.notifyOwner({ message: `The weekly review or failure note for ${noticeTarget(cwd).project} could not be added to Needs you.` });
+  } catch { /* the notice error itself is still returned and logged */ }
+}
+
+/** Bring Needs you in line with the ledger. Never throws; resolves the error text or null. */
+async function syncNotices(d, { cwd, rows, now }) {
+  let undelivered = false;
+  const adminPost = async (/** @type {string} */ urlPath, /** @type {any} */ body) => {
+    const isPost = urlPath === '/admin/needs-you';
+    try {
+      const r = await d.adminPost(urlPath, body);
+      if (isPost && !accepted(r)) undelivered = true;
+      return r;
+    } catch (e) {
+      if (isPost) undelivered = true;
+      throw e;
+    }
+  };
+  const getRecord = async (/** @type {any} */ finalTask) => {
+    try { return await readRecord(d, finalTask); } catch (e) { undelivered = true; throw e; }
+  };
+  const { nextTryMs } = decideWeeklyRun({ rows, nowMs: now, notRunStatuses: NOT_RUN_STATUSES });
+  const out = await syncWeeklyNotices({
+    cwd, cwdKey: cwdKey(cwd), attempts: groupAttempts(rows, { notRunStatuses: NOT_RUN_STATUSES }),
+    nextTryMs, nowMs: now, getRecord, listNeedsYou: d.listNeedsYou, adminPost,
+  });
+  if (undelivered) tellOwner(d, cwd, now);
+  return out.ok ? null : out.error;
+}
+
+function accepted(r) {
+  return !!(r && r.status === 200 && r.body && r.body.ok);
 }
 
 /**
- * Decide and, when due, start one consolidation Task for `cwd`.
- * Resolves { started: false, reason } or { started: true, reason, done } where
- * `done` settles after the Task ran and its Needs you item was posted. Never throws.
+ * One note per error code and local day for a Task that was refused before it
+ * got a ledger row, so syncWeeklyNotices cannot see it. Resolves the error text or null.
+ */
+async function postRefusal(d, { cwd, code, now }) {
+  const { app, project, failedGroup } = noticeTarget(cwd, cwdKey(cwd));
+  const safeCode = code.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 60);
+  const id = `memory-consolidation:${cwdKey(cwd)}:refused:${safeCode}:${localDay(now)}`;
+  try {
+    if ((await d.listNeedsYou({ app })).some((it) => it.id === id)) return null;
+    const r = await d.adminPost('/admin/needs-you', {
+      app,
+      id,
+      group: failedGroup,
+      title: `MD network weekly review for ${project} could not start`,
+      why: `The weekly review Task was refused (${safeCode}). Nothing was changed.\nIt is tried again every hour.`,
+      cwd,
+    });
+    if (accepted(r)) return null;
+    tellOwner(d, cwd, now);
+    return (r && r.body && r.body.error) || `http_${r && r.status}`;
+  } catch (e) {
+    tellOwner(d, cwd, now);
+    return errorText(e);
+  }
+}
+
+/**
+ * Bring this project's Needs you notices up to date, then decide and, when due,
+ * start one consolidation Task for `cwd`. Never throws.
+ * Resolves { started: false, reason, noticeError? } or { started: true, reason, done }
+ * where `done` settles after the Task ran and its notices were synced, with
+ * { ok, taskId?, error?, noticeError? }: `error` is the run's, `noticeError` is
+ * why a notice could not be posted.
  *
  * @param {{ cwd: string, now?: number, deps?: {
  *   usageHold?: () => any,
  *   isTaskSwitchOn?: (cwd: string) => boolean,
  *   listTasks?: (cwd: string, o: any) => Promise<{ tasks: any[] }>,
+ *   getTask?: (cwd: string, taskId: string) => Promise<any>,
+ *   listNeedsYou?: (filter?: any) => Promise<any[]>,
+ *   notifyOwner?: (o: { message: string }) => void,
  *   measureBudget?: (cwd: string) => any,
  *   staleCandidates?: (cwd: string) => Promise<any[]>,
  *   listTranscripts?: (o: any) => any,
@@ -269,35 +369,39 @@ async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /*
   const d = { ...defaultDeps(), ...deps };
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return { started: false, reason: 'invalid_cwd' };
   const key = path.resolve(cwd);
+  let claimed = false;
+  let started = false;
+  let noticeError = null;
+  const notStarted = (/** @type {string} */ reason, extra = {}) => ({ started: false, reason, ...extra, ...(noticeError ? { noticeError } : {}) });
   try {
-    if (!d.isTaskSwitchOn(key)) return { started: false, reason: 'switch_off' };
-    if (inFlight.has(key)) return { started: false, reason: 'in_flight' };
-    if (typeof d.adminPost !== 'function') return { started: false, reason: 'no_admin_server' };
+    if (!d.isTaskSwitchOn(key)) return notStarted('switch_off');
+    if (inFlight.has(key)) return notStarted('in_flight');
+    if (typeof d.adminPost !== 'function') return notStarted('no_admin_server');
+    inFlight.add(key);
+    claimed = true;
+
+    const ownCwd = d.ownLedgerCwd();
+    if (!ownCwd) return notStarted('no_own_ledger');
+    const runId = d.servedRunId(key);
+    const readRows = () => readReviewRows(d, { ownCwd, servedCwd: key, runId, now });
+    const rows = await readRows();
+    noticeError = await syncNotices(d, { cwd: key, rows, now });
+
     const hold = d.usageHold();
-    if (hold) return { started: false, reason: 'usage_held', hold };
+    if (hold) return notStarted('usage_held', { hold });
 
     let budget = null;
     try { budget = d.measureBudget(key); } catch { budget = null; }
-    const overBudget = !!(budget && budget.overBudget);
-
-    const ownCwd = d.ownLedgerCwd();
-    if (!ownCwd) return { started: false, reason: 'no_own_ledger' };
-    const runId = d.servedRunId(key);
-    const last = await lastStartMs(d.listTasks, ownCwd, key, runId, now - WEEK_MS);
-    if (last != null) {
-      if (!overBudget) return { started: false, reason: 'not_due' };
-      if (now - last < OVER_BUDGET_MIN_GAP_MS) return { started: false, reason: 'not_due' };
-    }
+    const decision = decideWeeklyRun({
+      rows, nowMs: now, overBudget: !!(budget && budget.overBudget), notRunStatuses: NOT_RUN_STATUSES,
+    });
+    if (!decision.due) return notStarted('not_due');
 
     let candidates = [];
     try { candidates = await d.staleCandidates(key); } catch { candidates = []; }
 
-    // Window start = the previous counted run's start, so two runs never overlap.
-    let prev = last;
-    if (prev == null) {
-      try { prev = await lastStartMs(d.listTasks, ownCwd, key, runId, now - PRIOR_RUN_LOOKBACK_MS); } catch { prev = null; }
-    }
-    const window = { sinceMs: prev != null ? prev : now - FIRST_RUN_WINDOW_MS, untilMs: now };
+    const oldest = groupAttempts(rows, { notRunStatuses: NOT_RUN_STATUSES }).at(-1);
+    const window = { sinceMs: decision.sinceMs ?? (oldest ? oldest.attemptMs : now) - WEEK_MS, untilMs: now };
     let tr = { transcripts: [], truncated: 0 };
     try { tr = d.listTranscripts({ cwd: key, sinceMs: window.sinceMs, untilMs: window.untilMs }) || tr; } catch { /* inputs are best-effort */ }
     let ls = { lessons: [] };
@@ -309,76 +413,93 @@ async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /*
       cwd: key, memoryDir: budget ? budget.dir : null, candidates, budget, window,
       transcripts: tr.transcripts, transcriptsTruncated: tr.truncated, lessons: ls.lessons, lessonsPartial: !!ls.lessonsPartial, steeringPath,
     });
-    const reason = last == null ? 'weekly' : 'over_budget';
-    inFlight.add(key);
-    const done = runAndPost({ cwd: key, now, prompt, reason, servedRunId: runId, adminPost: d.adminPost })
-      .catch((e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+    const { reason } = decision;
+    const step = formatStep({ reason, attemptMs: window.untilMs });
+    started = true;
+    const done = runAndSync(d, { cwd: key, now, prompt, step, servedRunId: runId, readRows })
+      .catch((e) => ({ ok: false, error: errorText(e) }))
       .finally(() => { inFlight.delete(key); });
     return { started: true, reason, done };
   } catch (e) {
-    return { started: false, reason: 'error', error: e instanceof Error ? e.message : String(e) };
+    return notStarted('error', { error: errorText(e) });
+  } finally {
+    if (claimed && !started) inFlight.delete(key);
   }
 }
 
-async function runAndPost({ cwd, now, prompt, reason, servedRunId, adminPost }) {
-  const runId = `${new Date(now).toISOString().slice(0, 10)}-${cwdKey(cwd)}`;
-  const task = await adminPost('/admin/tasks', {
-    cwd,
-    ledger: 'session-manager',
-    agent: AGENT,
-    missionId: MISSION_ID,
-    prompt,
-    priority: 'batch',
-    timeoutSec: TASK_TIMEOUT_SEC,
-    slotWaitSec: 1800,
-    caller: { pipeline: PIPELINE, runId: servedRunId, step: reason },
-    runtime: {
-      outputFormat: 'json',
-      tools: [...READ_ONLY_TOOLS],
-      allowedTools: [...READ_ONLY_TOOLS],
-    },
-  });
-  const b = task && task.body;
-  if (!task || task.status !== 200 || !b || b.ok !== true || b.status !== 'ok') {
-    return { ok: false, error: (b && (b.error || b.status)) || `http_${task && task.status}`, taskId: b && b.taskId };
+async function runAndSync(d, { cwd, now, prompt, step, servedRunId, readRows }) {
+  const { refusedCode, ...run } = await runTask(d.adminPost, { cwd, prompt, step, servedRunId });
+  let noticeError = null;
+  let hasRow = false;
+  try {
+    const rows = await readRows();
+    hasRow = rows.some((t) => t.caller && t.caller.step === step);
+    noticeError = await syncNotices(d, { cwd, rows, now });
+  } catch (e) {
+    noticeError = errorText(e);
   }
-  const resultText = b.envelope && typeof b.envelope.result === 'string' ? b.envelope.result : '';
-  const proposal = extractProposal(resultText);
-  if (!proposal) return { ok: false, error: 'empty_proposal', taskId: b.taskId };
+  if (refusedCode && !hasRow) noticeError = (await postRefusal(d, { cwd, code: refusedCode, now })) || noticeError;
+  return { ...run, ...(noticeError ? { noticeError } : {}) };
+}
 
-  const totals = parseTotals(proposal);
-  const counts = totals ? `${totals.adds} adds, ${totals.merges} merges, ${totals.removals} removals` : 'counts not stated';
-  const why = [
-    `Weekly md-network consolidation proposes ${counts}. Nothing was changed.`,
-    "To act: press Review MD network with Mode 'Weekly consolidation', then accept or reject each change.",
-    `The full record is in Task ${b.taskId} in the Session Manager project's Tasks (Scheduler → Tasks there, or task_get).`,
-  ].join('\n').slice(0, NEEDS_YOU_WHY_MAX);
-  const posted = await adminPost('/admin/needs-you', {
-    app: NEEDS_YOU_APP,
-    id: `memory-consolidation:${runId}`,
-    title: `MD network weekly review for ${path.basename(cwd)}: ${counts}`,
-    why,
-    cwd,
-  });
-  const ok = !!(posted && posted.status === 200 && posted.body && posted.body.ok);
-  return { ok, taskId: b.taskId, needsYou: ok ? posted.body.item : null, error: ok ? undefined : (posted && posted.body && posted.body.error) || 'needs_you_failed' };
+/**
+ * Run the Task. `refusedCode` is set when the route named no Task for a reason
+ * the owner should hear about. Never throws.
+ */
+async function runTask(adminPost, { cwd, prompt, step, servedRunId }) {
+  let task;
+  try {
+    task = await adminPost('/admin/tasks', {
+      cwd,
+      ledger: 'session-manager',
+      agent: AGENT,
+      missionId: MISSION_ID,
+      prompt,
+      priority: 'batch',
+      timeoutSec: TASK_TIMEOUT_SEC,
+      slotWaitSec: 1800,
+      caller: { pipeline: PIPELINE, runId: servedRunId, step },
+      runtime: {
+        outputFormat: 'json',
+        tools: [...READ_ONLY_TOOLS],
+        allowedTools: [...READ_ONLY_TOOLS],
+      },
+    });
+  } catch (e) {
+    return { ok: false, error: errorText(e), refusedCode: 'request_failed' };
+  }
+  const b = task && task.body;
+  if (accepted(task) && b.status === 'ok') return { ok: true, taskId: b.taskId };
+  const error = (b && (b.error || b.status)) || `http_${task && task.status}`;
+  if (b && b.taskId) return { ok: false, error, taskId: b.taskId };
+  const code = String((b && b.code) || error);
+  const quiet = code === 'tasks_disabled' || NOT_RUN_STATUSES.includes(code);
+  return { ok: false, error, ...(quiet ? {} : { refusedCode: code }) };
 }
 
 /**
  * Hourly sweep (first after 5 min) over every project with the switch on.
  * index.cjs calls this once the admin server is up. Returns a stop function.
- * @param {{ adminHttp: any, log?: (msg: string, meta?: any) => void, intervalMs?: number }} o
+ * @param {{ adminHttp: any, log?: (msg: string, meta?: any) => void, notifyOwner?: (o: { message: string }) => void, intervalMs?: number, deps?: any }} o
+ *   deps: test seam, passed to maybeStartConsolidation
  */
-function startConsolidationTimer({ adminHttp, log = () => {}, intervalMs = TICK_MS }) {
+function startConsolidationTimer({ adminHttp, log = () => {}, notifyOwner = () => {}, intervalMs = TICK_MS, deps = {} }) {
   const adminPost = adminPosterFor(adminHttp);
   const tick = async () => {
     let projects = [];
     try { projects = require('./taskSwitch.cjs').listTaskProjects().filter((p) => p.enabled); } catch { projects = []; }
     for (const p of projects) {
-      const r = await maybeStartConsolidation({ cwd: p.cwd, now: Date.now(), deps: { adminPost } });
+      const r = await maybeStartConsolidation({ cwd: p.cwd, now: Date.now(), deps: { adminPost, notifyOwner, ...deps } });
+      const logNotice = (/** @type {any} */ out) => {
+        if (out.noticeError) log('memory consolidation notice failed', { cwd: p.cwd, error: out.noticeError });
+      };
+      logNotice(r);
       if (r.started) {
         log('memory consolidation started', { cwd: p.cwd, reason: r.reason });
-        r.done.then((out) => log('memory consolidation finished', { cwd: p.cwd, ...out }));
+        r.done.then((out) => {
+          log(out.ok ? 'memory consolidation finished' : 'memory consolidation failed', { cwd: p.cwd, ...out });
+          logNotice(out);
+        });
       } else if (r.reason === 'error') {
         log('memory consolidation check failed', { cwd: p.cwd, error: r.error });
       }
@@ -394,6 +515,7 @@ function startConsolidationTimer({ adminHttp, log = () => {}, intervalMs = TICK_
 
 function _resetForTests() {
   inFlight.clear();
+  ownerToldOn.clear();
 }
 
 module.exports = {

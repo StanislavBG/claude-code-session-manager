@@ -1674,6 +1674,7 @@ app.whenReady().then(async () => {
       require('./lib/tasks/memoryConsolidation.cjs').startConsolidationTimer({
         adminHttp,
         log: (message, meta) => logs.writeLine({ scope: 'memory-consolidation', level: 'info', message, meta }),
+        notifyOwner: ({ message }) => sendIfAlive(mainWindow, 'schedule:stall', { message, projects: [] }),
       });
       // Model-mitigations review Task when the default executor model id changes (lib/tasks/mitigationReview.cjs).
       require('./lib/tasks/mitigationReview.cjs').startMitigationReviewTimer({

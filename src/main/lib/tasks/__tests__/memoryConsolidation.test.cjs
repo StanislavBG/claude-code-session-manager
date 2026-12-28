@@ -6,7 +6,7 @@
  */
 'use strict';
 
-import { test, expect, beforeEach } from 'vitest';
+import { test, expect, vi, beforeEach, afterEach } from 'vitest';
 const mc = require('../memoryConsolidation.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -18,22 +18,47 @@ const NOW = Date.parse('2026-11-23T12:00:00Z');
 const DAY = 86_400_000;
 const OWN = '/tmp/sm-own-ledger';
 
-beforeEach(() => mc._resetForTests());
+const HOUR = 3_600_000;
+const RECORD = 'x\n<<<PROPOSAL\n# record\n- Totals: adds 1, merges 2, removals 3\n| c1 | verify | old_note.md | drop | a, b | 2 |\nPROPOSAL>>>\n';
 
-function harness({ switchOn = true, lastStartedAt = null, lastStatus = 'ok', overBudget = false } = {}) {
+beforeEach(() => mc._resetForTests());
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+/** A finished review row, `ageMs` before NOW, unstamped like the rows from before weekly@<ms>. */
+const row = (taskId, status, ageMs, caller = {}) => ({
+  taskId, status, startedAt: new Date(NOW - ageMs).toISOString(), endedAt: new Date(NOW - ageMs + HOUR).toISOString(),
+  caller: { pipeline: mc.PIPELINE, runId: CWD, step: 'weekly', ...caller },
+});
+
+/**
+ * Fake ledgers + Needs you store. `rows` = own-ledger rows, `servedRows` = the
+ * served project's. A posted Task appends its row with status `runStatus`.
+ */
+function harness({ switchOn = true, rows = [], servedRows = [], runStatus = 'ok', overBudget = false } = {}) {
   const posts = [];
   const listCalls = [];
   const inputCalls = [];
-  const deps = {
+  const told = [];
+  const items = [];
+  const h = { posts, listCalls, inputCalls, told, items, rows, taskReply: null, noticeReply: null };
+  h.noticePosts = () => posts.filter((p) => p.path === '/admin/needs-you').map((p) => p.body);
+  h.taskPosts = () => posts.filter((p) => p.path === '/admin/tasks').map((p) => p.body);
+  h.deps = {
     usageHold: () => null,
     ownLedgerCwd: () => OWN,
     servedRunId: (c) => c,
     isTaskSwitchOn: () => switchOn,
     listTasks: async (cwd, o) => {
       listCalls.push({ cwd, o });
-      const inWindow = lastStartedAt && Date.parse(lastStartedAt) >= Date.parse(o.since);
-      return { tasks: inWindow ? [{ startedAt: lastStartedAt, status: lastStatus, caller: { pipeline: o.pipeline } }] : [] };
+      const all = cwd === OWN ? rows : servedRows;
+      return { tasks: all.filter((t) => Date.parse(t.startedAt) >= Date.parse(o.since) && (!o.runId || t.caller.runId === o.runId)) };
     },
+    getTask: async (cwd, taskId) => {
+      const t = (cwd === OWN ? rows : servedRows).find((x) => x.taskId === taskId);
+      return t ? { ...t, body: { envelope: { result: RECORD } } } : null;
+    },
+    listNeedsYou: async ({ app } = {}) => items.filter((it) => !app || it.app === app),
+    notifyOwner: (o) => told.push(o),
     measureBudget: () => ({ dir: '/tmp/mem', bytes: overBudget ? 30000 : 1000, lines: overBudget ? 250 : 10, maxBytes: 25600, maxLines: 200, overBudget }),
     staleCandidates: async () => [{ name: 'old_note.md', ageDays: 120, inboundLinks: 0, reasons: ['90+ days old with no inbound links'], deadRefs: [] }],
     listTranscripts: (o) => { inputCalls.push(['transcripts', o]); return { transcripts: [{ path: '/home/x/.claude/projects/p/s1.jsonl' }], truncated: 2 }; },
@@ -42,13 +67,25 @@ function harness({ switchOn = true, lastStartedAt = null, lastStatus = 'ok', ove
     adminPost: async (p, body) => {
       posts.push({ path: p, body });
       if (p === '/admin/tasks') {
-        return { status: 200, body: { ok: true, taskId: 't-1', status: 'ok', envelope: { result: 'x\n<<<PROPOSAL\n# record\n- Totals: adds 1, merges 2, removals 3\n| c1 | verify | old_note.md | drop | a, b | 2 |\nPROPOSAL>>>\n' } } };
+        if (h.taskReply) return h.taskReply;
+        rows.push(row('t-1', runStatus, 0, body.caller));
+        return { status: 200, body: { ok: true, taskId: 't-1', status: runStatus, envelope: { result: RECORD } } };
       }
-      return { status: 200, body: { ok: true, item: { id: body.id } } };
+      if (h.noticeReply) return h.noticeReply;
+      if (p === '/admin/needs-you/withdraw') {
+        const it = items.find((x) => x.app === body.app && x.id === body.id);
+        if (it) it.status = 'withdrawn';
+        return it ? { status: 200, body: { ok: true, item: it } } : { status: 404, body: { ok: false } };
+      }
+      const item = { why: '', ...body, status: 'open', createdAt: new Date(NOW).toISOString() };
+      items.push(item);
+      return { status: 200, body: { ok: true, item } };
     },
   };
-  return { deps, posts, listCalls, inputCalls };
+  return h;
 }
+const start = (h, now = NOW) => mc.maybeStartConsolidation({ cwd: CWD, now, deps: h.deps });
+const FULL = { status: 429, body: { ok: false, error: 'There are already 50 open Needs you items.' } };
 
 test('switch off: nothing starts, nothing is posted', async () => {
   const h = harness({ switchOn: false });
@@ -79,8 +116,7 @@ test('weekly cadence: first run starts via POST /admin/tasks and posts ONE Needs
   expect(ny.why).toContain("'Weekly consolidation'");
   expect(ny.why).toContain('t-1');
   expect(ny.cwd).toBe(CWD);
-  // the cadence window is 7 days
-  expect(Date.parse(h.listCalls[0].o.since)).toBe(NOW - 7 * DAY);
+  expect(Date.parse(h.listCalls[0].o.since)).toBe(NOW - 90 * DAY);
 });
 
 test('runtime tools are read-only: no Bash, Edit or Write', () => {
@@ -219,34 +255,34 @@ test('first run: prompt names the 7-day window, transcripts, lessons, memory, st
   expect(h.inputCalls[0][1]).toMatchObject({ cwd: CWD, sinceMs: NOW - 7 * DAY, untilMs: NOW });
 });
 
-test('the window starts at the previous counted run', async () => {
+test('the window starts at the previous ok run', async () => {
   const prev = NOW - 8 * DAY;
-  const h = harness({ lastStartedAt: new Date(prev).toISOString() });
+  const h = harness({ rows: [row('t-0', 'ok', 8 * DAY)] });
   const r = await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: h.deps });
   await r.done;
   expect(h.inputCalls[0][1].sinceMs).toBe(prev);
 });
 
 test('weekly cadence: a run 3 days ago blocks; one 8 days ago does not', async () => {
-  const recent = harness({ lastStartedAt: new Date(NOW - 3 * DAY).toISOString() });
+  const recent = harness({ rows: [row('t-0', 'ok', 3 * DAY)] });
   expect(await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: recent.deps })).toEqual({ started: false, reason: 'not_due' });
-  expect(recent.posts).toEqual([]);
+  expect(recent.taskPosts()).toEqual([]);
 
-  const old = harness({ lastStartedAt: new Date(NOW - 8 * DAY).toISOString() });
+  const old = harness({ rows: [row('t-0', 'ok', 8 * DAY)] });
   const r = await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: old.deps });
   expect(r.started).toBe(true);
   await r.done;
 });
 
 test('over budget starts early (inside the week), but not twice within 24 h', async () => {
-  const early = harness({ overBudget: true, lastStartedAt: new Date(NOW - 2 * DAY).toISOString() });
+  const early = harness({ overBudget: true, rows: [row('t-0', 'ok', 2 * DAY)] });
   const r = await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: early.deps });
   expect(r.started).toBe(true);
   expect(r.reason).toBe('over_budget');
   await r.done;
-  expect(early.posts[0].body.prompt).toContain('OVER BUDGET');
+  expect(early.taskPosts()[0].prompt).toContain('OVER BUDGET');
 
-  const tooSoon = harness({ overBudget: true, lastStartedAt: new Date(NOW - 2 * 3600_000).toISOString() });
+  const tooSoon = harness({ overBudget: true, rows: [row('t-0', 'ok', 2 * HOUR)] });
   expect((await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: tooSoon.deps })).started).toBe(false);
 });
 
@@ -269,7 +305,7 @@ test('prompt carries the no-delete rule, read-only tools and the record for one 
   expect(p).toContain('Steering file: none.');
 });
 
-test('a failed Task posts nothing to Needs you', async () => {
+test('a Task refused because the switch went off posts nothing to Needs you', async () => {
   const h = harness();
   h.deps.adminPost = async (p, body) => {
     h.posts.push({ path: p, body });
@@ -310,7 +346,7 @@ test('NOT_RUN_STATUSES is frozen and lists the never-ran statuses', () => {
 });
 
 test.each(['usage_held', 'slot_timeout'])('a week whose only Task has status %s is still due', async (status) => {
-  const h = harness({ lastStartedAt: new Date(NOW - 2 * DAY).toISOString(), lastStatus: status });
+  const h = harness({ rows: [row('t-0', status, 2 * DAY)] });
   const r = await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: h.deps });
   expect(r.started).toBe(true);
   expect(r.reason).toBe('weekly');
@@ -338,37 +374,39 @@ test('default steeringPath: exact path when the file exists, null when missing o
   expect(steeringPath('relative/garbage')).toBeNull();
 });
 
-test('RULE-17: Task posts ledger session-manager + served runId; Needs you id unchanged', async () => {
+test('RULE-17: Task posts ledger session-manager + served runId + stamped step; Needs you id names the Task', async () => {
   const h = harness();
   const r = await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: h.deps });
   await r.done;
   const task = h.posts[0].body;
   expect(task.ledger).toBe('session-manager');
-  expect(task.caller).toEqual({ pipeline: mc.PIPELINE, runId: CWD, step: 'weekly' });
-  expect(h.posts[1].body.id).toMatch(/^memory-consolidation:2026-11-23-[0-9a-f]{16}$/);
+  expect(task.caller).toEqual({ pipeline: mc.PIPELINE, runId: CWD, step: `weekly@${NOW}` });
+  expect(h.posts[1].body.id).toMatch(/^memory-consolidation:[0-9a-f]{16}:review:t-1$/);
   expect(h.posts[1].body.why).toContain('Session Manager project');
   expect(h.listCalls[0]).toMatchObject({ cwd: OWN, o: { pipeline: mc.PIPELINE, runId: CWD } });
 });
 
 test('RULE-17: own-ledger row by runId blocks; legacy served-ledger row blocks too', async () => {
-  const recent = new Date(NOW - 2 * DAY).toISOString();
-  const mk = (where) => {
-    const h = harness();
-    h.deps.listTasks = async (cwd, o) => {
-      h.listCalls.push({ cwd, o });
-      const hit = where === 'own' ? cwd === OWN && o.runId === CWD : cwd === CWD && !o.runId;
-      return { tasks: hit ? [{ startedAt: recent, status: 'ok' }] : [] };
-    };
-    return h;
-  };
-  for (const where of ['own', 'legacy']) {
-    const h = mk(where);
-    expect(await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: h.deps })).toEqual({ started: false, reason: 'not_due' });
-    expect(h.posts).toEqual([]);
+  for (const where of ['rows', 'servedRows']) {
+    const h = harness({ [where]: [row('t-0', 'ok', 2 * DAY)] });
+    expect(await start(h)).toEqual({ started: false, reason: 'not_due' });
+    expect(h.taskPosts()).toEqual([]);
+    expect(h.noticePosts()).toHaveLength(1); // its record is read from the ledger that holds the row
+    expect(h.noticePosts()[0].title).toContain('1 adds, 2 merges, 3 removals');
+    expect(h.listCalls.map((c) => c.cwd)).toEqual([OWN, CWD]);
   }
-  const legacy = mk('legacy');
-  await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: legacy.deps });
-  expect(legacy.listCalls.map((c) => c.cwd)).toEqual([OWN, CWD]);
+});
+
+test('when the served project is Session Manager itself, reviews of other projects are not its own', async () => {
+  const h = harness({ rows: [row('t-other', 'ok', DAY, { runId: '/home/x/Other' }), row('t-old', 'ok', 9 * DAY, { runId: '2026-11-14-aaaaaaaaaaaaaaaa' })] });
+  h.deps.ownLedgerCwd = () => CWD;
+  h.deps.listTasks = async (cwd, o) => ({ tasks: h.rows.filter((t) => !o.runId || t.caller.runId === o.runId) });
+  h.deps.getTask = async () => ({ body: { envelope: { result: RECORD } } });
+  const r = await start(h);
+  expect(r.started).toBe(true);
+  await r.done;
+  expect(h.inputCalls[0][1].sinceMs).toBe(NOW - 9 * DAY);
+  expect(JSON.stringify(h.noticePosts())).not.toContain('t-other');
 });
 
 test('RULE-17: own ledger unresolved → no_own_ledger, nothing starts', async () => {
@@ -376,4 +414,125 @@ test('RULE-17: own ledger unresolved → no_own_ledger, nothing starts', async (
   h.deps.ownLedgerCwd = () => null;
   expect(await mc.maybeStartConsolidation({ cwd: CWD, now: NOW, deps: h.deps })).toEqual({ started: false, reason: 'no_own_ledger' });
   expect(h.posts).toEqual([]);
+});
+
+test.each(['timeout', 'error', 'interrupted'])('a run that ended %s does not move the window', async (status) => {
+  const afterOk = harness({ rows: [row('t-ok', 'ok', 14 * DAY), row('t-bad', status, 7 * DAY)] });
+  await (await start(afterOk)).done;
+  expect(afterOk.inputCalls[0][1]).toMatchObject({ sinceMs: NOW - 14 * DAY, untilMs: NOW });
+
+  const only = harness({ rows: [row('t-bad', status, 2 * DAY)] });
+  await (await start(only)).done;
+  expect(only.inputCalls[0][1].sinceMs).toBe(NOW - 9 * DAY);
+});
+
+test('a review dropped because the list was full is posted by a later check, without a new run', async () => {
+  const h = harness();
+  h.noticeReply = FULL;
+  const out = await (await start(h)).done;
+  expect(out).toMatchObject({ ok: true, taskId: 't-1', noticeError: FULL.body.error });
+  expect(h.items).toEqual([]);
+
+  h.noticeReply = null;
+  expect(await start(h, NOW + HOUR)).toEqual({ started: false, reason: 'not_due' });
+  expect(h.items.map((it) => it.id)).toEqual([expect.stringMatching(/:review:t-1$/)]);
+  await start(h, NOW + 2 * HOUR);
+  expect(h.items).toHaveLength(1);
+  expect(h.taskPosts()).toHaveLength(1);
+});
+
+test('a timed-out run posts one failure note', async () => {
+  const h = harness({ runStatus: 'timeout' });
+  const out = await (await start(h)).done;
+  expect(out).toEqual({ ok: false, error: 'timeout', taskId: 't-1' });
+  await start(h, NOW + HOUR);
+  expect(h.items).toHaveLength(1);
+  expect(h.items[0].title).toContain('ran out of time');
+});
+
+test('notices are synced under a usage hold; still no Task', async () => {
+  const h = harness({ rows: [row('t-0', 'ok', 8 * DAY)] });
+  h.deps.usageHold = () => ({ reason: 'usage_hold' });
+  expect(await start(h)).toMatchObject({ started: false, reason: 'usage_held' });
+  expect(h.items).toHaveLength(1);
+  expect(h.taskPosts()).toEqual([]);
+});
+
+test('a notice failure never stops a due run', async () => {
+  const h = harness({ rows: [row('t-0', 'ok', 8 * DAY)] });
+  h.deps.getTask = async () => { throw new Error('disk'); };
+  h.deps.notifyOwner = () => { throw new Error('no window'); };
+  const r = await start(h);
+  expect(r.started).toBe(true);
+  expect(await r.done).toMatchObject({ ok: true, noticeError: 'disk' });
+});
+
+test('a refused Task POST posts one note over two checks on one day, a new one the next day', async () => {
+  const h = harness();
+  h.taskReply = { status: 404, body: { ok: false, error: 'unknown_agent' } };
+  expect(await (await start(h)).done).toEqual({ ok: false, error: 'unknown_agent' });
+  await (await start(h, NOW + HOUR)).done;
+  expect(h.taskPosts()).toHaveLength(2);
+  expect(h.noticePosts()).toHaveLength(1);
+  const [note] = h.noticePosts();
+  expect(note.group).toMatch(/^failed:[0-9a-f]{16}$/);
+  expect(note.id).toContain('unknown_agent');
+  expect(note.why).toContain('unknown_agent');
+  await (await start(h, NOW + DAY)).done;
+  expect(h.noticePosts()).toHaveLength(2);
+});
+
+test('a POST that throws before any row exists is noted; one whose row exists is not a refusal', async () => {
+  const h = harness();
+  const post = h.deps.adminPost;
+  h.deps.adminPost = async (p, body) => { if (p === '/admin/tasks') throw new Error('ECONNRESET'); return post(p, body); };
+  expect(await (await start(h)).done).toEqual({ ok: false, error: 'ECONNRESET' });
+  expect(h.items[0].id).toContain(':refused:request_failed:');
+
+  mc._resetForTests();
+  const ran = harness({ runStatus: 'running' });
+  const post2 = ran.deps.adminPost;
+  ran.deps.adminPost = async (p, body) => { const r = await post2(p, body); if (p === '/admin/tasks') throw new Error('ECONNRESET'); return r; };
+  await (await start(ran)).done;
+  expect(ran.items).toEqual([]);
+});
+
+test.each(['usage_held', 'too_many_waiting'])('a Task refused with %s posts no note', async (error) => {
+  const h = harness();
+  h.taskReply = { status: 429, body: { ok: false, error } };
+  await (await start(h)).done;
+  expect(h.noticePosts()).toEqual([]);
+});
+
+test('notifyOwner is called once a day over refused notices; both results carry noticeError', async () => {
+  const h = harness({ rows: [row('t-0', 'ok', 3 * DAY)] });
+  h.noticeReply = FULL;
+  for (const at of [NOW, NOW + HOUR]) {
+    expect(await start(h, at)).toEqual({ started: false, reason: 'not_due', noticeError: FULL.body.error });
+  }
+  expect(h.told).toHaveLength(1);
+  expect(h.told[0].message).toContain('sm-mc-project');
+  expect(h.told[0].message).toContain('could not be added to Needs you');
+  await start(h, NOW + DAY);
+  expect(h.told).toHaveLength(2);
+
+  mc._resetForTests();
+  const refused = harness();
+  refused.noticeReply = FULL;
+  refused.taskReply = { status: 404, body: { ok: false, error: 'unknown_agent' } };
+  expect(await (await start(refused)).done).toEqual({ ok: false, error: 'unknown_agent', noticeError: FULL.body.error });
+  expect(refused.told).toHaveLength(1);
+});
+
+test('the timer logs a failed run and a failed notice with meta.error', async () => {
+  vi.spyOn(require('../taskSwitch.cjs'), 'listTaskProjects').mockReturnValue([{ cwd: CWD, enabled: true }]);
+  vi.useFakeTimers({ now: NOW });
+  const h = harness({ runStatus: 'timeout' });
+  h.noticeReply = FULL;
+  const logged = [];
+  const stop = mc.startConsolidationTimer({ adminHttp: null, log: (message, meta) => logged.push({ message, meta }), deps: h.deps });
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  stop();
+  expect(logged).toContainEqual({ message: 'memory consolidation failed', meta: expect.objectContaining({ cwd: CWD, error: 'timeout' }) });
+  expect(logged).toContainEqual({ message: 'memory consolidation notice failed', meta: { cwd: CWD, error: FULL.body.error } });
 });

@@ -1,0 +1,181 @@
+'use strict';
+
+/**
+ * weeklyReviewNotice.cjs — bring a project's Needs you items in line with its
+ * weekly-review Tasks.
+ *
+ * Works only from the ledger attempts and the stored items, never from what a
+ * running call remembers, so a review that finished while the app was closed or
+ * the list was full is posted by the next call.
+ */
+
+const path = require('node:path');
+
+const DAY_MS = 86_400_000;
+// Under needsYouStore RETENTION_MS (14 days): once a closed item is pruned,
+// an older Task would look unposted and come back.
+const NOTICE_MAX_AGE_MS = 13 * DAY_MS;
+// Reviews from before per-project app names: id `memory-consolidation:<date>-<cwdKey>`.
+const OLD_APP = 'memory-consolidation';
+const APP_MAX = 40;
+const TITLE_MAX = 200;
+const WHY_MAX = 1000;
+const PROJECT_NAME_MAX = 80;
+
+const FAILURE_WORDS = Object.freeze({
+  timeout: 'ran out of time',
+  interrupted: 'was interrupted',
+  incomplete: 'stopped before it finished',
+});
+const OTHER_FAILURE = 'ended with an error';
+const NO_RECORD = 'ended without a record';
+
+function errorText(e) {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function appName(cwd) {
+  return `${OLD_APP}.${path.basename(cwd).replace(/[^A-Za-z0-9._-]+/g, '-')}`.slice(0, APP_MAX);
+}
+
+function projectName(cwd) {
+  return path.basename(cwd).replace(/\s+/g, ' ').trim().slice(0, PROJECT_NAME_MAX);
+}
+
+/** e.g. "Mon, Dec 28, 4:00 PM PST" in the machine's own timezone. */
+function localTime(ms) {
+  return new Date(ms).toLocaleString('en-US', {
+    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  }).replace(/\s/g, ' ');
+}
+
+function namesTask(item, taskId) {
+  return item.id.includes(taskId) || item.why.includes(taskId);
+}
+
+function endedMs(attempt) {
+  const ms = Date.parse(attempt.finalTask.endedAt);
+  return Number.isFinite(ms) ? ms : attempt.startedMs;
+}
+
+function isUsable(record) {
+  return !!record && typeof record.proposal === 'string' && record.proposal.trim() !== '';
+}
+
+function reviewItem({ cwd, cwdKey, taskId, totals }) {
+  const counts = totals ? `${totals.adds} adds, ${totals.merges} merges, ${totals.removals} removals` : 'counts not stated';
+  return {
+    app: appName(cwd),
+    id: `memory-consolidation:${cwdKey}:review:${taskId}`,
+    group: `review:${cwdKey}`,
+    title: `MD network weekly review for ${projectName(cwd)}: ${counts}`.slice(0, TITLE_MAX),
+    why: [
+      `Weekly md-network consolidation proposes ${counts}. Nothing was changed.`,
+      "To act: press Review MD network with Mode 'Weekly consolidation', then accept or reject each change.",
+      `The full record is in Task ${taskId} in the Session Manager project's Tasks (Scheduler → Tasks there, or task_get).`,
+    ].join('\n').slice(0, WHY_MAX),
+    cwd,
+  };
+}
+
+/** Never names the Task id: an item that does counts as that Task's posted review. */
+function failureItem({ cwd, cwdKey, attempt, words, next }) {
+  return {
+    app: appName(cwd),
+    id: `memory-consolidation:${cwdKey}:failed:${attempt.attemptMs}`,
+    group: `failed:${cwdKey}`,
+    title: `MD network weekly review for ${projectName(cwd)} ${words}`.slice(0, TITLE_MAX),
+    why: [
+      `The weekly review that started ${localTime(attempt.startedMs)} ${words}. Nothing was changed.`,
+      next,
+      "Its Task is in the Session Manager project's Tasks (Scheduler → Tasks there).",
+    ].join('\n').slice(0, WHY_MAX),
+    cwd,
+  };
+}
+
+/**
+ * @param {{
+ *   cwd: string, cwdKey: string,
+ *   attempts: Array<any>,
+ *   nextTryMs: number|null, nowMs: number,
+ *   getRecord: (finalTask: any) => Promise<{ proposal: string, totals: { adds: number, merges: number, removals: number }|null }|null>,
+ *   listNeedsYou: (filter?: any) => Promise<any[]>,
+ *   adminPost: (path: string, body: any) => Promise<{ status: number, body: any }>,
+ * }} o attempts = weeklyCadence groupAttempts, newest first
+ * @returns {Promise<{ ok: boolean, posted: 'review'|'failure'|null, error?: string }>}
+ *   Never throws; after ok:false the next call tries again.
+ */
+async function syncWeeklyNotices({ cwd, cwdKey, attempts, nextTryMs, nowMs, getRecord, listNeedsYou, adminPost }) {
+  /** @type {'review'|'failure'|null} */
+  let posted = null;
+  /** @type {string|null} */
+  let error = null;
+
+  /** True when the route accepted it; otherwise keeps the first error. */
+  async function send(urlPath, body, okStatuses = []) {
+    try {
+      const r = await adminPost(urlPath, body);
+      if (r && (okStatuses.includes(r.status) || (r.status === 200 && r.body && r.body.ok))) return true;
+      error ??= (r && r.body && r.body.error) || `http_${r && r.status}`;
+    } catch (e) {
+      error ??= errorText(e);
+    }
+    return false;
+  }
+  const withdraw = (item) => send('/admin/needs-you/withdraw', { app: item.app, id: item.id }, [404]);
+
+  async function postFailure(items, attempt, words, next) {
+    const note = failureItem({ cwd, cwdKey, attempt, words, next });
+    if (items.some((it) => it.app === note.app && it.id === note.id)) return;
+    if (await send('/admin/needs-you', note)) posted = 'failure';
+  }
+
+  async function syncReview(items, attempt, isNewest) {
+    const { taskId } = attempt.finalTask;
+    const ended = endedMs(attempt);
+    const recent = nowMs - ended <= NOTICE_MAX_AGE_MS;
+    const alreadyPosted = items.some((it) => namesTask(it, taskId));
+    const staleFailures = !isNewest ? [] : items.filter((it) => it.status === 'open' && it.app === appName(cwd)
+      && it.group === `failed:${cwdKey}` && Date.parse(it.createdAt) < ended);
+
+    if (!alreadyPosted) {
+      if (!recent && staleFailures.length === 0) return;
+      const record = await getRecord(attempt.finalTask);
+      if (!isUsable(record)) {
+        // Behind a newer failed attempt, this note would replace that attempt's note.
+        if (isNewest && recent) await postFailure(items, attempt, NO_RECORD, 'The next weekly review runs as usual.');
+        return;
+      }
+      if (recent) {
+        if (!await send('/admin/needs-you', reviewItem({ cwd, cwdKey, taskId, totals: record.totals }))) return;
+        posted = 'review';
+      }
+    }
+    const oldReviews = !alreadyPosted && !recent ? [] : items.filter((it) => it.status === 'open' && it.app === OLD_APP
+      && it.id.endsWith(`-${cwdKey}`) && !namesTask(it, taskId));
+    for (const it of [...oldReviews, ...staleFailures]) await withdraw(it);
+  }
+
+  try {
+    const newest = attempts[0];
+    if (!newest || newest.state === 'running') return { ok: true, posted: null };
+    const items = await listNeedsYou();
+
+    const lastOk = attempts.find((a) => a.state === 'ok');
+    if (lastOk) {
+      // Caught here so an unreadable older review never holds back the failure note.
+      try { await syncReview(items, lastOk, lastOk === newest); } catch (e) { error ??= errorText(e); }
+    }
+    if (newest.state === 'failed' && nowMs - newest.startedMs <= NOTICE_MAX_AGE_MS) {
+      const words = Object.hasOwn(FAILURE_WORDS, newest.failedStatus) ? FAILURE_WORDS[newest.failedStatus] : OTHER_FAILURE;
+      const next = nextTryMs == null ? 'It is tried again later.' : `It is tried again after ${localTime(nextTryMs)}.`;
+      await postFailure(items, newest, words, next);
+    }
+  } catch (e) {
+    error ??= errorText(e);
+  }
+  return error == null ? { ok: true, posted } : { ok: false, posted, error };
+}
+
+module.exports = { syncWeeklyNotices };

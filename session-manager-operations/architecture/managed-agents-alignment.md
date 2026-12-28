@@ -189,6 +189,8 @@ outcome record the validator is cross-checked against.
   Tasks' switch) runs the maintaining-md-network Weekly consolidation pass as the `md-network-curator`
   mission (model and effort from `sm.md`):
   the week's transcripts and Lessons blocks in, one record out, posted as one Needs you item with the counts.
+  The newest review replaces the older one and carries its rows that are still valid and not yet applied
+  ([detail](../tasks/README.md#weekly-consolidation-task)). It still only proposes.
   Applied only after the owner accepts each change (Review MD network, Mode 'Weekly consolidation').
 - Why: automated pruning once dropped live memories; a proposal costs one review, a wrong delete is lost.
 

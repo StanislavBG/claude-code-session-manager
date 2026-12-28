@@ -19,7 +19,7 @@ const MAX_PATTERNS_PER_PART = 40;
 const FINDINGS_MAX_CHARS = 20_000;
 const FINDINGS_START = '<<<FINDINGS';
 const FINDINGS_END = 'FINDINGS>>>';
-const MARKERS = Object.freeze(['PROPOSAL', 'LESSONS_DATA', 'FINDINGS', 'PRIOR_RECORDS'].flatMap((n) => [`<<<${n}`, `${n}>>>`]));
+const MARKERS = Object.freeze(['PROPOSAL', 'LESSONS_DATA', 'FINDINGS', 'PRIOR_RECORDS', 'EDITS'].flatMap((n) => [`<<<${n}`, `${n}>>>`]));
 
 const sizeOf = (/** @type {any} */ t) => (t && Number.isFinite(t.sizeBytes) && t.sizeBytes > 0 ? t.sizeBytes : 0);
 const plural = (/** @type {number} */ n, noun = 'transcript') => `${n} ${noun}${n === 1 ? '' : 's'}`;

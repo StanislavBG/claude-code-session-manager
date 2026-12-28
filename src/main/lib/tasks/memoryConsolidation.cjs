@@ -18,7 +18,8 @@
  *     memoryStale candidates, the index size and the optional steering file path,
  *   - earlier records of this review (weeklyPriorRecords.cjs), so rows the owner
  *     has not acted on are carried over,
- *   - output = the record between the PROPOSAL markers.
+ *   - output = the record between the PROPOSAL markers, then the edit list between
+ *     the EDITS markers.
  * A week too large for one Task (weeklyParts.cjs) is read by part Tasks, one
  * after another so the pass never holds more than one job slot; a final Task then
  * writes the record from their findings. All share the attempt time in caller.step.
@@ -26,9 +27,15 @@
  * to the next week.
  * Results reach the owner through weeklyReviewNotice.cjs, which works from the
  * ledger: a review or failure note that could not be posted is posted by a later
- * hourly check. The full record stays in the Task body. Nothing is ever
- * deleted or edited: the Task runs read-only (Read, Grep, Glob + the subagent
- * tool); the owner accepts or rejects each change via Review MD network.
+ * hourly check. The full record stays in the Task body.
+ *
+ * The Task runs read-only (Read, Grep, Glob + the subagent tool). After an ok run
+ * this module applies its corrections, merges and housekeeping through
+ * weeklyConsolidationApply.cjs. Three kinds wait for the owner: new lessons
+ * (enrich), new skills (procedure) and any row that changes permissions. The
+ * edits of one Task are tried at most once: the outcome is stored per Task id
+ * (resultStore), 'started' before the first write, so an apply that the app did
+ * not survive is reported and never repeated.
  *
  * Cadence state is the Task ledger itself (caller.pipeline === PIPELINE,
  * caller.runId === served root) in Session Manager's own ledger (RULE-17,
@@ -45,7 +52,10 @@ const { opsPath } = require('../opsOwnership.cjs');
 const { formatStep, parseStep, groupAttempts, decideWeeklyRun } = require('./weeklyCadence.cjs');
 const { READER_LINES, batchLines, splitTranscripts, buildPartPrompt, extractFindings, renderFindings } = require('./weeklyParts.cjs');
 const { collectPriorRecords, renderPriorRecords } = require('./weeklyPriorRecords.cjs');
-const { syncWeeklyNotices, noticeTarget } = require('./weeklyReviewNotice.cjs');
+const { syncWeeklyNotices, noticeTarget, NOTICE_MAX_AGE_MS, endedMs } = require('./weeklyReviewNotice.cjs');
+const { parseEdits } = require('./weeklyConsolidationApply.cjs');
+const { encodeCwd } = require('../util/encodeCwd.cjs');
+const { writeJsonAtomic } = require('../util/atomicFs.cjs');
 
 const PIPELINE = 'memory-consolidation';
 const MISSION_ID = 'memory-consolidation';
@@ -57,6 +67,8 @@ const FIRST_TICK_MS = 5 * 60 * 1000;
 const MAX_CANDIDATES = 60;
 const PROPOSAL_START = '<<<PROPOSAL';
 const PROPOSAL_END = 'PROPOSAL>>>';
+const EDITS_START = '<<<EDITS';
+const EDITS_END = 'EDITS>>>';
 const SUBAGENT_TOOL = 'Agent';
 const READ_ONLY_TOOLS = Object.freeze(['Read', 'Grep', 'Glob', SUBAGENT_TOOL]);
 const TASK_TIMEOUT_SEC = 3600;
@@ -65,6 +77,8 @@ const TASK_TIMEOUT_SEC = 3600;
 const LEDGER_LOOKBACK_MS = 90 * DAY_MS;
 const LEDGER_ROW_LIMIT = 200;
 const BATCH_DIR_MAX_AGE_MS = 2 * DAY_MS;
+const RESULT_MAX_AGE_MS = 90 * DAY_MS;
+const RESULT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 const MAX_UNREADABLE_LISTED = 20;
 const WEEKLY_DOC = 'plugins/session-manager-dev/skills/maintaining-md-network/weekly-consolidation.md';
 
@@ -72,9 +86,9 @@ const LESSON_LINE_MAX = 200;
 const LESSONS_BEGIN = '<<<LESSONS_DATA';
 const LESSONS_END = 'LESSONS_DATA>>>';
 
-/** One Lessons line as quoted data: no PROPOSAL/LESSONS markers, one line, capped. */
+/** One Lessons line as quoted data: no block markers, one line, capped. */
 function sanitizeLessonLine(line) {
-  const markers = [PROPOSAL_START, PROPOSAL_END, LESSONS_BEGIN, LESSONS_END];
+  const markers = [PROPOSAL_START, PROPOSAL_END, LESSONS_BEGIN, LESSONS_END, EDITS_START, EDITS_END];
   let cur = String(line == null ? '' : line);
   for (;;) {
     let next = cur;
@@ -89,7 +103,7 @@ function sanitizeLessonLine(line) {
     .slice(0, LESSON_LINE_MAX);
 }
 
-const NO_DELETE_RULE = 'Do NOT delete, move, rename, edit or create any file. You only propose; the human decides.';
+const NO_DELETE_RULE = 'Do NOT delete, move, rename, edit or create any file yourself. You only propose: after you finish, the app applies the edit list of your answer, and the human decides on new lessons, new skills and permission changes.';
 
 /** cwd → true while a consolidation for it is being started or is running. */
 const inFlight = new Set();
@@ -158,7 +172,7 @@ function buildConsolidationPrompt({ cwd, memoryDir = null, candidates = [], budg
     'HARD RULES',
     `1. ${NO_DELETE_RULE}`,
     `2. Use only read tools (Read, Grep, Glob) and the ${SUBAGENT_TOOL} tool for subagents. Never run a shell command, never write.`,
-    '3. Your whole answer is the record, ONE document. It is posted as ONE "Needs you" item for the owner; do not split it.',
+    '3. Your whole answer is the record, ONE document, followed by its edit list. What waits for the owner is posted as ONE "Needs you" item; do not split it.',
     '',
     'INPUTS',
     windowLine,
@@ -181,11 +195,23 @@ function buildConsolidationPrompt({ cwd, memoryDir = null, candidates = [], budg
     steeringPath ? `Steering file (read it first): ${steeringPath}` : 'Steering file: none.',
     ...(priorRecordsText ? [priorRecordsText] : []),
     '',
-    'OUTPUT — the record from weekly-consolidation.md ("The record"), exactly this, nothing before or after.',
+    'OUTPUT — the record from weekly-consolidation.md ("The record"), then the edit list, exactly this, nothing before, between or after.',
     'Carried rows from earlier records go in the change table too, with their session ids. They do not count toward the limit of 5 adds.',
     PROPOSAL_START,
     '<the record: header, Totals: adds N, merges N, removals N, and the change table>',
     PROPOSAL_END,
+    EDITS_START,
+    '[{ "id": "c1", "kind": "verify", "changesPermissions": false, "ops": [{ "file": "/absolute/path.md", "old": "exact text", "new": "new text" }] }]',
+    EDITS_END,
+    '',
+    'THE EDIT LIST — a JSON array with one row per change in the table, with the same id and kind (verify, organize, housekeeping, enrich or procedure). The app applies it without reading the record, so it must be complete:',
+    `- Every "file" is an absolute path of a .md file under the project root ${cwd} or the memory folder.`,
+    '- An op is one of { "file", "old", "new" }, { "file", "delete": true } or { "file", "create": "<whole text>" }. Only memory files may be created or deleted.',
+    '- "old" is copied exactly from the file as it is now, and occurs in it exactly once. Take more surrounding text when it does not. Ops run in order, so a later op sees the text the earlier ones left.',
+    '- A row that removes or merges a memory file also edits its MEMORY.md line in the same row.',
+    '- "changesPermissions" is true for any row that changes what agents may do: allowed tools, approvals, or what needs asking first. When in doubt, true.',
+    '- Rows of kind enrich or procedure wait for the owner; their "ops" may be [].',
+    '- Escape quotes and line breaks as JSON requires. With no changes, answer [].',
   ].join('\n');
 }
 
@@ -202,6 +228,58 @@ function extractProposal(text) {
   const b = s.indexOf(PROPOSAL_END, a + 1);
   if (a !== -1 && b !== -1) return s.slice(a + PROPOSAL_START.length, b).trim();
   return s.trim();
+}
+
+/**
+ * The edit list of an answer; null when it has none (a record from before edit
+ * lists). It is read only from the text after the record: the record quotes
+ * transcripts, and markers quoted there must not win. Of several end markers the
+ * last one that starts a line counts; inside JSON text none can start a line.
+ * @returns {{ rows: any[], error: string|null }|null}
+ */
+function extractEdits(text) {
+  const s = String(text || '');
+  const ends = [...s.matchAll(new RegExp(`^[ \\t]*${PROPOSAL_END}`, 'gm'))];
+  const last = ends.at(-1);
+  const end = last ? last.index + last[0].length : s.indexOf(PROPOSAL_END) + PROPOSAL_END.length;
+  const hasEnd = s.includes(PROPOSAL_END);
+  const tail = hasEnd ? s.slice(end) : s;
+  if (!tail.includes(EDITS_START) && !tail.includes(EDITS_END)) return null;
+  return hasEnd ? parseEdits(tail) : { rows: [], error: 'the record before the edit list has no end marker' };
+}
+
+/** Ids of the rows in the record's change table. */
+function recordRowIds(record) {
+  return [...record.matchAll(/^\s*\|\s*([\w.-]{1,60})\s*\|\s*(?:verify|organize|housekeeping|enrich|procedure)\s*\|/gim)].map((m) => m[1]);
+}
+
+/** One private JSON file per Task id: what became of its edit list. */
+function resultStoreAt(/** @type {string} */ dir) {
+  const fileOf = (/** @type {string} */ taskId) => {
+    if (!RESULT_ID.test(taskId)) throw new Error(`invalid Task id: ${taskId}`);
+    return path.join(dir, `${taskId}.json`);
+  };
+  const prune = async () => {
+    for (const name of await fs.promises.readdir(dir)) {
+      const file = path.join(dir, name);
+      if (Date.now() - (await fs.promises.stat(file)).mtimeMs > RESULT_MAX_AGE_MS) await fs.promises.rm(file, { force: true });
+    }
+  };
+  return {
+    read: async (/** @type {string} */ taskId) => {
+      let text;
+      try { text = await fs.promises.readFile(fileOf(taskId), 'utf8'); } catch (/** @type {any} */ e) {
+        if (e && e.code === 'ENOENT') return null;
+        throw e;
+      }
+      // An unreadable result still proves the edits were tried.
+      try { return JSON.parse(text) || { state: 'started' }; } catch { return { state: 'started' }; }
+    },
+    write: async (/** @type {string} */ taskId, /** @type {any} */ value) => {
+      await writeJsonAtomic(fileOf(taskId), value, { mode: 0o600, fsync: true });
+      try { await prune(); } catch { /* the next write tries again */ }
+    },
+  };
 }
 
 function cwdKey(cwd) {
@@ -270,7 +348,12 @@ function defaultDeps() {
     listTranscripts: (/** @type {any} */ o) => require('./weeklyConsolidationInputs.cjs').listProjectTranscripts(o),
     writeBatches: (/** @type {any} */ o) => require('./weeklyTranscriptCondense.cjs').writeBatches(o),
     sweepBatchDirs: (/** @type {string} */ root, /** @type {number} */ maxAgeMs) => require('./weeklyTranscriptCondense.cjs').sweepOldBatchDirs(root, maxAgeMs),
-    batchRoot: () => path.join(os.homedir(), '.claude', 'session-manager', 'weekly-review'),
+    // Beside results/, not above it: the sweep removes every old folder in here.
+    batchRoot: () => path.join(os.homedir(), '.claude', 'session-manager', 'weekly-review', 'runs'),
+    resultStore: resultStoreAt(path.join(os.homedir(), '.claude', 'session-manager', 'weekly-review', 'results')),
+    backupRoot: () => path.join(os.homedir(), '.claude', 'session-manager', 'memory-backups'),
+    applyEdits: (/** @type {any} */ o) => require('./weeklyConsolidationApply.cjs').applyWeeklyEdits(o),
+    runDocChecks: (/** @type {string} */ cwd) => require('./weeklyDocChecks.cjs').runDocChecks(cwd),
     collectLessons: (/** @type {any} */ o) => require('./weeklyConsolidationInputs.cjs').collectLessons(o),
     ownLedgerCwd: () => require('../claude/smOwnLedger.cjs').smOwnLedgerCwd(),
     servedRunId: (/** @type {string} */ cwd) => require('../claude/smOwnLedger.cjs').servedRunId(cwd),
@@ -314,12 +397,88 @@ async function readReviewRows(d, { ownCwd, servedCwd, runId, now }) {
   return rows;
 }
 
-/** The posted record of a finished Task, read from its ledger body. */
-async function readRecord(d, finalTask) {
+/** A finished Task's answer from its ledger body; `cutOff` when the ledger's size cap shortened it. */
+async function readAnswer(d, finalTask) {
   const task = await d.getTask(finalTask.ledgerCwd, finalTask.taskId);
-  const envelope = task && task.body && task.body.envelope;
-  const proposal = extractProposal(envelope && typeof envelope.result === 'string' ? envelope.result : '');
-  return proposal ? { proposal, totals: parseTotals(proposal) } : null;
+  const body = (task && task.body) || {};
+  const text = body.envelope && typeof body.envelope.result === 'string' ? body.envelope.result : '';
+  return { text, proposal: extractProposal(text), cutOff: body.outputTruncated === true };
+}
+
+/** The record of a finished Task and what became of its edit list, for syncWeeklyNotices. */
+async function readRecord(d, cwd, finalTask) {
+  const { text, proposal } = await readAnswer(d, finalTask);
+  let result = await d.resultStore.read(finalTask.taskId);
+  if (result && result.state === 'started') result = { ...result, backupDir: path.join(d.backupRoot(), encodeCwd(cwd)) };
+  if (result && result.state === 'switch_off') result = { ...result, waiting: extractEdits(text)?.rows.length || recordRowIds(proposal).length };
+  if (!proposal && !result) return null;
+  return { proposal, totals: parseTotals(proposal), ...(result ? { result } : {}) };
+}
+
+/**
+ * Apply the edit list of the newest ok run, unless it was tried before. Call only
+ * while holding the project's inFlight mark. Resolves what to log, or null when
+ * there was nothing to try; throws when it could not be tried, so a later check does.
+ */
+async function applyNewestEdits(d, { cwd, ownCwd, rows, now }) {
+  const attempt = groupAttempts(rows, { notRunStatuses: NOT_RUN_STATUSES }).find((a) => a.state === 'ok');
+  if (!attempt || now - endedMs(attempt) > NOTICE_MAX_AGE_MS) return null;
+  const { taskId, ledgerCwd } = attempt.finalTask;
+  // The project's own ledger lies in its checkout, so its rows prove no run of ours.
+  if (ledgerCwd !== ownCwd) return null;
+  if (await d.resultStore.read(taskId)) return null;
+
+  const { text, proposal, cutOff } = await readAnswer(d, attempt.finalTask);
+  const settle = async (/** @type {any} */ result) => {
+    await d.resultStore.write(taskId, result);
+    const { state, status, commit, applied, backupDir } = result;
+    return { taskId, state, ...(state === 'done' ? { status, commit, applied, backupDir } : {}) };
+  };
+  if (cutOff) return settle({ state: 'cut_off' });
+  const edits = proposal ? extractEdits(text) : null;
+  if (!edits) return null;
+  if (edits.error) return settle({ state: 'malformed', error: edits.error });
+
+  let budget = null;
+  try { budget = d.measureBudget(cwd); } catch { budget = null; }
+  const memoryDir = budget ? budget.dir : null;
+  const backupRoot = d.backupRoot();
+  if (!d.isTaskSwitchOn(cwd)) return settle({ state: 'switch_off' });
+
+  await d.resultStore.write(taskId, { state: 'started' });
+  let result;
+  try {
+    result = await d.applyEdits({
+      cwd,
+      // A folder that never exists: memory rows are then refused as outside the project.
+      memoryDir: memoryDir || path.join(backupRoot, 'no-memory-folder'),
+      rows: edits.rows,
+      recordText: proposal,
+      date: localDay(attempt.attemptMs),
+      runChecks: d.runDocChecks,
+      backupRoot,
+    });
+  } catch (e) {
+    result = { status: 'failed', commit: null, backupDir: null, applied: [], needsOwner: [], notApplied: [], checks: { before: null, after: null }, failure: errorText(e) };
+  }
+  // A change that only the table names would otherwise disappear without a word.
+  const listed = new Set(edits.rows.map((r) => String(r.id)));
+  const unlisted = [...new Set(recordRowIds(proposal))].filter((id) => !listed.has(id));
+  return settle({
+    ...result,
+    state: 'done',
+    notApplied: [...result.notApplied, ...unlisted.map((id) => ({ id, reason: 'the edit list has no row for it' }))],
+    ...(memoryDir ? {} : { memoryUnknown: true }),
+  });
+}
+
+/** Apply what was never tried, then sync the notices, which report the outcome. Never throws. */
+async function applyAndSync(d, { cwd, ownCwd, rows, now }) {
+  let fixes = null;
+  let applyError = null;
+  try { fixes = await applyNewestEdits(d, { cwd, ownCwd, rows, now }); } catch (e) { applyError = errorText(e); }
+  const noticeError = await syncNotices(d, { cwd, rows, now, applyError });
+  return { ...(fixes ? { fixes } : {}), noticeError: applyError || noticeError };
 }
 
 /** Tell the owner, at most once per project per local day, that a notice was not posted. */
@@ -333,7 +492,7 @@ function tellOwner(d, cwd, now) {
 }
 
 /** Bring Needs you in line with the ledger. Never throws; resolves the error text or null. */
-async function syncNotices(d, { cwd, rows, now }) {
+async function syncNotices(d, { cwd, rows, now, applyError = null }) {
   let undelivered = false;
   const adminPost = async (/** @type {string} */ urlPath, /** @type {any} */ body) => {
     const isPost = urlPath === '/admin/needs-you';
@@ -347,7 +506,11 @@ async function syncNotices(d, { cwd, rows, now }) {
     }
   };
   const getRecord = async (/** @type {any} */ finalTask) => {
-    try { return await readRecord(d, finalTask); } catch (e) { undelivered = true; throw e; }
+    try {
+      // Its fixes are tried again by the next check, which then posts the outcome.
+      if (applyError) throw new Error(applyError);
+      return await readRecord(d, cwd, finalTask);
+    } catch (e) { undelivered = true; throw e; }
   };
   const { nextTryMs } = decideWeeklyRun({ rows, nowMs: now, notRunStatuses: NOT_RUN_STATUSES });
   const out = await syncWeeklyNotices({
@@ -415,12 +578,14 @@ async function cleanUp(/** @type {string} */ dir) {
 }
 
 /**
- * Bring this project's Needs you notices up to date, then decide and, when due,
- * start one consolidation Task for `cwd`. Never throws.
- * Resolves { started: false, reason, noticeError? } or { started: true, reason, done }
- * where `done` settles after the Task ran and its notices were synced, with
- * { ok, taskId?, error?, noticeError? }: `error` is the run's, `noticeError` is
- * why a notice could not be posted.
+ * Apply the fixes of a finished run that were never tried, bring this project's
+ * Needs you notices up to date, then decide and, when due, start one
+ * consolidation Task for `cwd`. Never throws.
+ * Resolves { started: false, reason, fixes?, noticeError? } or { started: true, reason, fixes?, done }
+ * where `done` settles after the Task ran, its fixes were applied and its notices
+ * were synced, with { ok, taskId?, error?, fixes?, noticeError? }: `error` is the
+ * run's, `fixes` says what was applied, `noticeError` is why fixes could not be
+ * tried or a notice could not be posted.
  *
  * @param {{ cwd: string, now?: number, deps?: {
  *   usageHold?: () => any,
@@ -435,6 +600,10 @@ async function cleanUp(/** @type {string} */ dir) {
  *   writeBatches?: (o: any) => Promise<any>,
  *   sweepBatchDirs?: (root: string, maxAgeMs: number) => Promise<any>,
  *   batchRoot?: () => string,
+ *   resultStore?: { read: (taskId: string) => Promise<any>, write: (taskId: string, value: any) => Promise<void> },
+ *   backupRoot?: () => string,
+ *   applyEdits?: (o: any) => Promise<any>,
+ *   runDocChecks?: (cwd: string) => Promise<any>,
  *   collectLessons?: (o: any) => any,
  *   steeringPath?: (cwd: string) => string|null,
  *   ownLedgerCwd?: () => string|null,
@@ -449,7 +618,8 @@ async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /*
   let claimed = false;
   let started = false;
   let noticeError = null;
-  const notStarted = (/** @type {string} */ reason, extra = {}) => ({ started: false, reason, ...extra, ...(noticeError ? { noticeError } : {}) });
+  let fixes = {};
+  const notStarted = (/** @type {string} */ reason, extra = {}) => ({ started: false, reason, ...extra, ...fixes, ...(noticeError ? { noticeError } : {}) });
   try {
     if (!d.isTaskSwitchOn(key)) return notStarted('switch_off');
     if (inFlight.has(key)) return notStarted('in_flight');
@@ -462,7 +632,7 @@ async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /*
     const runId = d.servedRunId(key);
     const readRows = () => readReviewRows(d, { ownCwd, servedCwd: key, runId, now });
     const rows = await readRows();
-    noticeError = await syncNotices(d, { cwd: key, rows, now });
+    ({ noticeError, ...fixes } = await applyAndSync(d, { cwd: key, ownCwd, rows, now }));
 
     const hold = d.usageHold();
     if (hold) return notStarted('usage_held', { hold });
@@ -505,13 +675,13 @@ async function maybeStartConsolidation({ cwd, now = Date.now(), deps = {} } = /*
     };
     const { reason } = decision;
     started = true;
-    const done = runAndSync(d, { cwd: key, now, inputs, reason, servedRunId: runId, readRows })
+    const done = runAndSync(d, { cwd: key, ownCwd, now, inputs, reason, servedRunId: runId, readRows })
       .catch((e) => ({ ok: false, error: errorText(e) }))
       .finally(async () => {
         await cleanUp(batchDir);
         inFlight.delete(key);
       });
-    return { started: true, reason, done };
+    return { started: true, reason, ...fixes, done };
   } catch (e) {
     return notStarted('error', { error: errorText(e) });
   } finally {
@@ -560,20 +730,21 @@ async function runWeek(d, { cwd, inputs, reason, servedRunId }) {
   return post(buildConsolidationPrompt({ ...inputs, findingsText }));
 }
 
-async function runAndSync(d, { cwd, now, inputs, reason, servedRunId, readRows }) {
+async function runAndSync(d, { cwd, ownCwd, now, inputs, reason, servedRunId, readRows }) {
   const { refusedCode, notRun: _notRun, resultText: _resultText, ...run } = await runWeek(d, { cwd, inputs, reason, servedRunId });
   const { untilMs: attemptMs } = inputs.window;
   let noticeError = null;
+  let fixes = {};
   let hasRow = false;
   try {
     const rows = await readRows();
     hasRow = rows.some((t) => parseStep(t.caller && t.caller.step).attemptMs === attemptMs);
-    noticeError = await syncNotices(d, { cwd, rows, now });
+    ({ noticeError, ...fixes } = await applyAndSync(d, { cwd, ownCwd, rows, now }));
   } catch (e) {
     noticeError = errorText(e);
   }
   if (refusedCode && !hasRow) noticeError = (await postRefusal(d, { cwd, code: refusedCode, now })) || noticeError;
-  return { ...run, ...(noticeError ? { noticeError } : {}) };
+  return { ...run, ...fixes, ...(noticeError ? { noticeError } : {}) };
 }
 
 /**
@@ -629,11 +800,16 @@ function startConsolidationTimer({ adminHttp, log = () => {}, notifyOwner = () =
       const logNotice = (/** @type {any} */ out) => {
         if (out.noticeError) log('memory consolidation notice failed', { cwd: p.cwd, error: out.noticeError });
       };
+      const logFixes = (/** @type {any} */ out) => {
+        if (out.fixes) log('weekly review fixes', { cwd: p.cwd, ...out.fixes });
+      };
+      logFixes(r);
       logNotice(r);
       if (r.started) {
         log('memory consolidation started', { cwd: p.cwd, reason: r.reason });
         r.done.then((out) => {
           log(out.ok ? 'memory consolidation finished' : 'memory consolidation failed', { cwd: p.cwd, ...out });
+          logFixes(out);
           logNotice(out);
         });
       } else if (r.reason === 'error' || r.reason === 'condense_failed') {

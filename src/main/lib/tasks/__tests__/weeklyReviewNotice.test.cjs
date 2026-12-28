@@ -264,6 +264,88 @@ describe('after an ok attempt', () => {
   });
 });
 
+describe('after the app applied the fixes', () => {
+  const GREEN = { status: 'green', command: null, tail: '' };
+  const done = (over = {}) => ({
+    state: 'done', status: 'applied', commit: 'abc1234', backupDir: '/b/1', applied: ['c1', 'c2'], needsOwner: [], notApplied: [],
+    checks: { before: GREEN, after: GREEN }, failure: null, ...over,
+  });
+  const rows = [run('t2', 'ok', DAY), run('t1', 'ok', 8 * DAY)];
+  const syncWith = (result, over = {}) => sync(rows, { getRecord: async () => ({ ...RECORD, result }), ...over });
+  const review = async () => {
+    const [item, ...rest] = await open();
+    expect(rest).toEqual([]);
+    expect(item.id).toBe(reviewId('t2'));
+    return item;
+  };
+
+  test.each([
+    ['applied', done()],
+    ['nothing to do', done({ status: 'nothing', applied: [], commit: null, backupDir: null, checks: { before: null, after: null } })],
+    ['switch off with an empty edit list', { state: 'switch_off', waiting: 0 }],
+  ])('nothing waits (%s): no item, and older review and failure items are withdrawn', async (_n, result) => {
+    await sync([rows[1]]);
+    await oldItem('2026-12-01', KEY);
+    await oldItem('2026-12-01', OTHER_KEY);
+    await failNote('f-old', NOW - 2 * DAY);
+    expect(await open()).toHaveLength(4);
+    expect(await syncWith(result)).toEqual({ ok: true, posted: null });
+    expect((await open()).map((i) => i.id)).toEqual([`memory-consolidation:2026-12-01-${OTHER_KEY}`]);
+    posts = [];
+    expect(await syncWith(result)).toEqual({ ok: true, posted: null });
+    expect(posts).toEqual([]);
+  });
+
+  test('a newer failed attempt keeps its note when nothing waits', async () => {
+    const failed = [run('t3', 'timeout', HOUR), ...rows];
+    await sync(failed, { getRecord: async () => ({ ...RECORD, result: done() }) });
+    expect((await open()).map((i) => i.id)).toEqual([failedId(HOUR)]);
+  });
+
+  test('ideas wait: counts, commit, revert and backup folder', async () => {
+    expect(await syncWith(done({ needsOwner: ['c3'], notApplied: [{ id: 'c4', reason: 'has uncommitted changes' }] }))).toEqual({ ok: true, posted: 'review' });
+    const { title, why } = await review();
+    expect(title).toContain('2 fixes applied, 1 idea waits for you, 1 not applied');
+    for (const text of ['abc1234', 'git revert abc1234', '/b/1', 'c3', 'c4: has uncommitted changes', 'Task t2', 'Review MD network']) expect(why).toContain(text);
+    expect(why).not.toContain('Nothing was changed');
+  });
+
+  test.each([
+    ['undone', { status: 'undone', applied: [], commit: null, failure: 'the doc checks failed after the edits: npm run lint:docs\nlong tail' }, ['undone', 'npm run lint:docs']],
+    ['failed', { status: 'failed', applied: [], commit: null, failure: 'git commit failed: x\nCould not be restored: /p/a.md: EACCES' }, ['git commit failed', 'Could not be restored: /p/a.md']],
+    ['checks already failing', { checks: { before: { status: 'red', command: 'npm run docs', tail: '' }, after: null } }, ['already failing', 'npm run docs']],
+  ])('%s is posted even with no row left', async (_n, over, texts) => {
+    await syncWith(done(over));
+    const { why } = await review();
+    for (const text of texts) expect(why).toContain(text);
+  });
+
+  test.each([
+    [{ state: 'malformed', error: 'the edit list is not valid JSON' }, 'could not be read', 'not valid JSON'],
+    [{ state: 'cut_off' }, 'cut off', '1 MiB'],
+    [{ state: 'started', backupDir: '/b/p' }, 'stopped', '/b/p'],
+    [{ state: 'switch_off', waiting: 2 }, 'not applied', 'Scripts may run Tasks'],
+  ])('%j is posted', async (result, title, why) => {
+    await syncWith(result);
+    const item = await review();
+    expect(item.title).toContain(title);
+    expect(item.why).toContain(why);
+  });
+
+  test('a cut-off answer without a readable record is a review item, not a failure note', async () => {
+    await syncWith({ state: 'cut_off' }, { getRecord: async () => ({ proposal: '', totals: null, result: { state: 'cut_off' } }) });
+    await review();
+  });
+
+  test('a long list never pushes out the commit, the backup folder or the Task', async () => {
+    const notApplied = Array.from({ length: 80 }, (_, i) => ({ id: `c${i}`, reason: 'r'.repeat(300) }));
+    await syncWith(done({ backupDir: `/b/${'d'.repeat(200)}`, notApplied, status: 'failed', failure: 'f'.repeat(3000) }));
+    const { why } = await review();
+    expect(why.length).toBeLessThanOrEqual(1000);
+    for (const text of ['git revert abc1234', `/b/${'d'.repeat(200)}`, 'Task t2']) expect(why).toContain(text);
+  });
+});
+
 describe('never throws', () => {
   test.each([
     ['adminPost', { adminPost: async () => { throw new Error('down'); } }],

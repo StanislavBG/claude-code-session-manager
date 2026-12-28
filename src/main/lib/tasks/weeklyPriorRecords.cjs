@@ -12,7 +12,7 @@ const MAX_RECORDS = 6;
 const MAX_TOTAL_CHARS = 60_000;
 const BLOCK_BEGIN = '<<<PRIOR_RECORDS';
 const BLOCK_END = 'PRIOR_RECORDS>>>';
-const MARKERS = ['PROPOSAL', 'LESSONS_DATA', 'FINDINGS', 'PRIOR_RECORDS']
+const MARKERS = ['PROPOSAL', 'LESSONS_DATA', 'FINDINGS', 'PRIOR_RECORDS', 'EDITS']
   .flatMap((name) => [`<<<${name}`, `${name}>>>`]);
 
 /** @param {any} v ISO string or epoch ms → epoch ms, or NaN. */
